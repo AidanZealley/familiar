@@ -39,3 +39,6 @@ export {
 } from './workspace/familiars.ts'
 export { RECALL_HEADING, recallNote } from './memory/recall.ts'
 export { replyTo } from './rooms/reply.ts'
+export { transcriptReader } from './memory/exchanges.ts'
+export { condense, contextTokens, writeBack } from './rooms/forks.ts'
+export { RUN_KIND, type RunData } from './conversation/message.ts'
