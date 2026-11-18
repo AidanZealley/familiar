@@ -66,7 +66,17 @@ export type TurnRecord = {
   cause: EntryId
   /** Its input in the Familiar's chat, once delivered. */
   submission?: SubmissionId
+  /**
+   * With forks on, the fork of the Familiar's chat it runs in, from when it
+   * was prepared; without, it runs in the chat itself.
+   */
+  conversation?: ConversationId
+  /** With forks on, when it was prepared, in ms since the epoch. */
+  since?: number
 }
+
+/** The conversation a turn runs in: its fork, or its Familiar's chat. */
+export const runsIn = (turn: TurnRecord) => turn.conversation ?? turn.familiar
 
 /**
  * The turns in progress in every room, by turn task ID. Written only by

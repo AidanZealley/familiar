@@ -27,7 +27,8 @@ const workspace = await openDemo(
     console.log('Notification:', JSON.stringify(notification))
     await push.notify(notification)
   },
-  [computer({ host: computers })],
+  // Computers stay off while forks are on, for the trial.
+  process.env.FAMILIAR_FORKS === '1' ? [] : [computer({ host: computers })],
 )
 serveWorkspace(workspace, {
   host: '127.0.0.1',

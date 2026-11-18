@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import {
   InboxDoc,
   LiveDoc,
+  type ConversationId,
   type EntryId,
   type Harness,
   type InboxState,
@@ -11,7 +12,7 @@ import {
 import { derivedWatch } from '../pi/watch.ts'
 import { pendingIn, Questions, type Question } from '../questions/index.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
-import { Turns, type RoomId, type TurnRecord } from './rooms.ts'
+import { runsIn, Turns, type RoomId, type TurnRecord } from './rooms.ts'
 
 /**
  * What a room shows of the work its turns are doing in their Familiars'
@@ -49,7 +50,7 @@ export type TurnActivity = {
 
 export type RoomActivity = Record<string, TurnActivity>
 
-/** A Familiar's chat's live state, as far as it has been read. */
+/** The live state of the conversation a turn runs in, as far as read. */
 export type Chat = {
   live: Readonly<LiveState> | null | undefined
   inbox: Readonly<InboxState> | null | undefined
@@ -69,7 +70,7 @@ export const turnsIn = (
 /** The room's turns, each placed against its Familiar's chat. */
 export function activityOf(
   turns: Readonly<Record<string, TurnRecord>>,
-  chatOf: (familiar: FamiliarId) => Chat,
+  chatOf: (conversation: ConversationId) => Chat,
   questions?: Parameters<typeof pendingIn>[0],
 ): RoomActivity {
   // A run answering any of these inputs is this room's.
@@ -77,8 +78,9 @@ export function activityOf(
     Object.values(turns).flatMap((turn) => turn.submission ?? []),
   )
   const activity: RoomActivity = {}
-  for (const [task, { familiar, cause, submission }] of Object.entries(turns)) {
-    const { live, inbox } = chatOf(familiar)
+  for (const [task, turn] of Object.entries(turns)) {
+    const { familiar, cause, submission } = turn
+    const { live, inbox } = chatOf(runsIn(turn))
     const run = live?.run
     if (submission !== undefined && run?.inputs.includes(submission)) {
       const asking = pendingIn(questions, familiar)
@@ -125,31 +127,32 @@ const context = BACKGROUND_CONTEXT
  */
 export function chatsOf(harness: Harness) {
   const chats = new Map<
-    FamiliarId,
+    ConversationId,
     { live?: WatchHandle<Chat['live']>; inbox?: WatchHandle<Chat['inbox']> }
   >()
   return {
-    chatOf: (familiar: FamiliarId): Chat => {
-      const chat = chats.get(familiar)
+    chatOf: (conversation: ConversationId): Chat => {
+      const chat = chats.get(conversation)
       return { live: chat?.live?.value, inbox: chat?.inbox?.value }
     },
     follow: (
       derived: ReturnType<typeof derivedWatch>,
       turns: Readonly<Record<string, TurnRecord>> | null | undefined,
     ) => {
-      for (const { familiar } of Object.values(turns ?? {})) {
-        if (chats.has(familiar)) {
+      for (const conversation of Object.values(turns ?? {}).map(runsIn)) {
+        if (chats.has(conversation)) {
           continue
         }
         const chat: {
           live?: WatchHandle<Chat['live']>
           inbox?: WatchHandle<Chat['inbox']>
         } = {}
-        chats.set(familiar, chat)
-        // A Familiar's chat is set up with both documents when it opens.
+        chats.set(conversation, chat)
+        // A Familiar's chat is set up with both documents when it opens, and
+        // a fork when it's made.
         void Promise.all([
-          harness.watchDoc(LiveDoc, familiar, context),
-          harness.watchDoc(InboxDoc, familiar, context),
+          harness.watchDoc(LiveDoc, conversation, context),
+          harness.watchDoc(InboxDoc, conversation, context),
         ]).then(([live, inbox]) => {
           chat.live = live
           chat.inbox = inbox

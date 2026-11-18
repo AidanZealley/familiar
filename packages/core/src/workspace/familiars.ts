@@ -117,8 +117,25 @@ export function familiarIn(
 }
 
 /**
+ * With forks on (see rooms/turn.ts), whose chat a fork was taken from,
+ * written once, in the commit that creates the fork. Hooks, sections and
+ * tools read documents but not conversation records, so they can't follow
+ * the fork's `parent` themselves.
+ */
+export const ForkOf = defineDoc<{ familiar?: FamiliarId }>({
+  kind: 'familiar.fork-of',
+  version: 1,
+  scope: 'conversation',
+  history: 'latest',
+  fork: 'initial',
+  initial: () => ({}),
+  checkpointWhen: () => true, // one ID
+})
+
+/**
  * The Familiar that owns `conversation`, for code that runs in one: a tool,
  * a hook or a prompt section. Undefined for a conversation no Familiar owns.
+ * A fork of a Familiar's chat is its.
  */
 export const familiarOf = async (
   read: DocumentReader,
@@ -126,7 +143,25 @@ export const familiarOf = async (
   context: Context,
 ) => {
   const state = await read.snapshot(Familiars, context)
-  return state && familiarIn(state, conversation)
+  return (
+    (state && familiarIn(state, conversation)) ??
+    (await read.snapshot(ForkOf, conversation, context))?.familiar
+  )
+}
+
+/**
+ * The Familiar whose chat `conversation` is, or a fork of it; undefined for
+ * memory's conversation and any other.
+ */
+export const chatOf = async (
+  read: DocumentReader,
+  conversation: ConversationId,
+  context: Context,
+) => {
+  const state = await read.snapshot(Familiars, context)
+  return state?.familiars[conversation]
+    ? (conversation as FamiliarId)
+    : (await read.snapshot(ForkOf, conversation, context))?.familiar
 }
 
 /**
@@ -134,7 +169,13 @@ export const familiarOf = async (
  * conversation no Familiar owns, where a Familiar's tools don't belong.
  */
 export async function familiarFor(tx: Tx, conversation: ConversationId) {
-  const familiar = familiarIn(await tx.doc(Familiars), conversation)
+  const state = await tx.doc(Familiars)
+  const parent = (await tx.conversation(conversation))?.parent
+  const familiar =
+    familiarIn(state, conversation) ??
+    (parent && state.familiars[parent.conversationId]
+      ? (parent.conversationId as FamiliarId)
+      : undefined)
   if (familiar === undefined) {
     throw new Error(
       'Only a Familiar has this tool; this conversation has none.',

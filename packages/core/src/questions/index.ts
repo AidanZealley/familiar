@@ -20,7 +20,7 @@ import { pluginExtensionName, type FamiliarTool } from '../plugins/index.ts'
 import { Turns } from '../rooms/rooms.ts'
 import {
   Familiars,
-  familiarIn,
+  familiarOf,
   type FamiliarId,
 } from '../workspace/familiars.ts'
 import { formProblem, type Form, type FormContent } from './form.ts'
@@ -308,12 +308,11 @@ export function createQuestions(
           if (!askBeforeRunning) {
             return undefined
           }
-          const familiars = await api.snapshot(Familiars, context)
           const reply = await ask(
             {
               kind: 'tool',
               familiar:
-                (familiars && familiarIn(familiars, api.conversationId)) ??
+                (await familiarOf(api, api.conversationId, context)) ??
                 api.conversationId,
               // A nested call shows under the call that made it.
               callId: call.parent?.callId ?? call.id,

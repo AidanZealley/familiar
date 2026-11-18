@@ -7,7 +7,7 @@ import {
   type TaskId,
 } from '@earendil-works/pi-durable'
 import { textOf } from '../conversation/message.ts'
-import { familiarOf, type FamiliarId } from '../workspace/familiars.ts'
+import { chatOf, familiarOf, type FamiliarId } from '../workspace/familiars.ts'
 import { renderSection } from './section.ts'
 import { createMemoryTools } from './tools.ts'
 import type { ViewOf } from './view.ts'
@@ -58,9 +58,10 @@ export const createMemoryExtension = (options: MemoryExtensionOptions) =>
         // the same and the provider's prompt cache holds.
         beforeRequest: async ({ messages }, api, context) => {
           const latest = messages.findLast((message) => message.role === 'user')
-          const familiar = await familiarOf(api, api.conversationId, context)
-          // Only the Familiar's chat: memory's own calls are never shown more.
-          if (!latest || familiar !== api.conversationId) {
+          // Only the Familiar's chat or a fork of it: memory's own calls
+          // are never shown more.
+          const familiar = await chatOf(api, api.conversationId, context)
+          if (!latest || familiar === undefined) {
             return
           }
           // Searched once per run and memoised, so a retried or follow-up

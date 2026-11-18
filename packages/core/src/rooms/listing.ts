@@ -2,11 +2,11 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import {
   InboxDoc,
   LiveDoc,
+  type ConversationId,
   type Harness,
   type WatchHandle,
 } from '@earendil-works/pi-durable'
 import { derivedWatch } from '../pi/watch.ts'
-import type { FamiliarId } from '../workspace/familiars.ts'
 import {
   activityOf,
   chatsOf,
@@ -17,6 +17,7 @@ import {
 import { Shown, type RoomPreview, type RoomShown } from './log.ts'
 import {
   Rooms,
+  runsIn,
   seenBy,
   Turns,
   type Room,
@@ -69,7 +70,7 @@ type Sources = {
   registry: Readonly<RoomRegistry> | null | undefined
   shown: Readonly<Record<string, RoomShown>> | null | undefined
   turns: Readonly<Record<string, TurnRecord>> | null | undefined
-  chatOf: (familiar: FamiliarId) => Chat
+  chatOf: (conversation: ConversationId) => Chat
 }
 
 /** The rooms `person` sees, as their list shows them; every room without one. */
@@ -104,18 +105,16 @@ export async function listRooms(harness: Harness, person?: string) {
     harness.snapshot(Shown, context),
     harness.snapshot(Turns, context),
   ])
-  const familiars = new Set(
-    Object.values(turns ?? {}).map((turn) => turn.familiar),
-  )
+  const conversations = new Set(Object.values(turns ?? {}).map(runsIn))
   const chats = new Map(
     await Promise.all(
-      [...familiars].map(
-        async (familiar) =>
+      [...conversations].map(
+        async (conversation) =>
           [
-            familiar,
+            conversation,
             {
-              live: await harness.snapshot(LiveDoc, familiar, context),
-              inbox: await harness.snapshot(InboxDoc, familiar, context),
+              live: await harness.snapshot(LiveDoc, conversation, context),
+              inbox: await harness.snapshot(InboxDoc, conversation, context),
             },
           ] as const,
       ),
@@ -126,8 +125,8 @@ export async function listRooms(harness: Harness, person?: string) {
       registry,
       shown,
       turns,
-      chatOf: (familiar) =>
-        chats.get(familiar) ?? { live: undefined, inbox: undefined },
+      chatOf: (conversation) =>
+        chats.get(conversation) ?? { live: undefined, inbox: undefined },
     },
     person,
   )

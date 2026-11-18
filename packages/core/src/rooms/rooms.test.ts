@@ -10,9 +10,12 @@ import {
   HANDOFF_KIND,
   MESSAGE_KIND,
   MessageError,
+  RUN_KIND,
   SCHEDULED_KIND,
   type Author,
+  type RunData,
 } from '../conversation/message.ts'
+import { transcriptReader, type Exchange } from '../memory/exchanges.ts'
 import {
   keepNothing,
   scriptedModels,
@@ -1031,4 +1034,125 @@ test("removing a Familiar stops its turns and schedules, retires its memory, ope
     ).toBeUndefined()
     expect(await harness.snapshot(Memory, String(bo), context)).toBeDefined()
   })
+})
+
+// One mind, many forks (trial, `forks: true`): see forks.ts.
+
+/** The written-back runs in a Familiar's chat, by the room entry each answered. */
+const runsIn = async (
+  workspace: Awaited<ReturnType<typeof open>>['workspace'],
+  familiar: FamiliarId,
+) =>
+  (await read(() => workspace.familiars.get(familiar)!.watch())).entries
+    .filter((entry) => entry.kind === RUN_KIND)
+    .map((entry) => (entry.data as RunData).cause)
+
+test('with forks, turns in two rooms run at once, and the next turn sees the other room’s exchange', async () => {
+  let second: () => void
+  const secondStarted = new Promise<void>((resolve) => (second = resolve))
+  const contexts: string[] = []
+  const { workspace, create, room } = await open(
+    async (request) => {
+      if (request.type !== 'message') {
+        return fauxAssistantMessage('Done.')
+      }
+      contexts.push(JSON.stringify(request.context.messages))
+      if (request.text === 'first') {
+        // Answers only once the other room's run has started: one chat
+        // queueing them would never get there.
+        await secondStarted
+        return fauxAssistantMessage('The code is 4417.')
+      }
+      second()
+      return fauxAssistantMessage(`Re: ${request.text}`)
+    },
+    { forks: true },
+  )
+  const ada = await create('Ada')
+  const dm = await room(await workspace.rooms.dm(ada, AIDAN.id))
+  const kitchen = await room(
+    await workspace.rooms.create({
+      name: 'kitchen',
+      familiars: [ada],
+      lead: ada,
+    }),
+  )
+  await dm.post({ author: AIDAN, text: 'first', requestId: 'a' })
+  await kitchen.post({ author: AIDAN, text: 'second', requestId: 'b' })
+  await expect.poll(async () => (await replies(dm)).length).toBe(1)
+  await expect.poll(async () => (await replies(kitchen)).length).toBe(1)
+
+  await kitchen.post({
+    author: AIDAN,
+    text: 'what was the code?',
+    requestId: 'c',
+  })
+  await expect.poll(async () => (await replies(kitchen)).length).toBe(2)
+  expect(contexts.at(-1)).toContain('The code is 4417.')
+})
+
+test('with forks, each turn writes back exactly once, also when a restart reruns it', async () => {
+  const storage = new ReopenableStorage()
+  const first = await open((_request, signal) => hang(signal), {
+    storage,
+    forks: true,
+  })
+  const ada = await first.create('Ada')
+  const id = await first.workspace.rooms.dm(ada, AIDAN.id)
+  const message = { author: AIDAN, text: 'Hi Ada', requestId: 'm1' }
+  const entry = await (await first.room(id)).post(message)
+  await expect
+    .poll(async () =>
+      (await first.workspace.rooms.list()).flatMap((room) =>
+        room.turns.map((turn) => turn.status),
+      ),
+    )
+    .toEqual(['running'])
+  await first.dismiss()
+
+  const second = await open(echo, { storage, forks: true })
+  const dm = await second.room(id)
+  await dm.post(message)
+  await expect.poll(async () => (await replies(dm)).length).toBe(1)
+  await dm.post({ author: AIDAN, text: 'again', requestId: 'm2' })
+  await expect.poll(async () => (await replies(dm)).length).toBe(2)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+
+  const runs = await runsIn(second.workspace, ada)
+  expect(runs).toHaveLength(2)
+  expect(runs[0]).toBe(entry)
+  // The chat itself never ran a model: every answer was in a fork.
+  const chat = (await read(() => second.workspace.familiars.get(ada)!.watch()))
+    .entries
+  expect(chat.filter((entry) => entry.kind === 'pi.assistant')).toHaveLength(0)
+  expect(chat.filter((entry) => entry.kind === MESSAGE_KIND)).toHaveLength(2)
+})
+
+test('with forks, memory reads each written-back exchange once and nothing of the forks', async () => {
+  const storage = new ReopenableStorage()
+  const { workspace, create, room, dismiss } = await open(echo, {
+    storage,
+    forks: true,
+  })
+  const ada = await create('Ada')
+  const dm = await room(await workspace.rooms.dm(ada, AIDAN.id))
+  for (const [index, text] of ['one', 'two', 'three'].entries()) {
+    await dm.post({ author: AIDAN, text, requestId: `m${index}` })
+    await expect.poll(async () => (await replies(dm)).length).toBe(index + 1)
+  }
+  await dismiss()
+
+  const exchanges: Exchange[] = []
+  await withHarness(storage, (harness) =>
+    harness.commit(
+      (tx) =>
+        transcriptReader(ada).read(tx, (exchange) => exchanges.push(exchange)),
+      context,
+    ),
+  )
+  // The third is still open: an exchange is handed on once the next input exists.
+  expect(exchanges.map((exchange) => exchange.text)).toEqual([
+    expect.stringMatching(/^one\n[\s\S]*Re: one$/),
+    expect.stringMatching(/^two\n[\s\S]*Re: two$/),
+  ])
 })

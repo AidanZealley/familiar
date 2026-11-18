@@ -3,6 +3,7 @@ import type { Message } from '@earendil-works/pi-ai'
 import {
   defineTask,
   LiveDoc,
+  type ConversationId,
   type EntryId,
   type EntryRecord,
   type Harness,
@@ -36,6 +37,15 @@ import {
   type TurnInput,
   type TurnResult,
 } from './log.ts'
+import {
+  compactMind,
+  forkContent,
+  forkMind,
+  startMind,
+  meanwhile,
+  writeBack,
+  type Forks,
+} from './forks.ts'
 import { closedTo, Rooms, Turns, type Room } from './rooms.ts'
 import { handoffsIn, STAY_QUIET } from './tools.ts'
 import { entriesOf } from '../pi/entries.ts'
@@ -51,9 +61,22 @@ type TurnStep =
   /** Waits for the turn before it in an open room to end. */
   | { phase: 'wait' }
   /** Builds the input from the room log and moves the Familiar's cursor. */
-  | { phase: 'prepare' }
-  /** Built in `prepare`, so a rerun after a restart delivers the same input. */
-  | { phase: 'deliver'; input: string; entry: ChatInput }
+  | {
+      phase: 'prepare'
+      /** With forks on, set once it gave an empty chat an entry to fork at. */
+      started?: true
+    }
+  /**
+   * Built in `prepare`, so a rerun after a restart delivers the same input.
+   * With forks on, to the fork `prepare` made, with its "Meanwhile:" lines.
+   */
+  | {
+      phase: 'deliver'
+      input: string
+      entry: ChatInput
+      conversation?: ConversationId
+      meanwhile?: string
+    }
   /** Waits for the chat to answer it, then copies the run into the room. */
   | { phase: 'answer'; submission: SubmissionId }
 
@@ -94,7 +117,7 @@ const isInput = (entry: EntryRecord) =>
  */
 async function runMessages(
   tx: Tx,
-  chat: FamiliarId,
+  chat: ConversationId,
   settled: SettledSubmissionRecord,
 ) {
   const messages: Message[] = []
@@ -176,7 +199,15 @@ function dmPerson(room: Room, cause: EntryRecord) {
     : undefined
 }
 
-export function createTurnTask(harness: Harness, timeZone: string) {
+/**
+ * The turn task. With `forks`, each turn runs in its own fork of its
+ * Familiar's chat, and writes back into the chat once settled (see forks.ts).
+ */
+export function createTurnTask(
+  harness: Harness,
+  timeZone: string,
+  forks?: Forks,
+) {
   /**
    * Copies a settled input's run into the room as a reply at `at`, unless it
    * was stopped before saying anything, then posts the handoffs the run made,
@@ -191,8 +222,16 @@ export function createTurnTask(harness: Harness, timeZone: string) {
     at: number,
   ) {
     // Reads before writes: a transaction cannot read tables after writing.
-    const messages = settled ? await runMessages(tx, familiar, settled) : []
     const turns = await tx.doc(Turns)
+    const conversation = turns[taskId]?.conversation
+    const messages = settled
+      ? await runMessages(tx, conversation ?? familiar, settled)
+      : []
+    // With forks on, the input as the fork received it, to write back.
+    const asked =
+      conversation !== undefined && settled?.entry !== undefined
+        ? await tx.entry(settled.entry)
+        : undefined
     const outcome: ReplyData['outcome'] =
       settled?.status === 'done'
         ? quiet(messages)
@@ -247,6 +286,15 @@ export function createTurnTask(harness: Harness, timeZone: string) {
       ])
       reply = posted.entry
     }
+    if (turn && asked) {
+      await writeBack(tx, familiar, asked, messages, {
+        fork: conversation!,
+        room,
+        cause,
+        outcome,
+        at,
+      })
+    }
     delete turns[taskId]
     return { reply }
   }
@@ -259,8 +307,12 @@ export function createTurnTask(harness: Harness, timeZone: string) {
    */
   async function stop(taskId: number, turn: TurnInput, context: Context) {
     const { familiar } = turn
+    // Recorded in the commit that made the fork, before anything was delivered.
+    const fork = (await harness.snapshot(Turns, context))?.[taskId]
+      ?.conversation
+    const chat = fork ?? familiar
     const found = await harness.commit(
-      (tx) => tx.submissionByRequest(familiar, inputRequest(turn)),
+      (tx) => tx.submissionByRequest(chat, inputRequest(turn)),
       context,
     )
     const submission = found && (await harness.submission(found.id, context))
@@ -270,7 +322,7 @@ export function createTurnTask(harness: Harness, timeZone: string) {
     const withdrawn =
       found.status === 'queued' ? await submission.abort(context) : undefined
     if (found.status === 'placed' || withdrawn === 'already_placed') {
-      const { run } = (await harness.snapshot(LiveDoc, familiar, context)) ?? {}
+      const { run } = (await harness.snapshot(LiveDoc, chat, context)) ?? {}
       if (run?.inputs.includes(found.id)) {
         await harness.abortTask(run.taskId, context)
       }
@@ -280,10 +332,15 @@ export function createTurnTask(harness: Harness, timeZone: string) {
     // A stopped run, unlike a failed one, leaves the inputs queued behind it
     // waiting for something to pass the inbox through a boundary. A write
     // that changes the model's context does, even an empty one. Decided from
-    // the settled input, so a rerun after a crash still sends it, once.
-    if (settled.status === 'unanswered' && settled.entry !== undefined) {
-      const chat = await harness.conversation(familiar, context)
-      await chat?.submit(
+    // the settled input, so a rerun after a crash still sends it, once. A
+    // fork has nothing queued behind its one input.
+    if (
+      fork === undefined &&
+      settled.status === 'unanswered' &&
+      settled.entry !== undefined
+    ) {
+      const conversation = await harness.conversation(familiar, context)
+      await conversation?.submit(
         {
           type: 'write',
           requestId: `wake:${taskId}`,
@@ -336,6 +393,17 @@ export function createTurnTask(harness: Harness, timeZone: string) {
             delete (await tx.doc(Turns))[task.id]
             return removed
           }
+          // A fork is taken at an entry its commit didn't write, and a new
+          // Familiar's chat has none: one is written, then this runs again.
+          if (forks && (await startMind(tx, familiar))) {
+            return {
+              status: 'running',
+              checkpoint: { phase: 'prepare', started: true },
+            }
+          }
+          const lines = forks
+            ? await meanwhile(tx, task.id, familiar, timeZone)
+            : undefined
           const shown = await catchUp(
             tx,
             familiar,
@@ -345,16 +413,24 @@ export function createTurnTask(harness: Harness, timeZone: string) {
             dmPerson(record, entry),
             addressed,
           )
+          // Last, as forking writes a table.
+          const conversation = forks ? await forkMind(tx, familiar) : undefined
           ;(await tx.doc(Turns))[task.id] = {
             room,
             familiar,
             name: familiars[familiar].name,
             cause,
+            ...(conversation !== undefined && {
+              conversation,
+              since: runtime.now(),
+            }),
           }
           return {
             status: 'running',
             checkpoint: {
               phase: 'deliver',
+              ...(conversation !== undefined && { conversation }),
+              ...(lines !== undefined && { meanwhile: lines }),
               ...chatInput(
                 entry,
                 { room, entry: cause, context: shown, addressed },
@@ -367,8 +443,11 @@ export function createTurnTask(harness: Harness, timeZone: string) {
 
       deliver: async (task, runtime, context) => {
         const { familiar } = task.input
-        const { input, entry } = task.state.checkpoint
-        const chat = await runtime.conversation(familiar, context)
+        const { input, entry, conversation, meanwhile } = task.state.checkpoint
+        const chat = await runtime.conversation(
+          conversation ?? familiar,
+          context,
+        )
         if (!chat) {
           throw new Error(`No chat for Familiar ${familiar}.`)
         }
@@ -379,10 +458,7 @@ export function createTurnTask(harness: Harness, timeZone: string) {
         const submission = await chat.submit(
           {
             type: 'input',
-            content: [
-              { type: 'text', text: entry.data.context },
-              { type: 'text', text: input },
-            ],
+            content: forkContent(entry.data.context, input, meanwhile),
             requestId: inputRequest(task.input),
             entry: entry as InputEntry,
           },
@@ -422,6 +498,9 @@ export function createTurnTask(harness: Harness, timeZone: string) {
           }),
           context,
         )
+        if (forks) {
+          await compactMind(harness, task.input.familiar, forks, context)
+        }
       },
     },
     // A room's Stop. Whatever phase it stopped in, its input is found by
@@ -444,6 +523,9 @@ export function createTurnTask(harness: Harness, timeZone: string) {
         }),
         context,
       )
+      if (forks) {
+        await compactMind(harness, task.input.familiar, forks, context)
+      }
     },
   })
 

@@ -37,6 +37,7 @@ import {
   createRoom,
   dmWith,
   Rooms,
+  runsIn,
   seenBy,
   Turns,
   updateRoom,
@@ -45,6 +46,7 @@ import {
   type RoomSetup,
 } from './rooms.ts'
 import { roomTools } from './tools.ts'
+import type { Forks } from './forks.ts'
 import { createTurnTask } from './turn.ts'
 
 /** Pi's entry bounds and ordering, scoped to one room. */
@@ -200,7 +202,7 @@ async function answeringIn(tx: Tx, room: RoomId) {
     if (String(turn.room) !== String(room) || turn.submission === undefined) {
       continue
     }
-    const live = await tx.doc(LiveDoc, turn.familiar)
+    const live = await tx.doc(LiveDoc, runsIn(turn))
     if (live.run?.inputs.includes(turn.submission)) {
       familiars.push(turn.familiar)
     }
@@ -215,9 +217,11 @@ export function createRooms(
     now: () => number
     /** Checked by `checkMaxHandoffs`. */
     maxHandoffs: number
+    /** Set when each turn runs in a fork (see forks.ts). */
+    forks?: Forks
   },
 ) {
-  const turn = createTurnTask(harness, options.timeZone)
+  const turn = createTurnTask(harness, options.timeZone, options.forks)
 
   const postScheduled: PostScheduled = async (tx, room, entry, requestId) =>
     (

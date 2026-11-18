@@ -186,6 +186,12 @@ export type WorkspaceOptions = {
    */
   contextBudget?: number
   /**
+   * Trial: one mind, many forks. Each turn runs in its own fork of its
+   * Familiar's chat, in parallel with every other, and writes back into the
+   * chat once settled (see rooms/forks.ts). Off by default.
+   */
+  forks?: boolean
+  /**
    * Delivers a notification: each scheduled run's reply, or its prompt if
    * there was none, and whatever plugins send. Without it, schedules still
    * run in the chat. Scheduled runs pass a `NotificationContext` with the
@@ -425,6 +431,9 @@ export async function openWorkspace(
       timeZone: options.timeZone,
       now: options.now ?? Date.now,
       maxHandoffs,
+      // Half the budget: about a third of it stays verbatim after compacting,
+      // and forks start compacting their own copies at three quarters.
+      ...(options.forks && { forks: { mindLimit: Math.floor(budget / 2) } }),
     })
     const schedules = createSchedules({
       notify: options.notify,

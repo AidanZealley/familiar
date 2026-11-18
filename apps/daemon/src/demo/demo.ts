@@ -63,6 +63,7 @@ export async function openDemo(
       fetch: demoFetch,
       mcpFetch: demoMcpFetch,
       mcpStdio: demoMcpStdio,
+      forks: process.env.FAMILIAR_FORKS === '1',
     },
     story.familiars[0].name,
   )

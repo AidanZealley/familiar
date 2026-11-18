@@ -1,5 +1,5 @@
 import { defineExtension, section } from '@earendil-works/pi-durable'
-import { familiarIn, Familiars } from './workspace/familiars.ts'
+import { familiarOf, Familiars } from './workspace/familiars.ts'
 
 /**
  * Who a Familiar is when it has no persona of its own: its name, its role
@@ -24,11 +24,15 @@ export const createPersona = (hostInstructions: string | undefined) =>
         'preamble',
         async (input, context) => {
           const state = await input.read.snapshot(Familiars, context)
-          const familiar = state && familiarIn(state, input.conversationId)
-          if (familiar === undefined) {
+          const familiar = await familiarOf(
+            input.read,
+            input.conversationId,
+            context,
+          )
+          if (!state || familiar === undefined) {
             return undefined
           }
-          const { name, persona } = state!.familiars[familiar]
+          const { name, persona } = state.familiars[familiar]
           return persona ?? defaultPersona(name)
         },
         { tag: false },

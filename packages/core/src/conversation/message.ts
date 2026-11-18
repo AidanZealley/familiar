@@ -228,6 +228,26 @@ export const NOTE_KIND = 'familiar.note'
 /** The entry kind a schedule's prompt is submitted as when it falls due. */
 export const SCHEDULED_KIND = 'familiar.scheduled'
 
+/**
+ * With forks on (see rooms/turn.ts), the entry a turn writes back into its
+ * Familiar's chat after its input: what its run in a fork said and did,
+ * condensed to one assistant message.
+ */
+export const RUN_KIND = 'familiar.run'
+
+export type RunData = {
+  /** The fork the run happened in. */
+  fork: ConversationId
+  room: ConversationId
+  /** The room entry it answered. */
+  cause: EntryId
+  outcome: 'answered' | 'quiet' | 'failed' | 'stopped'
+  /** When its input was given to the fork, in ms since the epoch. */
+  askedAt: number
+  /** When it settled. */
+  at: number
+}
+
 export type ScheduledData = InRoom & {
   scheduleId: string
   creator?: Author
@@ -325,7 +345,7 @@ export function saidBy(entry: EntryRecord): Said | undefined {
     }
   }
 
-  if (entry.kind === 'pi.assistant') {
+  if (entry.kind === 'pi.assistant' || entry.kind === RUN_KIND) {
     const text = textOf(message)
 
     // A reply that only called tools has nothing to show.

@@ -56,6 +56,11 @@ export const config = {
   ...paths,
   ...settings,
   host: process.env.FAMILIAR_HOST ?? '127.0.0.1',
+  /**
+   * Trial: each turn runs in its own fork of its Familiar's chat (see core's
+   * rooms/forks.ts). Computers stay off while it's on.
+   */
+  forks: process.env.FAMILIAR_FORKS === '1',
   modelChoices,
   /** Sent to push services so they can contact the installation's owner. */
   pushContact:

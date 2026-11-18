@@ -50,8 +50,9 @@ export async function serve() {
       notify: push.notify,
       plugins: await loadPlugins(config.pluginsDir, [
         webPlugin,
-        computer({ host: computers }),
+        ...(config.forks ? [] : [computer({ host: computers })]),
       ]),
+      forks: config.forks,
       // What Familiars call the owner, until they choose another name.
       people: [{ id: OWNER_ID, name: config.owner }],
       // Web search and pages are useful to any Familiar; others opt in.
