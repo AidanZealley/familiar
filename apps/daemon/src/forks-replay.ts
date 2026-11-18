@@ -166,7 +166,7 @@ try {
         if (mindEntries[at]!.kind !== RUN_KIND) {
           continue
         }
-        let size = mindSummary + kept.reduce((a, b) => a + b, 0)
+        const size = mindSummary + kept.reduce((a, b) => a + b, 0)
         mindAfter.push(size)
         if (size > MIND_LIMIT) {
           mindCompactions++
@@ -181,7 +181,6 @@ try {
           }
           kept = newest
           mindSummary = summary
-          size = mindSummary + total
         }
       }
       const lines = mindEntries
