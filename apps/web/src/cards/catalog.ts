@@ -5,6 +5,10 @@ import {
   Badge,
   Button,
   Card,
+  Carousel,
+  Chart,
+  Collapsible,
+  DataTable,
   Grid,
   Heading,
   Image,
@@ -34,6 +38,10 @@ export const catalog = createCatalog([
   Slider,
   Select,
   Button,
+  Chart,
+  DataTable,
+  Collapsible,
+  Carousel,
 ])
 
 /** The tool a Familiar shows a card with. */

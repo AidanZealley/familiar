@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useState } from 'react'
+import { Tooltip } from '@base-ui/react/tooltip'
 import { ArrowClockwiseIcon } from '@phosphor-icons/react'
 import type { Args, OnAction, OnRead } from 'gencn'
 import { useGencnView } from 'gencn/react'
@@ -14,6 +15,12 @@ import { cardStatus } from './wording'
 
 /** A card's args come from its JSON spec and state, so they're JSON. */
 const json = (args: Args) => args as JsonObject
+
+type PendingApproval = {
+  tool: string
+  args: JsonObject
+  answer: (approved: boolean) => void
+}
 
 /**
  * A card a Familiar showed. Its controls run the Familiar's tools for the
@@ -31,15 +38,42 @@ export const GenerativeCard = ({
   // Its identity as primitives, so the callbacks stay put across renders.
   const entry = card?.entry
   const call = card?.call
+  const [approval, setApproval] = useState<PendingApproval | null>(null)
   const onAction = useCallback<OnAction>(
-    (tool, args, { approved }) =>
-      room.tools.run(familiar, {
+    async (tool, args, { signal }) => {
+      const request = {
         tool,
         args: json(args),
-        approved,
         ...(entry !== undefined &&
           call !== undefined && { card: { entry, call } }),
-      }),
+      }
+      const result = await room.tools.run(familiar, request)
+      if (result.outcome !== 'ask') {
+        return result
+      }
+      if (signal.aborted) {
+        return { outcome: 'declined' }
+      }
+
+      // The hook admits one action at a time and aborts its signal on unmount.
+      const approved = await new Promise<boolean>((resolve) => {
+        const decline = () => answer(false)
+        const answer = (approved: boolean) => {
+          signal.removeEventListener('abort', decline)
+          setApproval(null)
+          resolve(approved)
+        }
+        signal.addEventListener('abort', decline, { once: true })
+        setApproval({ tool, args: request.args, answer })
+      })
+      if (!approved || signal.aborted) {
+        return { outcome: 'declined' }
+      }
+      const run = await room.tools.run(familiar, { ...request, approved: true })
+      return run.outcome === 'ask'
+        ? { outcome: 'failed', message: 'The tool still requires approval.' }
+        : run
+    },
     [room, familiar, entry, call],
   )
   const onRead = useCallback<OnRead>(
@@ -52,39 +86,24 @@ export const GenerativeCard = ({
     },
     [room, familiar],
   )
-  const { content, phase, refresh } = useGencnView(spec, {
+  const [refreshPaused, setRefreshPaused] = useState(false)
+  const { view, ref, phase, refresh, refreshIntervalMs } = useGencnView(spec, {
     blocks,
+    minRefreshIntervalMs: 500,
+    refreshPaused,
     onAction,
     onRead,
   })
 
-  // Reads only while the card is on screen, so history doesn't query the
-  // house for every old card.
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const element = ref.current
-    if (!refresh || !element) {
-      return
-    }
-    let visible = false
-    const observer = new IntersectionObserver(([entry]) => {
-      const now = !!entry?.isIntersecting
-      if (now && !visible) {
-        void refresh()
-      }
-      visible = now
-    })
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [refresh])
-
-  const status = cardStatus(phase)
-  const busy = phase.kind === 'running' || phase.kind === 'reading'
+  const automaticRead = phase.kind === 'reading' && phase.source === 'automatic'
+  const status = automaticRead ? undefined : cardStatus(phase)
+  const busy =
+    phase.kind === 'running' || (phase.kind === 'reading' && !automaticRead)
   return (
     <div ref={ref} className="flex max-w-md flex-col gap-2">
       <div className="relative">
         <div className={cn(phase.kind === 'unavailable' && 'opacity-40')}>
-          {content ?? <div className="h-24 border border-dashed" />}
+          {view ?? <div className="h-24 border border-dashed" />}
         </div>
         {phase.kind === 'unavailable' && (
           <div className="absolute inset-0 grid place-content-center gap-2 text-sm text-muted-foreground">
@@ -103,18 +122,57 @@ export const GenerativeCard = ({
       </div>
       {(status || refresh) && phase.kind !== 'unavailable' && (
         <div className="flex min-h-6 items-center justify-between gap-2 text-xs">
-          <p
-            role={phase.kind === 'idle' ? 'alert' : undefined}
-            className={cn(
-              'flex min-w-0 items-center gap-2',
-              phase.kind === 'idle'
-                ? 'text-destructive'
-                : 'text-muted-foreground',
+          <div className="flex min-w-0 items-center gap-2">
+            {refreshIntervalMs !== undefined && (
+              <Tooltip.Root>
+                <Tooltip.Trigger
+                  type="button"
+                  onClick={() => setRefreshPaused((paused) => !paused)}
+                  className={cn(
+                    'inline-flex shrink-0 items-center gap-1.5 rounded-sm focus-visible:outline-2',
+                    refreshPaused
+                      ? 'text-muted-foreground'
+                      : 'text-emerald-700 dark:text-emerald-400',
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 rounded-full bg-current"
+                  />
+                  {refreshPaused ? 'Paused' : 'Live'}
+                </Tooltip.Trigger>
+                <Tooltip.Portal>
+                  <Tooltip.Positioner
+                    side="top"
+                    sideOffset={6}
+                    className="z-50"
+                  >
+                    <Tooltip.Popup className="rounded-md border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md">
+                      {refreshPaused
+                        ? 'Resume updates every '
+                        : 'Updates every '}
+                      {refreshIntervalMs < 1_000
+                        ? `${refreshIntervalMs} ms`
+                        : `${refreshIntervalMs / 1_000} s`}
+                      {!refreshPaused && '. Click to pause.'}
+                    </Tooltip.Popup>
+                  </Tooltip.Positioner>
+                </Tooltip.Portal>
+              </Tooltip.Root>
             )}
-          >
-            {busy && <HourglassSpinner />}
-            <span className="line-clamp-2">{status}</span>
-          </p>
+            <p
+              role={phase.kind === 'idle' ? 'alert' : undefined}
+              className={cn(
+                'flex min-w-0 items-center gap-2',
+                phase.kind === 'idle'
+                  ? 'text-destructive'
+                  : 'text-muted-foreground',
+              )}
+            >
+              {busy && <HourglassSpinner />}
+              <span className="line-clamp-2">{status}</span>
+            </p>
+          </div>
           {refresh && (
             <Button
               size="icon-xs"
@@ -128,21 +186,12 @@ export const GenerativeCard = ({
           )}
         </div>
       )}
-      {phase.kind === 'asking' && (
+      {approval && (
         <ToolApproval
-          tool={phase.tool}
-          args={phase.args}
-          onApprove={() => phase.answer(true)}
-          onDecline={() => phase.answer(false)}
-        />
-      )}
-      {phase.kind === 'confirming' && (
-        <ToolApproval
-          tool={phase.tool}
-          args={phase.args}
-          confirm={phase.confirm}
-          onApprove={() => phase.answer(true)}
-          onDecline={() => phase.answer(false)}
+          tool={approval.tool}
+          args={approval.args}
+          onApprove={() => approval.answer(true)}
+          onDecline={() => approval.answer(false)}
         />
       )}
     </div>

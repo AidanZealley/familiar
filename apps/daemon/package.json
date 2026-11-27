@@ -31,7 +31,7 @@
     "@mdream/js": "2.0.3",
     "@modelcontextprotocol/client": "catalog:",
     "cross-spawn": "7.0.6",
-    "gencn": "file:/home/aidanzealley/code/gencn/packages/core",
+    "gencn": "file:/home/aidanzealley/.t3/worktrees/gencn/t3-75330d40-afede13d07b0e237/packages/core",
     "hono": "catalog:",
     "piscina": "5.3.2",
     "web-push": "3.6.7",

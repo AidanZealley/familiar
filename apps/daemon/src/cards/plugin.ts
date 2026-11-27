@@ -23,11 +23,11 @@ import { catalog, SHOW_CARD, type CardDetails } from '@familiar-ai/web/cards'
 /** Blocks a person uses: each must do something, or it would mislead. */
 const CONTROLS = ['Switch', 'Slider', 'Select', 'Button']
 
-const description = `Show the person a small card in the conversation: a device's status, a few readings, a photo, or controls such as a light's switch and brightness. Use a card when seeing or changing a few things at once is easier than reading a reply.
+const description = `Show the person a small card in the conversation: a status, a few readings, a photo, or controls. Use a card when seeing or changing a few things at once is easier than reading a reply.
 
 Call show_card directly, never from a codemode script: only a direct call shows the card.
 
-Controls run your MCP connection tools directly when the person uses them, without you: callTool's tool is the tool's full name, such as mcp__home__HassTurnOn (find tools with tool_search first). Bind each control's value to state with $bindState and pass it in args with $state.
+Controls run your MCP connection tools directly when the person uses them, without you: Use tool_search to find the full tool name for callTool. For tool-backed Switch, Slider, and Select controls, bind the value with $bindState, provide its initial value in state, and use $state in args when the tool needs the value.
 
 ${toolPrompt(catalog)}`
 

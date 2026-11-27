@@ -5,11 +5,8 @@ import {
 import { homeState } from './home.ts'
 import type { Scenario } from './scenario.ts'
 
-// A card of controls over the pretend Home Assistant, as a model would
-// write it having just read GetLiveContext: switches bind turnOn and
-// turnOff, the slider and select call tools that take the value, a button
-// confirms first, and a refresh reads the house again by each device's name.
-
+// GetLiveContext supplies the initial values and refresh reads. Changing
+// the heating mode exercises the host's approval policy.
 const tool = (name: string) => `mcp__home-assistant__${name}`
 
 const onOff = (name: string) => {
@@ -110,11 +107,6 @@ const controlsCard = () => {
             params: {
               tool: tool('HassTurnOff'),
               args: { name: 'Desk Lamp', domain: ['light'] },
-            },
-            confirm: {
-              title: 'Turn the desk lamp off?',
-              message: 'It is at ${/desk/brightness}%.',
-              confirmLabel: 'Turn off',
             },
             onSuccess: { set: { '/desk/on': false } },
           },
