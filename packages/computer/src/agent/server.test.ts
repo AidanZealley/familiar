@@ -1,10 +1,17 @@
-import { existsSync, mkdtempSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { expect, test } from 'vitest'
-import { ASLEEP, CONTROL_TOOL, INFO_TOOL, PERSON_USED } from '../tools.ts'
+import {
+  ASLEEP,
+  CONTROL_TOOL,
+  EXPORT_TOOL,
+  INFO_TOOL,
+  PERSON_USED,
+} from '../tools.ts'
 import { activity } from './activity.ts'
 import { computerControl } from './control.ts'
 import type { Browser } from './browser.ts'
@@ -165,4 +172,32 @@ test('a take-over waits for calls on the display already running, and no action 
   expect(held).toBe(true)
   person.abort()
   expect((await typing).ran).toBe(false)
+})
+
+test('the agent exports only regular files, never waiting on a pipe, and nothing past the end', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'familiar-export-'))
+  writeFileSync(join(home, 'part'), 'G28')
+  execFileSync('mkfifo', [join(home, 'pipe')])
+  const [agentSide, hostSide] = InMemoryTransport.createLinkedPair()
+  await computerServer(
+    { mask: (text: string) => text } as unknown as Browser,
+    home,
+    activity(undefined, () => {}),
+    computerControl(),
+    { done: Promise.resolve(), takeNote: () => undefined },
+  ).connect(agentSide)
+  const client = new Client({ name: 'test', version: '1.0.0' })
+  await client.connect(hostSide)
+  const read = (path: string, offset = 0) =>
+    client.callTool({ name: EXPORT_TOOL, arguments: { path, offset } })
+
+  expect(await read('part', 1)).toMatchObject({
+    content: [{ resource: { blob: btoa('28') } }],
+  })
+  expect(await read('part', 3)).toMatchObject({
+    content: [{ resource: { blob: '' } }],
+  })
+  for (const path of ['pipe', '.', 'missing']) {
+    expect((await read(path)).isError).toBe(true)
+  }
 })

@@ -39,9 +39,16 @@ Turning the plugin off for a Familiar, or removing the Familiar, deletes its com
 - `screen_screenshot`, `screen_click`, `screen_type`, `screen_key`, `screen_scroll`: any app on the desktop, by pixel. The desktop starts at 1280×800.
 - `run_command`: a shell command in its home directory, for up to 10 minutes
 - `read_file`, `write_file`: text files
+- `export_file`: copies a file to the host. See [Exports](#exports).
 - `saved_logins`, `request_login`, `sign_in`: see [Saved logins](#saved-logins)
 
-The tools that only look (`browser_snapshot`, `browser_screenshot`, `screen_screenshot`, `read_file`) and `browser_navigate` run at once. The rest ask the person first. Keep that default wherever your UI can answer approvals: without it, nobody approves what the Familiar submits, posts, buys or downloads.
+The tools that only look (`browser_snapshot`, `browser_screenshot`, `screen_screenshot`, `read_file`), `export_file` and `browser_navigate` run at once. The rest ask the person first. Keep that default wherever your UI can answer approvals: without it, nobody approves what the Familiar submits, posts, buys or downloads.
+
+## Exports
+
+`export_file` copies a file off the computer so other tools, such as a local MCP server, can use it. The daemon keeps each copy for a day in `exports` in its data directory, up to 256 MB a file and 2 GB in all. In your own workspace, pass `computer({ host, exports })` with a `save(name, bytes)` that stores the file and answers where; without it the tool isn't offered. Both come from the computer, so limit the size and never use the name as a path.
+
+Any MCP server a Familiar can use may be given an exported file. Treat it as untrusted there.
 
 ## Sleep, wake and limits
 

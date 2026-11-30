@@ -131,7 +131,27 @@ export const computerTools = {
   },
 } satisfies Record<string, ComputerTool>
 
-export type ComputerToolName = keyof typeof computerTools
+/** The most bytes of a file one export call carries. */
+export const EXPORT_CHUNK = 1024 * 1024
+
+/** The agent's half of the plugin's `export_file`. */
+export const EXPORT_TOOL = 'export_file'
+
+/**
+ * Every tool the agent runs for a Familiar: those it's offered as they are,
+ * and those the plugin offers as more than a forwarded call.
+ */
+export const agentTools = {
+  ...computerTools,
+  [EXPORT_TOOL]: {
+    description:
+      'For the host: the bytes of a file from `offset`, none at its end.',
+    input: z.object({ path: z.string(), offset: z.number().int().min(0) }),
+    reads: true,
+  },
+} satisfies Record<string, ComputerTool>
+
+export type AgentToolName = keyof typeof agentTools
 
 /** What a tool's annotations say, as MCP and Familiar's approval read them. */
 export const annotationsOf = (tool: ComputerTool) => ({

@@ -11,5 +11,6 @@ export type {
   ComputersSummary,
   Usage,
 } from './host.ts'
+export type { ComputerExports } from './export-tool.ts'
 export type { ComputerLogin } from './logins.ts'
 export { computer, type ComputerOptions } from './plugin.ts'
