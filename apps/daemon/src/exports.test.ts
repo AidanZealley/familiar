@@ -8,7 +8,7 @@ import {
   utimesSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { expect, onTestFinished, test } from 'vitest'
 import { exportFolder } from './exports.ts'
 
@@ -30,9 +30,12 @@ test('each export is its own private file in the folder, whatever its name', asy
   const first = await exports.save('part.gcode', parts('G28\n', 'G90\n'))
   const second = await exports.save('part.gcode', parts('other'))
   expect(first).not.toBe(second)
-  expect(first).toMatch(/\/part\.gcode$/)
+  expect(basename(first)).toBe('part.gcode')
   expect(readFileSync(first, 'utf8')).toBe('G28\nG90\n')
-  expect(statSync(first).mode & 0o777).toBe(0o600)
+  // Windows has no mode bits.
+  if (process.platform !== 'win32') {
+    expect(statSync(first).mode & 0o777).toBe(0o600)
+  }
 
   for (const name of ['..', '../../escape', '..\\escape', '', '.hidden']) {
     const path = await exports.save(name, parts('x'))
