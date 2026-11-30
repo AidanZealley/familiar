@@ -7,7 +7,7 @@ import type { LiveStatusProps } from './types'
 const line = 'flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground'
 
 /**
- * The most pressing of a room's turns, on one line: who's answering, else
+ * The most pressing of a room's turns, on one line: who's working, else
  * queued, else busy in another room. Nothing while no one is working on it.
  */
 export const LiveStatus = ({ live, className }: LiveStatusProps) => {
@@ -20,7 +20,7 @@ export const LiveStatus = ({ live, className }: LiveStatusProps) => {
       <span className={cn(line, className)}>
         <span className="shimmer truncate">
           {names(live.running)} {live.running.length > 1 ? 'are' : 'is'}{' '}
-          answering
+          working
         </span>
       </span>
     )
