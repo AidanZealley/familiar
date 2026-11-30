@@ -14,7 +14,7 @@ import {
 import { createHttpApi } from '@familiar-ai/core/http'
 import { MemoryStorage } from '@familiar-ai/core/storage/memory'
 import { expect, onTestFinished, test } from 'vitest'
-import { computer, type ComputerHost } from './index.ts'
+import { computer, type ComputerExports, type ComputerHost } from './index.ts'
 
 /** Keeps what Familiar committed when it closes, so it can reopen. */
 class ReopenableStorage extends MemoryStorage {
@@ -38,6 +38,7 @@ async function open(
   host: ComputerHost,
   storage = new ReopenableStorage(),
   secrets = memorySecrets(),
+  exports?: ComputerExports,
 ) {
   const faux = fauxProvider({ models: [{ id: 'faux-1' }] })
   const models = createModels()
@@ -48,7 +49,7 @@ async function open(
     models,
     chatModel: { provider: 'faux', modelId: 'faux-1' },
     timeZone: 'UTC',
-    plugins: [computer({ host })],
+    plugins: [computer({ host, exports })],
     defaultCapabilities: { plugins: ['computer'] },
   })
   await workspace.connections.updateToolSettings(
@@ -296,4 +297,57 @@ test('a login saved privately in the chat signs in, and its password never reach
     },
   ])
   expect(written.join('')).not.toContain(password)
+})
+
+test("export_file saves every chunk in order without asking, and a failure is the Familiar's to read", async () => {
+  const { host } = fakeHost(async () => '')
+  const file = 'G28\nG90\n'
+  host.call = async (_id, _tool, args) => {
+    const offset = args.offset as number
+    if (args.path === 'missing') {
+      return { content: [{ type: 'text', text: 'No file.' }], isError: true }
+    }
+    const blob = btoa(file.slice(offset, offset + 3))
+    return {
+      content: [
+        ...(offset ? [] : [{ type: 'text' as const, text: 'It just woke.' }]),
+        { type: 'resource', resource: { uri: 'file:///part.gcode', blob } },
+      ],
+    }
+  }
+  const saved: { name: string; text: string }[] = []
+  const { faux, workspace, dm } = await open(host, undefined, undefined, {
+    save: async (name, bytes) => {
+      let text = ''
+      for await (const part of bytes) {
+        text += new TextDecoder().decode(part)
+      }
+      saved.push({ name, text })
+      return '/exports/1/part.gcode'
+    },
+  })
+  onTestFinished(() => workspace.dismiss())
+  const ada = await workspace.familiars.create({ name: 'Ada' })
+  const results: string[] = []
+  faux.setResponses([
+    call('export_file', { path: 'out/part.gcode' }),
+    (context: Context) => {
+      results.push(lastResult(context))
+      return call('export_file', { path: 'missing' })
+    },
+    (context: Context) => {
+      results.push(lastResult(context))
+      return fauxAssistantMessage('Done.')
+    },
+  ])
+  const room = await dm(ada.id)
+  await replyTo(
+    room,
+    await room.post({ author: owner, text: 'Export', requestId: 'export' }),
+  )
+  expect(saved).toEqual([{ name: 'part.gcode', text: file }])
+  expect(results).toEqual([
+    'It just woke.\n\nExported to /exports/1/part.gcode',
+    'Not exported: No file.',
+  ])
 })

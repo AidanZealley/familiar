@@ -1,6 +1,7 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, stat, writeFile } from 'node:fs/promises'
 import { machine } from 'node:os'
 import { dirname, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import {
   McpServer,
   type CallToolResult,
@@ -9,10 +10,11 @@ import {
 import type { Page } from 'playwright'
 import { z } from 'zod'
 import {
+  agentTools,
   annotationsOf,
   ASLEEP,
-  computerTools,
   CONTROL_TOOL,
+  EXPORT_CHUNK,
   type ComputerTool,
   INFO_TOOL,
   PROGRESS_MS,
@@ -20,7 +22,7 @@ import {
   signInControls,
   type ComputerInfo,
   PERSON_USED,
-  type ComputerToolName,
+  type AgentToolName,
 } from '../tools.ts'
 import { KEEP_TEXT } from '../shorten.ts'
 import type { Activity } from './activity.ts'
@@ -31,8 +33,8 @@ import { screen } from './screen.ts'
 import { runCommand } from './shell.ts'
 import { signIn } from './sign-in.ts'
 
-type Args<Name extends ComputerToolName> = z.infer<
-  (typeof computerTools)[Name]['input']
+type Args<Name extends AgentToolName> = z.infer<
+  (typeof agentTools)[Name]['input']
 >
 
 /**
@@ -40,7 +42,7 @@ type Args<Name extends ComputerToolName> = z.infer<
  * must not change the display, such as by starting the browser.
  */
 type Handlers = {
-  [Name in ComputerToolName]: (
+  [Name in AgentToolName]: (
     args: Args<Name>,
     signal: AbortSignal,
     using: boolean,
@@ -198,11 +200,32 @@ export function computerServer(
       await writeFile(file, content)
       return text(`Wrote ${file}.`)
     },
+    export_file: async ({ path, offset }) => {
+      const source = resolve(home, path)
+      // Checked before opening, as opening a pipe would wait for its writer.
+      if (!(await stat(source)).isFile()) {
+        return text('Only a regular file can be exported.', true)
+      }
+      const file = await open(source)
+      try {
+        const { buffer, bytesRead } = await file.read(
+          Buffer.alloc(EXPORT_CHUNK),
+          0,
+          EXPORT_CHUNK,
+          offset,
+        )
+        const blob = buffer.toString('base64', 0, bytesRead)
+        const uri = pathToFileURL(source).href
+        return { content: [{ type: 'resource', resource: { uri, blob } }] }
+      } finally {
+        await file.close()
+      }
+    },
   }
 
   const server = new McpServer({ name: 'familiar-computer', version: '1.0.0' })
-  for (const [name, tool] of Object.entries(computerTools)) {
-    const handle = handlers[name as ComputerToolName] as (
+  for (const [name, tool] of Object.entries(agentTools)) {
+    const handle = handlers[name as AgentToolName] as (
       args: unknown,
       signal: AbortSignal,
       using: boolean,

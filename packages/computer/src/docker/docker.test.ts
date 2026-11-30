@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -120,7 +120,22 @@ test.skipIf(!hasImage)(
       models,
       chatModel: { provider: 'faux', modelId: 'faux-1' },
       timeZone: 'UTC',
-      plugins: [computer({ host })],
+      plugins: [
+        computer({
+          host,
+          exports: {
+            save: async (name, bytes) => {
+              let size = 0
+              const hash = createHash('sha256')
+              for await (const part of bytes) {
+                size += part.length
+                hash.update(part)
+              }
+              return `${name} ${size} ${hash.digest('hex')}`
+            },
+          },
+        }),
+      ],
       defaultCapabilities: { plugins: ['computer'] },
     })
     onTestFinished(() => workspace.dismiss())
@@ -187,6 +202,23 @@ test.skipIf(!hasImage)(
         .flatMap((block) => (block.type === 'text' ? [block.text] : []))
         .join('\n')
     }
+
+    // A file bigger than one message is exported whole.
+    const sum = await run(
+      'head -c 20000000 /dev/urandom > big.gcode && sha256sum < big.gcode',
+    )
+    faux.setResponses([
+      call('export_file', { path: 'big.gcode' }),
+      (context: Context) => {
+        final = lastResult(context)
+        return fauxAssistantMessage('Exported.')
+      },
+    ])
+    await replyTo(
+      dm,
+      await dm.post({ author: owner, text: 'Export it', requestId: 'export' }),
+    )
+    expect(final).toContain(`big.gcode 20000000 ${sum.slice(0, 64)}`)
 
     // Package installation works through apt's explicit proxy config even
     // with no proxy environment. The agent and installed apps stay unprivileged.

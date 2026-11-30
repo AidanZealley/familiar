@@ -12,6 +12,7 @@ import {
 import { settingsComputerLimit } from './computer-limit.ts'
 import { config, dataPath, deviceId } from './config.ts'
 import { stdioTransport } from './mcp-stdio.ts'
+import { exportFolder } from './exports.ts'
 import { ensureDataDir } from './paths.ts'
 import { offeredModels, openModels } from './models.ts'
 import { WEB_RENDERING } from './rendering.ts'
@@ -38,6 +39,8 @@ export async function serve() {
     hostId: computerHostId(),
     maxComputers: computerLimit.get,
   })
+  const exports = exportFolder(dataPath('exports'))
+  await exports.clean()
   const { modelChoices, chatModel } = await offeredModels(models)
   const { workspace } = await openDaemonWorkspace(
     {
@@ -56,7 +59,7 @@ export async function serve() {
       notify: push.notify,
       plugins: await loadPlugins(config.pluginsDir, [
         webPlugin,
-        computer({ host: computers }),
+        computer({ host: computers, exports }),
       ]),
       // What Familiars call the owner, until they choose another name.
       people: [{ id: OWNER_ID, name: config.owner }],

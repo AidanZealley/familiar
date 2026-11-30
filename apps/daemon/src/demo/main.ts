@@ -1,5 +1,9 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { computer } from '@familiar-ai/computer'
 import { dockerHost } from '@familiar-ai/computer/docker'
+import { exportFolder } from '../exports.ts'
 import { resolvePaths } from '../paths.ts'
 import { openPush } from '../push.ts'
 import { serveWorkspace } from '../serve.ts'
@@ -28,7 +32,14 @@ const workspace = await openDemo(
     console.log('Notification:', JSON.stringify(notification))
     await push.notify(notification)
   },
-  [computer({ host: computers })],
+  [
+    computer({
+      host: computers,
+      exports: exportFolder(
+        mkdtempSync(join(tmpdir(), 'familiar-demo-exports-')),
+      ),
+    }),
+  ],
 )
 serveWorkspace(workspace, {
   host: '127.0.0.1',
