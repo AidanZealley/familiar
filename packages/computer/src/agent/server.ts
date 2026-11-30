@@ -405,7 +405,7 @@ export function computerServer(
   return server
 }
 
-/** The distribution's name, such as "Debian GNU/Linux 12 (bookworm)". */
+/** The distribution's name, such as "Debian GNU/Linux 13 (trixie)". */
 const osName = async () =>
   (await readFile('/etc/os-release', 'utf8').catch(() => '')).match(
     /^PRETTY_NAME="?([^"\n]*)"?$/m,

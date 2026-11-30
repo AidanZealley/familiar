@@ -11,7 +11,7 @@
 # publishes it for linux/amd64 and linux/arm64 when that name is new.
 
 # Pinned, so a new base image is a change here, and so a new image.
-FROM node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
+FROM node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4
 # Links the image published on ghcr.io to its repository.
 LABEL org.opencontainers.image.source=https://github.com/AidanZealley/familiar
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright LANG=C.UTF-8

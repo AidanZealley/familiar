@@ -29,7 +29,7 @@ await workspace.familiars.create({
 // Later: familiar.setCapabilities({ plugins: [] }) turns it off
 ```
 
-The host downloads the image (about 420 MB, 1.5 GB unpacked) in the background when the workspace opens, and removes old versions once it's ready.
+The host downloads the image (about 440 MB, 1.7 GB unpacked) in the background when the workspace opens, and removes old versions once it's ready.
 
 Turning the plugin off for a Familiar, or removing the Familiar, deletes its computer and its disk. Confirm first in your UI.
 
