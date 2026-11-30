@@ -19,8 +19,7 @@ export const LiveStatus = ({ live, className }: LiveStatusProps) => {
     return (
       <span className={cn(line, className)}>
         <span className="shimmer truncate">
-          {names(live.running)} {live.running.length > 1 ? 'are' : 'is'}{' '}
-          working
+          {names(live.running)} {live.running.length > 1 ? 'are' : 'is'} working
         </span>
       </span>
     )
