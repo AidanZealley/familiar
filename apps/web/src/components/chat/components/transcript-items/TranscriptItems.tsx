@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import { cn } from 'cn'
 import { Marker, MarkerContent } from '@/components/ui/marker'
 import {
@@ -10,7 +10,11 @@ import { TranscriptItem } from '../transcript-item'
 import type { TranscriptItemsProps } from './types'
 
 /** The transcript's items, with the newest turn anchored while it's in view. */
-export const TranscriptItems = ({ items, dm, turns }: TranscriptItemsProps) => {
+export const TranscriptItems = memo(function TranscriptItems({
+  items,
+  dm,
+  turns,
+}: TranscriptItemsProps) {
   const busyFamiliars = useMemo(
     () =>
       new Set<number>(
@@ -73,4 +77,4 @@ export const TranscriptItems = ({ items, dm, turns }: TranscriptItemsProps) => {
       />
     </MessageScrollerItem>
   ))
-}
+})
