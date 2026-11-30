@@ -1,4 +1,5 @@
 import { useRoom } from '@familiar-ai/client/react'
+import type { TranscriptItem } from '@familiar-ai/client'
 import { cn } from 'cn'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { PaneLoader } from '@/components/pane-loader'
@@ -25,6 +26,8 @@ import { SignIn } from './components/sign-in'
 import { TranscriptItems } from './components/transcript-items'
 import { useReadWhileOpen } from './read'
 import type { ChatProps } from './types'
+
+const emptyTranscript: readonly TranscriptItem[] = []
 
 /**
  * The open room: its header, its transcript, the sends on their way at its
@@ -144,7 +147,7 @@ export const Chat = ({ room }: ChatProps) => {
                 className="mx-auto min-h-0 w-full max-w-(--page-width) shrink-0 grow gap-5 p-4 pt-[calc(var(--header-overlap,var(--chrome))+1rem)]"
               >
                 <TranscriptItems
-                  items={transcript?.items ?? []}
+                  items={transcript?.items ?? emptyTranscript}
                   dm={room.kind === 'dm'}
                   turns={room.turns}
                 />
