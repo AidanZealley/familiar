@@ -55,6 +55,7 @@ import {
   openPlugins,
   type FamiliarPlugin,
 } from '../plugins/index.ts'
+import { createFiles, type FilesApi, type FileStore } from '../files/index.ts'
 import {
   createImages,
   imagesExtension,
@@ -207,6 +208,11 @@ export type WorkspaceOptions = {
    * carry words only.
    */
   images?: ImagesOptions
+  /**
+   * Where files people send are kept. Without it, uploads are refused as
+   * `unavailable`.
+   */
+  files?: FileStore
   /** Host-provided JavaScript runner. When supplied, chats also get Code Mode. */
   codemodeSandbox?: CodemodeToolOptions['sandbox']
   /**
@@ -386,6 +392,8 @@ export type Workspace = {
   rooms: RoomsApi
   /** The images messages carry: uploaded first, then named by a message. */
   images: ImagesApi
+  /** The files messages carry: uploaded first, then named by a message. */
+  files: FilesApi
   /** Settles on dismissal or a storage failure. Failed instances must be reopened. */
   readonly closed: Promise<SessionEnd>
   /** The owner's login with the models' provider, if the host passed `account`. */
@@ -457,6 +465,7 @@ export async function openWorkspace(
     const rooms = createRooms(harness, {
       images,
       allowTools: options.allowRoomTools,
+      files: options.files,
       timeZone: options.timeZone,
       now: options.now ?? Date.now,
     })
@@ -752,6 +761,7 @@ export async function openWorkspace(
       setModelDefaults: (change) =>
         harness.commit((tx) => settings.setDefaults(tx, change), context),
       rooms: rooms.api,
+      files: createFiles(options.files),
       images,
       account: account?.api,
       mcp: mcp.api,

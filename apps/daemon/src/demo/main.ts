@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { computer } from '@familiar-ai/computer'
 import { dockerHost } from '@familiar-ai/computer/docker'
-import { exportFolder } from '../exports.ts'
+import { exportsIn, fileStoreIn, keptFiles } from '../kept-files.ts'
 import { resolvePaths } from '../paths.ts'
 import { openPush } from '../push.ts'
 import { serveWorkspace } from '../serve.ts'
@@ -27,6 +27,8 @@ const computers = dockerHost({
   hostId: 'demo',
   maxComputers: computerLimit.get,
 })
+const data = mkdtempSync(join(tmpdir(), 'familiar-demo-'))
+const files = fileStoreIn(keptFiles(join(data, 'files'), { days: 7 }))
 const workspace = await openDemo(
   async (notification) => {
     console.log('Notification:', JSON.stringify(notification))
@@ -35,11 +37,11 @@ const workspace = await openDemo(
   [
     computer({
       host: computers,
-      exports: exportFolder(
-        mkdtempSync(join(tmpdir(), 'familiar-demo-exports-')),
-      ),
+      exports: exportsIn(keptFiles(join(data, 'exports'), { days: 1 })),
+      files,
     }),
   ],
+  files,
 )
 serveWorkspace(workspace, {
   host: '127.0.0.1',

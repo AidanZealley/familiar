@@ -20,6 +20,12 @@ export type {
   SCHEDULED_KIND,
 } from '../conversation/message.ts'
 export type {
+  FILE_LIMITS,
+  FileErrorCode,
+  FileId,
+  FileRef,
+} from '../files/types.ts'
+export type {
   IMAGE_LIMITS,
   ImageErrorCode,
   ImageId,

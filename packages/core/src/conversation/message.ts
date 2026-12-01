@@ -7,6 +7,7 @@ import type {
   TaskId,
   Tx,
 } from '@earendil-works/pi-durable'
+import { FILE_LIMITS, type FileId, type FileRef } from '../files/types.ts'
 import { IMAGE_LIMITS, isImageId, type ImageId } from '../images/types.ts'
 import { entriesOf } from '../pi/entries.ts'
 
@@ -28,12 +29,14 @@ export type Author = {
 
 /**
  * A person's message as stored, without parsing the model's copy. `images`
- * counts what it carried: the model's copy has the images themselves.
+ * counts what it carried: the model's copy has the images themselves, and a
+ * line for each of its `files`.
  */
 export type MessageData = {
   author: Author
   text: string
   images?: number
+  files?: FileRef[]
 } & InRoom
 
 /**
@@ -68,6 +71,7 @@ export const MESSAGE_LIMITS = {
   requestId: 128,
   authorId: 256,
   authorName: 128,
+  fileId: 128,
 } as const
 
 /**
@@ -99,6 +103,47 @@ export function withImages(text: string, images = 0) {
   const marker = `[${images} image${images === 1 ? '' : 's'}]`
   return text ? `${text} ${marker}` : marker
 }
+
+/**
+ * `files` as a message names them: at most `FILE_LIMITS.count` file IDs.
+ * Throws a MessageError otherwise. `post` checks each is kept.
+ */
+function admitFiles(files: unknown): FileId[] {
+  if (
+    !Array.isArray(files) ||
+    files.length > FILE_LIMITS.count ||
+    !files.every((id) => bounded(id, MESSAGE_LIMITS.fileId))
+  ) {
+    throw new MessageError(
+      `A message may carry at most ${FILE_LIMITS.count} files, by file ID.`,
+    )
+  }
+  return files
+}
+
+const sizeOf = (bytes: number) =>
+  bytes < 1024 * 1024
+    ? `${Math.ceil(bytes / 1024)} KB`
+    : `${Math.round(bytes / 1024 / 1024)} MB`
+
+/**
+ * `text` with a line for each file that came with it, as a Familiar reads
+ * it, with the ID a tool takes it by.
+ */
+export const withFiles = (text: string, files: readonly FileRef[] = []) =>
+  [
+    ...(text ? [text] : []),
+    ...files.map(
+      ({ id, name, size }) =>
+        `[File ${formatAuthor(name)}, ${sizeOf(size)}, id ${id}]`,
+    ),
+  ].join('\n')
+
+/** `text` with its files' names, as memory keeps it: their IDs don't last. */
+const withFileNames = (text: string, files: readonly FileRef[] = []) =>
+  [text, ...files.map(({ name }) => `[file ${formatAuthor(name)}]`)]
+    .filter(Boolean)
+    .join(' ')
 
 /** A message the admission rules refuse; nothing was sent. */
 export class MessageError extends TypeError {}
@@ -133,7 +178,7 @@ const personRequestId = (author: Author, requestId: string) =>
 /**
  * Checks the words and request ID every message and note carries, and returns
  * them. Throws a MessageError for `what` they don't fit. `empty` allows no
- * words, as for a message of images alone.
+ * words, as for a message of images or files alone.
  */
 function admitText(
   what: string,
@@ -165,23 +210,30 @@ function admitText(
 
 /**
  * The single admission check for a person's message: a valid author, words
- * within bounds, images as `admitImages` allows, and a bounded request ID.
- * Words may be left out only when it has images. Throws a MessageError
- * otherwise.
+ * within bounds, images and files as `admitImages` and `admitFiles` allow,
+ * and a bounded request ID. Words may be left out only when it has either.
+ * Throws a MessageError otherwise.
  */
 export function admitMessage(message: {
   author: Author
   text: string
   requestId: string
   images?: readonly ImageId[]
+  files?: readonly FileId[]
 }) {
   const author = authorSnapshot(message.author)
   const images = message.images === undefined ? [] : admitImages(message.images)
-  const { text, requestId } = admitText('A message', message, !!images.length)
+  const files = message.files === undefined ? [] : admitFiles(message.files)
+  const { text, requestId } = admitText(
+    'A message',
+    message,
+    images.length + files.length > 0,
+  )
   return {
     author,
     text,
     ...(images.length && { images }),
+    ...(files.length && { files }),
     requestId: personRequestId(author, requestId),
   }
 }
@@ -367,7 +419,7 @@ export function saidBy(entry: EntryRecord): Said | undefined {
     return {
       role: 'person',
       author: data.author,
-      text: withImages(data.text, data.images),
+      text: withFileNames(withImages(data.text, data.images), data.files),
       ...shown(data),
       at,
     }

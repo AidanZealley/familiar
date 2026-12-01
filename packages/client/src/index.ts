@@ -9,7 +9,12 @@ export { createRequestId } from './commands.ts'
 export type { FamiliarChange, RoomChange, RoomSetup } from './commands.ts'
 export type { Connection } from './events.ts'
 export { composeMessage, type Picked } from './mentions.ts'
-export { IMAGE_LIMITS, ImageUploadError, type UploadOptions } from './images.ts'
+export {
+  FILE_LIMITS,
+  IMAGE_LIMITS,
+  UploadError,
+  type UploadOptions,
+} from './uploads.ts'
 export { toRoomTranscript } from './transcript.ts'
 export type {
   ToolCall,
@@ -36,6 +41,8 @@ export type {
   McpConnectionInfo,
   McpServer,
   MemoryState,
+  FileErrorCode,
+  FileRef,
   ImageErrorCode,
   ImageRef,
   Mention,

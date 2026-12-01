@@ -14,7 +14,7 @@ import {
   annotationsOf,
   ASLEEP,
   CONTROL_TOOL,
-  EXPORT_CHUNK,
+  FILE_CHUNK,
   type ComputerTool,
   INFO_TOOL,
   PROGRESS_MS,
@@ -29,6 +29,7 @@ import type { Activity } from './activity.ts'
 import type { Browser } from './browser.ts'
 import type { CallKind, ComputerControl } from './control.ts'
 import { installedOn, type Restoring } from './restore.ts'
+import { writePart } from './import.ts'
 import { screen } from './screen.ts'
 import { runCommand } from './shell.ts'
 import { signIn } from './sign-in.ts'
@@ -209,9 +210,9 @@ export function computerServer(
       const file = await open(source)
       try {
         const { buffer, bytesRead } = await file.read(
-          Buffer.alloc(EXPORT_CHUNK),
+          Buffer.alloc(FILE_CHUNK),
           0,
-          EXPORT_CHUNK,
+          FILE_CHUNK,
           offset,
         )
         const blob = buffer.toString('base64', 0, bytesRead)
@@ -220,6 +221,12 @@ export function computerServer(
       } finally {
         await file.close()
       }
+    },
+    import_file: async (part) => {
+      const path = await writePart(resolve(home, 'Downloads'), part)
+      return path
+        ? { content: [], structuredContent: { path } }
+        : { content: [] }
     },
   }
 

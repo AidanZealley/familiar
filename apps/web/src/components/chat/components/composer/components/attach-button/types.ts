@@ -1,4 +1,4 @@
 export type AttachButtonProps = {
-  /** What was picked; the draft keeps only images. */
+  /** What was picked. */
   onAttach(files: File[]): void
 }

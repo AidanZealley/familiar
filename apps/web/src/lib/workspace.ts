@@ -118,17 +118,22 @@ export const plainText = (markdown: string) =>
     .trim()
 
 /**
- * A preview's line: who said it, if it's signed; how many images came with
- * it, to show before its words; and its words.
+ * A preview's line: who said it, if it's signed; how many images and
+ * files came with it, to show before its words; and its words.
  */
-export type PreviewLine = { by?: string; images?: number; text: string }
+export type PreviewLine = {
+  by?: string
+  images?: number
+  files?: number
+  text: string
+}
 
 /**
  * A room's latest entry as a list previews it, on one line: `Ada: Sure…`,
  * `You: Thanks`, `Ada couldn't answer`. `me` is the person's author ID. A DM's
  * row is already titled with its Familiar's name, so there its words go
- * unsigned: `Sure…`, `Couldn't answer`. A message of images alone reads
- * `Image` or `Images`.
+ * unsigned: `Sure…`, `Couldn't answer`. A message of images or files
+ * alone reads as such: `Image`, `Files`.
  */
 export const previewOf = (
   latest: RoomPreview,
@@ -138,11 +143,22 @@ export const previewOf = (
 ): PreviewLine => {
   const last = { ...latest, text: plainText(latest.text) }
   if (last.kind === 'message') {
-    const { images } = last
+    const { images, files } = last
     return {
       by: last.author.id === me ? 'You' : last.author.name,
       ...(images && { images }),
-      text: last.text || (images === 1 ? 'Image' : images ? 'Images' : ''),
+      ...(files && { files }),
+      text:
+        last.text ||
+        (images === 1
+          ? 'Image'
+          : images
+            ? 'Images'
+            : files === 1
+              ? 'File'
+              : files
+                ? 'Files'
+                : ''),
     }
   }
   return { text: summaryOf(last, familiars, dm) }

@@ -18,6 +18,7 @@ import {
   type Addressed,
   type Author,
 } from '../conversation/message.ts'
+import type { FileRef } from '../files/types.ts'
 import type { ImageRef } from '../images/types.ts'
 import { entriesOf } from '../pi/entries.ts'
 import {
@@ -58,13 +59,15 @@ export type Mention = {
 /** A person's message in a room. */
 export type RoomMessageData = {
   author: Author
-  /** Empty when it has images and no words. */
+  /** Empty when it has images or files and no words. */
   text: string
   /**
    * The stored images it carries. Messages posted before images were stored
    * apart have them inline, with no `id`.
    */
   images?: ImageRef[]
+  /** The files it carries, which the host's store may have removed since. */
+  files?: FileRef[]
   /**
    * When it was posted, in ms since the epoch, on the workspace's clock. A
    * room's entries have no model message to carry a time, as a chat's do.
@@ -249,6 +252,8 @@ export type RoomPreview = {
       author: Author
       /** How many images it carries; its `text` is only its words, maybe none. */
       images?: number
+      /** How many files it carries. */
+      files?: number
     }
   | {
       kind: 'reply'
@@ -276,7 +281,7 @@ function previewOf(
   const nameOf = (familiar: FamiliarId) => familiars[familiar]?.name ?? ''
   switch (entry.kind) {
     case MESSAGE_KIND: {
-      const { author, text, images, at } = entry.data
+      const { author, text, images, files, at } = entry.data
       return {
         entry: id,
         at,
@@ -284,6 +289,7 @@ function previewOf(
         kind: 'message',
         author,
         ...(images?.length && { images: images.length }),
+        ...(files?.length && { files: files.length }),
       }
     }
     case REPLY_KIND: {

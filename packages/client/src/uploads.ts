@@ -1,7 +1,8 @@
 import type {
+  FILE_LIMITS as CoreFileLimits,
+  FileErrorCode,
   IMAGE_LIMITS as CoreImageLimits,
   ImageErrorCode,
-  ImageRef,
 } from '@familiar-ai/core/http'
 
 /**
@@ -16,14 +17,20 @@ export const IMAGE_LIMITS: typeof CoreImageLimits = {
   upload: 20 * 1024 * 1024,
 }
 
+/** What a message's files may be, as core takes them, typed as above. */
+export const FILE_LIMITS: typeof CoreFileLimits = {
+  count: 10,
+  bytes: 256 * 1024 * 1024,
+}
+
 /**
  * An upload that failed. `code` says why the server refused it, for the
  * host to word; without one, it didn't reach the server or its answer was
  * lost, and trying again may work.
  */
-export class ImageUploadError extends Error {
-  readonly code: ImageErrorCode | undefined
-  constructor(message: string, code?: ImageErrorCode) {
+export class UploadError extends Error {
+  readonly code: ImageErrorCode | FileErrorCode | undefined
+  constructor(message: string, code?: ImageErrorCode | FileErrorCode) {
     super(message)
     this.code = code
   }
@@ -35,31 +42,31 @@ export type UploadOptions = {
   signal?: AbortSignal
 }
 
-/** The stored image a response answers with, or an ImageUploadError. */
-const answer = (status: number, body: unknown): ImageRef => {
+/** What was stored, as a response answers, or an UploadError. */
+const answer = <Ref>(status: number, body: unknown): Ref => {
   if (status === 201) {
-    return body as ImageRef
+    return body as Ref
   }
   const { error, code } = (body ?? {}) as { error?: unknown; code?: unknown }
-  throw new ImageUploadError(
+  throw new UploadError(
     typeof error === 'string' ? error : `Upload failed: ${status}`,
-    typeof code === 'string' ? (code as ImageErrorCode) : undefined,
+    typeof code === 'string' ? (code as UploadError['code']) : undefined,
   )
 }
 
-const unreached = () => new ImageUploadError('Upload failed: no response')
+const unreached = () => new UploadError('Upload failed: no response')
 
 /**
- * Posts `blob` to `url` as an image upload. Through `fetch` when the host
+ * Posts `blob` to `url` as an upload. Through `fetch` when the host
  * gave one, so it sees every request; otherwise through XMLHttpRequest,
  * which reports progress as the bytes go.
  */
-export async function uploadImage(
+export async function upload<Ref>(
   url: string,
   blob: Blob,
   fetch: typeof globalThis.fetch | undefined,
   { onProgress, signal }: UploadOptions = {},
-): Promise<ImageRef> {
+): Promise<Ref> {
   if (fetch || typeof XMLHttpRequest === 'undefined') {
     const response = await (fetch ?? globalThis.fetch)(url, {
       method: 'POST',

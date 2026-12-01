@@ -59,7 +59,7 @@ type RoomPreview = {
   at: number // sort by it for most recent first
   text: string // the start of what it says, on one line
 } & (
-  | { kind: 'message'; author: Author; images?: number }
+  | { kind: 'message'; author: Author; images?: number; files?: number }
   | {
       kind: 'reply'
       familiar: number
@@ -99,21 +99,22 @@ Commands return promises that reject with the server's error. They aren't retrie
 
 **Room store**
 
-| Command                                          | Meaning                                                |
-| ------------------------------------------------ | ------------------------------------------------------ |
-| `send(text, { mentions?, images?, requestId? })` | Post a message. Resolves to `{ entry }`                |
-| `note(text, { requestId? })`                     | Post a note the Familiars see, which no one replies to |
-| `uploadImage(blob, { onProgress?, signal? })`    | Upload an image. Resolves to its `ImageRef`            |
-| `imageUrl(id)`                                   | Where a stored image loads from                        |
-| `answer(question, answer)`                       | Answer a question a reply is waiting on                |
-| `retry(reply)`                                   | Try a failed reply's turn again                        |
-| `stop()`                                         | Stop the room's turns                                  |
-| `read(entry)`                                    | Mark the room read up to `entry`. Never moves back     |
-| `loadOlder()`                                    | Load the page before the transcript's start            |
-| `loadGap(gap)`                                   | Load entries missing at a `gap` item                   |
+| Command                                                  | Meaning                                                |
+| -------------------------------------------------------- | ------------------------------------------------------ |
+| `send(text, { mentions?, images?, files?, requestId? })` | Post a message. Resolves to `{ entry }`                |
+| `note(text, { requestId? })`                             | Post a note the Familiars see, which no one replies to |
+| `uploadImage(blob, { onProgress?, signal? })`            | Upload an image. Resolves to its `ImageRef`            |
+| `uploadFile(name, blob, { onProgress?, signal? })`       | Upload a file. Resolves to its `FileRef`               |
+| `imageUrl(id)`                                           | Where a stored image loads from                        |
+| `answer(question, answer)`                               | Answer a question a reply is waiting on                |
+| `retry(reply)`                                           | Try a failed reply's turn again                        |
+| `stop()`                                                 | Stop the room's turns                                  |
+| `read(entry)`                                            | Mark the room read up to `entry`. Never moves back     |
+| `loadOlder()`                                            | Load the page before the transcript's start            |
+| `loadGap(gap)`                                           | Load entries missing at a `gap` item                   |
 
 - **Request IDs.** `send` and `note` make a fresh `requestId` unless given one. For a retry, make it once with `createRequestId()` and pass it to every attempt, so the message posts once. The room's view entries carry it in their data, so you can match a pending message to its entry.
-- **Image uploads** reject with an `ImageUploadError`. Its `code` is the server's reason; no `code` means it never reached the server and may work if tried again. Progress uses `XMLHttpRequest` unless the store was given its own `fetch`.
+- **Uploads** reject with an `UploadError`. Its `code` is the server's reason; no `code` means it never reached the server and may work if tried again. Progress uses `XMLHttpRequest` unless the store was given its own `fetch`.
 - **Retry.** The transcript sets `retry` on a failed reply's last item while it can be retried.
 - **Loading.** `loadOlder()` works while `transcript.earlier` is true. Both loads reject on failure, so show it where you call them.
 - **Models.** `familiars.update` takes `{ name?, persona?, avatar?, chatModel?, memoryModel? }`; `null` returns one to the default.
@@ -129,8 +130,9 @@ type TranscriptItem =
       type: 'message'
       id: string
       author: Author
-      text: string // empty for images alone
+      text: string // empty for images or files alone
       images?: (ImageRef | { unavailable: true })[]
+      files?: FileRef[]
       at: number
       mentions?: Mention[]
     }

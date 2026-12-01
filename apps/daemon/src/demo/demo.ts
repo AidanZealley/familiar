@@ -6,6 +6,7 @@ import {
   memorySecrets,
   type Notify,
   type FamiliarPlugin,
+  type FileStore,
 } from '@familiar-ai/core'
 import { createNodePhotonImages } from '@familiar-ai/core/node'
 import { WEB_RENDERING } from '../rendering.ts'
@@ -38,6 +39,7 @@ const demoPlugin = definePlugin({
 export async function openDemo(
   notify?: Notify,
   plugins: FamiliarPlugin[] = [],
+  files?: FileStore,
 ) {
   const story = household(Date.now())
   const clock = demoClock(startOf(story))
@@ -66,6 +68,7 @@ export async function openDemo(
       mcpFetch: demoMcpFetch,
       mcpStdio: demoMcpStdio,
       images: { processor: await createNodePhotonImages() },
+      files,
     },
     story.familiars[0].name,
   )

@@ -15,6 +15,7 @@ import type {
   HANDOFF_KIND as CoreHandoffKind,
   HandoffData,
   MESSAGE_KIND as CoreMessageKind,
+  FileRef,
   ImageRef,
   Mention,
   NOTE_KIND as CoreNoteKind,
@@ -64,10 +65,12 @@ export type TranscriptItem =
       type: 'message'
       id: string
       author: Author
-      /** Empty when it's images alone. */
+      /** Empty when it's images or files alone. */
       text: string
       /** Its images, in order. */
       images?: TranscriptImage[]
+      /** Its files, in order, which the host may no longer keep. */
+      files?: FileRef[]
       /** When it was posted, in ms since the epoch. */
       at: number
       /** Whom it addresses, by span of the text. */
@@ -231,7 +234,7 @@ function toItems(entry: EntryRecord, retryable: boolean): TranscriptItem[] {
   const id = `entry:${entry.id}`
   switch (entry.kind) {
     case MESSAGE_KIND: {
-      const { author, text, images, at, mentions } =
+      const { author, text, images, files, at, mentions } =
         entry.data as unknown as RoomMessageData
       return [
         {
@@ -244,6 +247,7 @@ function toItems(entry: EntryRecord, retryable: boolean): TranscriptItem[] {
               image.id ? image : { unavailable: true as const },
             ),
           }),
+          ...(files?.length && { files }),
           at,
           ...(mentions && { mentions }),
         },
