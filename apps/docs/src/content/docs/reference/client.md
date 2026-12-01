@@ -143,6 +143,7 @@ type TranscriptItem =
       mentions?: Mention[]
       thinking: string
       toolCalls: ToolCall[]
+      images?: ImageRef[] // what its tools showed, on its last item
       at?: number
       stopped: boolean
       quiet?: true // it chose to say nothing

@@ -5,7 +5,7 @@ import { MessageImage } from './components/message-image'
 import type { MessageImagesProps } from './types'
 
 /**
- * A message's images, above its words: one shown large, several in two
+ * A message or reply's images, above its words: one shown large, several in two
  * columns. Each opens full size.
  */
 export const MessageImages = ({ images }: MessageImagesProps) => {

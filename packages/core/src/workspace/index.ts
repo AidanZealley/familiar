@@ -201,7 +201,7 @@ export type WorkspaceOptions = {
   /** Optional host factory for owner-configured local MCP commands. */
   mcpStdio?: McpStdioFactory
   /**
-   * How images people send are prepared: decoded, turned upright, shrunk
+   * How images are prepared, those people send and those tools show them: decoded, turned upright, shrunk
    * and re-encoded to fit `IMAGE_LIMITS`, then kept in the workspace's own
    * storage. Without it, uploads are refused as `unavailable` and messages
    * carry words only.
@@ -449,7 +449,13 @@ export async function openWorkspace(
       context,
     )
 
+    const images = createImages(
+      harness,
+      options.images,
+      options.now ?? Date.now,
+    )
     const rooms = createRooms(harness, {
+      images,
       allowTools: options.allowRoomTools,
       timeZone: options.timeZone,
       now: options.now ?? Date.now,
@@ -746,7 +752,7 @@ export async function openWorkspace(
       setModelDefaults: (change) =>
         harness.commit((tx) => settings.setDefaults(tx, change), context),
       rooms: rooms.api,
-      images: createImages(harness, options.images, options.now ?? Date.now),
+      images,
       account: account?.api,
       mcp: mcp.api,
       connections: allConnections(

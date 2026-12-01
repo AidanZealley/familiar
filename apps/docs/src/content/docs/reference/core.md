@@ -168,6 +168,8 @@ Pass `images: { processor }` to take them: `createNodePhotonImages()` from `@fam
 
 `images.upload(bytes)` prepares an image (upright, at most 1568 pixels on its longest side) and stores it, returning an `ImageRef`, `{ id, mimeType, width, height }`. It rejects with an `ImageError` whose `code` is `unsupported`, `too-large`, `unreadable` or `unavailable`, for your host to word. Post the IDs with the message; `post` throws `ImageError` `missing` for one that isn't stored. An upload no message claims is removed after a day.
 
+A reply carries the images its tools return with MCP's `audience` annotation naming `user`.
+
 Only the Familiars a message is delivered to see its images. Others, and memory, see how many there were.
 
 ## Types
