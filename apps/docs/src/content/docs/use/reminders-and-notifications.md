@@ -17,6 +17,8 @@ A repeat runs at most once an hour, and Familiar keeps up to 50 schedules at a t
 
 Each scheduled reply is also sent as a notification to every device that has turned notifications on. Without notifications, schedules still run and their replies appear in the chat.
 
+A check that finds nothing to tell you, such as whether something has finished yet, stays quiet: no notification and nothing in the chat.
+
 To turn them on, open **Settings › Notifications** on each device and choose **Enable**. Notifications need:
 
 - an HTTPS address, such as the Tailscale address setup prints

@@ -60,7 +60,7 @@ export function scheduleTools(
   const schedule = defineTool({
     name: 'schedule',
     description:
-      'Run a prompt in this conversation at a local time, once or repeating; your reply is sent to the owner\'s devices as a notification. Use it for reminders and for anything to do later or regularly. Write the prompt as an instruction to your future self, e.g. "Remind Aidan to call Mum", not as the reminder\'s text. To change a schedule, use update_schedule.',
+      'Run a prompt in this conversation at a local time, once or repeating; your reply is sent to the owner\'s devices as a notification, unless you stay quiet. Use it for reminders and for anything to do later or regularly. Write the prompt as an instruction to your future self, e.g. "Remind Aidan to call Mum", not as the reminder\'s text. To change a schedule, use update_schedule.',
     parameters: schema.obj({
       prompt: schema.str({
         description: 'What to do when it is due, as an instruction to yourself',

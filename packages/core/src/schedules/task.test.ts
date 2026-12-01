@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import {
   fauxAssistantMessage,
+  fauxText,
   fauxToolCall,
   type FauxResponseFactory,
 } from '@earendil-works/pi-ai/providers/faux'
@@ -310,6 +311,35 @@ test('a one-off runs at its time for whoever asked, whatever request IDs people 
       },
     ],
   )
+})
+
+test('a run that stays quiet notifies no one, whatever it said first, and shows nothing unread', async () => {
+  const f = await setup()
+  await f.schedule({ repeat: '0 * * * *' })
+  const listed = async () => (await f.workspace().rooms.list('aidan'))[0]
+  await vi.waitFor(async () =>
+    expect((await listed()).last?.kind).toBe('reply'),
+  )
+  const before = await listed()
+
+  f.answer(
+    () =>
+      fauxAssistantMessage(
+        [fauxText('Still printing.'), fauxToolCall('stay_quiet', {})],
+        { stopReason: 'toolUse' },
+      ),
+    'It finished!',
+  )
+  await f.fireAt(at(21, 13), at(21, 14))
+  expect(f.inputs).toHaveLength(1)
+  expect(f.notifications).toEqual([])
+  expect(await listed()).toMatchObject({
+    last: before.last,
+    unread: before.unread,
+  })
+
+  await f.fireAt(at(21, 14), at(21, 15))
+  expect(bodies(f.notifications)).toEqual(['It finished!'])
 })
 
 test('with onWake, a reminder arms no timer and runs when the host resumes', async () => {
