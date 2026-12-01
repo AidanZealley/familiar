@@ -3,7 +3,7 @@ import {
   defineTask,
   GenerationTask,
   hook,
-  runEndTask,
+  hookTask,
   type EntryId,
   type EntryRecord,
   type Harness,
@@ -181,7 +181,7 @@ export function createAnswer(
     hook: hook(GenerationTask, {
       afterRun: ({ reason, first, answer, last }) =>
         reason === 'answer'
-          ? { tasks: [runEndTask(Answer, { first, answer, last })] }
+          ? { tasks: [hookTask(Answer, { first, answer, last })] }
           : undefined,
     }),
   }

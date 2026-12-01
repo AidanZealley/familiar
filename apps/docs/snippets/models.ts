@@ -10,10 +10,10 @@ export const workspace = await openWorkspace({
   storage,
   models,
   account: { login: { getDeviceId: deviceId, agentName: 'Familiar' } },
-  chatModel: { provider: 'openai', modelId: 'gpt-6.1-sol' },
+  chatModel: { provider: 'openai', modelId: 'gpt-6.2-sol' },
   modelChoices: [
     {
-      model: { provider: 'openai', modelId: 'gpt-6.1-sol' },
+      model: { provider: 'openai', modelId: 'gpt-6.2-sol' },
       thinkingLevel: 'low',
     },
     {

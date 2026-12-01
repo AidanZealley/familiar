@@ -14,7 +14,7 @@ import {
   Harness,
   hook,
   LiveDoc,
-  runEndTask,
+  hookTask,
   type ConversationId,
   type EntryId,
   type HarnessOptions,
@@ -216,7 +216,7 @@ test('a run-end task posts one room entry when interrupted after posting and rer
           afterRun: (run) => {
             hooks++
             return {
-              tasks: [runEndTask(postReply, { room: a, answer: run.answer })],
+              tasks: [hookTask(postReply, { room: a, answer: run.answer })],
             }
           },
         }),
