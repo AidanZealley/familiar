@@ -186,7 +186,7 @@ export function createBackgroundMcp(
                 membersOf(record).includes(familiar) &&
                 seenBy(record, author?.id)))
           ) {
-            await chat.submit(tx, {
+            await chat.admit(tx, {
               type: 'input',
               whenBusy: 'followUp',
               requestId: `mcp-completion:${task.id}`,

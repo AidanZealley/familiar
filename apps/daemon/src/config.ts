@@ -15,15 +15,18 @@ import { readSettings } from './settings.ts'
  * The first offered is the default chat model.
  */
 const modelChoices = [
-  choice('openai', 'gpt-6.1-sol', 'low'),
+  choice('openai', 'gpt-6.2-sol', 'low'),
   choice('openai', 'gpt-6.1-terra', 'low'),
   choice('openai', 'gpt-6-luna', 'medium'),
-  choice('openai', 'gpt-6-astra', 'medium'),
+  choice('openai', 'gpt-6.2-astra', 'low'),
   choice('anthropic', 'claude-fable-5-2', 'high'),
   choice('anthropic', 'claude-opus-5-5', 'medium'),
   choice('anthropic', 'claude-sonnet-5-5', 'high'),
   choice('anthropic', 'claude-haiku-5-5', 'medium'),
   choice('google', 'gemini-4-argon', 'medium'),
+  choice('google', 'gemini-4-carbon', 'medium'),
+  choice('google', 'gemini-4-neon', 'high'),
+  choice('google', 'gemini-4-hydrogen', 'high'),
   choice('google', 'gemini-3.8-flash', 'medium'),
   choice('google', 'gemini-flash-lite-latest', 'medium'),
   choice('xai', 'grok-4.7', 'high'),
