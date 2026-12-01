@@ -15,6 +15,7 @@ import {
   type Attachment,
   type Draft,
 } from '@/lib/outbox'
+import { insertWords } from './insert'
 import { completeMention } from './mentions'
 
 const empty: Draft = { text: '', picked: [], attachments: [], note: false }
@@ -104,6 +105,12 @@ export const useDraft = () => {
     /** Words or attachments, however far their uploads have got. */
     sendable: !isEmpty(draft),
     type: (text: string) => setDraft((draft) => ({ ...draft, text })),
+    /** Puts `words` in place of what's selected, from `start` to `end`. */
+    insert: (words: string, start: number, end: number) =>
+      setDraft((draft) => ({
+        ...draft,
+        text: insertWords(draft.text, words, start, end).text,
+      })),
     /** Completes the `@` being typed as `familiar`'s name. */
     mention: (familiar: FamiliarSummary) =>
       setDraft((draft) => ({

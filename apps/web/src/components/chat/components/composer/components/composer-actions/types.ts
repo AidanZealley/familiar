@@ -1,4 +1,5 @@
 import type { RoomSummary } from '@familiar-ai/client'
+import type { DictateButtonProps } from '../dictate-button/types'
 
 export type ComposerActionsProps = {
   room: RoomSummary
@@ -10,6 +11,8 @@ export type ComposerActionsProps = {
   sendable: boolean
   /** Stop is offered in place of Send. */
   showStop: boolean
+  /** Dictating, where there's a voice service for it. */
+  dictate?: DictateButtonProps
   onAttach(files: File[]): void
   onMention(): void
   onToggleNote(): void

@@ -7,11 +7,12 @@ import {
 import { InputGroupAddon, InputGroupButton } from '@/components/ui/input-group'
 import { ModelPicker } from '../../../model-picker'
 import { AttachButton } from '../attach-button'
+import { DictateButton } from '../dictate-button'
 import type { ComposerActionsProps } from './types'
 
 /**
  * The composer's row of controls: attach, the DM's model or a room's `@`,
- * then note and Send, or Stop while a Familiar replies and nothing's drafted.
+ * then note, dictate and Send, or Stop while a Familiar replies and nothing's drafted.
  */
 export const ComposerActions = ({
   room,
@@ -19,6 +20,7 @@ export const ComposerActions = ({
   hasAttachments,
   sendable,
   showStop,
+  dictate,
   onAttach,
   onMention,
   onToggleNote,
@@ -51,6 +53,7 @@ export const ComposerActions = ({
     >
       <NoteIcon weight={note ? 'fill' : 'regular'} />
     </InputGroupButton>
+    {dictate && <DictateButton {...dictate} />}
     <InputGroupButton
       type={showStop ? 'button' : 'submit'}
       size="icon-sm"

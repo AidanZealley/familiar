@@ -1,21 +1,27 @@
 import { composeMessage, type FamiliarSummary } from '@familiar-ai/client'
 import { useRoomStore } from '@familiar-ai/client/react'
-import { useMutation, useMutationState } from '@tanstack/react-query'
+import { useMutation, useMutationState, useQuery } from '@tanstack/react-query'
 import type { ClipboardEvent, DragEvent, FormEvent, KeyboardEvent } from 'react'
+import { flushSync } from 'react-dom'
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupTextarea,
 } from '@/components/ui/input-group'
+import { useIsTouch } from '@/lib/media'
 import { send } from '@/lib/outbox'
+import { voiceQuery } from '@/lib/voice'
 import { titleOf, useFamiliars } from '@/lib/workspace'
 import { ArchivedNotice } from './components/archived-notice'
 import { ComposerActions } from './components/composer-actions'
 import { ComposerNotice } from './components/composer-notice'
+import { DictationProblem } from './components/dictation-problem'
 import { DraftAttachments } from '../draft-attachments'
 import { MentionMenu } from './components/mention-menu'
+import { insertWords } from './insert'
 import { suggestionsFor, toParts } from './mentions'
 import type { ComposerProps } from './types'
+import { useDictation } from './useDictation'
 
 /**
  * Writing to a room: words, `@` mentions, images and files, sent as a message or
@@ -47,6 +53,28 @@ export const Composer = ({ room, busy, drafting, input }: ComposerProps) => {
     drafting.mention(familiar)
     focus()
   }
+
+  // Where the cursor is when the words arrive, as typing may have moved it.
+  const insert = (words: string) => {
+    const box = input.current
+    if (!box) {
+      return
+    }
+    const { value, selectionStart, selectionEnd } = box
+    flushSync(() => drafting.insert(words, selectionStart, selectionEnd))
+    const { cursor } = insertWords(value, words, selectionStart, selectionEnd)
+    box.setSelectionRange(cursor, cursor)
+    // On a phone, the keyboard would cover what was dictated.
+    if (!touch) {
+      box.focus()
+    }
+  }
+  const { data: voice } = useQuery(voiceQuery)
+  const touch = useIsTouch()
+  const { dictation, ...dictate } = useDictation(
+    familiars.map(({ name }) => name),
+    insert,
+  )
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -123,6 +151,15 @@ export const Composer = ({ room, busy, drafting, input }: ComposerProps) => {
           {refused ?? error?.message}
         </ComposerNotice>
       )}
+      {dictation.status === 'failed' && (
+        <DictationProblem
+          message={dictation.message}
+          onRetry={
+            dictation.recording && (() => dictate.retry(dictation.recording!))
+          }
+          onDismiss={dictate.cancel}
+        />
+      )}
       {note && (
         <ComposerNotice tone="note">
           Sends as a note: context for{' '}
@@ -162,6 +199,15 @@ export const Composer = ({ room, busy, drafting, input }: ComposerProps) => {
           note={note}
           hasAttachments={attachments.length > 0}
           sendable={sendable}
+          dictate={
+            voice
+              ? {
+                  status: dictation.status,
+                  onStart: dictate.start,
+                  onStop: dictate.stop,
+                }
+              : undefined
+          }
           showStop={busy && !text.trim() && !attachments.length}
           onAttach={drafting.attach}
           onMention={() => {

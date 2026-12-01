@@ -31,7 +31,7 @@ import { openDaemonWorkspace } from './workspace.ts'
 async function daemon(
   options: Pick<
     ServeOptions,
-    'webDir' | 'avatarsDir' | 'models' | 'computerLimit' | 'updater'
+    'webDir' | 'avatarsDir' | 'models' | 'computerLimit' | 'updater' | 'voice'
   > = {},
 ) {
   const models = createModels()
@@ -491,4 +491,48 @@ test("a person's control lasts as long as their socket", async () => {
   // Refused: closed with why.
   refusal.reason = 'Someone else is using this computer.'
   expect(await takeOver().closed).toEqual([4000, refusal.reason])
+})
+
+test('voice requests carry the token, and say what went wrong', async () => {
+  let answer = () => Response.json({ text: 'Hello' })
+  const fetch = vi.fn(async (_url: URL, init: RequestInit) => {
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer secret')
+    return answer()
+  })
+  const { app } = await daemon({
+    voice: {
+      url: 'http://127.0.0.1:4330',
+      token: 'secret',
+      fetch: fetch as unknown as typeof globalThis.fetch,
+    },
+  })
+  const transcribe = (headers: Record<string, string> = { host: local }) => {
+    const body = new FormData()
+    body.set('file', new File(['audio'], 'a.webm'))
+    return app.request('/api/voice/transcriptions', {
+      method: 'POST',
+      headers,
+      body,
+    })
+  }
+
+  expect((await transcribe({ host: 'evil.example' })).status).toBe(401)
+  expect(fetch).not.toHaveBeenCalled()
+
+  expect(await (await transcribe()).json()).toEqual({ text: 'Hello' })
+
+  answer = () => Response.json({ error: { message: 'Why' } }, { status: 400 })
+  const refused = await transcribe()
+  expect(refused.status).toBe(400)
+  expect(await refused.json()).toEqual({ error: 'Why' })
+
+  // Its own token is wrong: not the browser's to sign in again for.
+  answer = () => Response.json({}, { status: 401 })
+  expect((await transcribe()).status).toBe(502)
+})
+
+test('voice is absent without a service', async () => {
+  const { app } = await daemon()
+  const response = await app.request('/api/voice', { headers: { host: local } })
+  expect(response.status).toBe(404)
 })
