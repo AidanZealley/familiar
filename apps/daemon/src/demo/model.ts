@@ -1,5 +1,6 @@
 import type { Provider } from '@earendil-works/pi-ai/models'
 import type { ModelChoice } from '@familiar-ai/core'
+import { createModels } from '@familiar-ai/core/models'
 import {
   fauxAssistantMessage,
   fauxToolCall,
@@ -93,16 +94,46 @@ function scenarioReply(request: ScriptedRequest) {
   }
 }
 
-/** Two scripted models that answer alike, so the model picker has a choice. */
-export const demoModelChoices: ModelChoice[] = [
-  { model: { provider: 'faux', modelId: 'faux-1' }, thinkingLevel: 'low' },
-  { model: { provider: 'faux', modelId: 'faux-2' }, thinkingLevel: 'medium' },
-]
+type DemoModel = { id: string; name: string; reasoning: boolean }
 
-const fauxModels = [
-  { id: 'faux-1', name: 'Faux One', reasoning: true },
-  { id: 'faux-2', name: 'Faux Two', reasoning: true },
-]
+/**
+ * The scripted models, by provider, so the model picker has real choices to
+ * lay out: several providers, and a name too long for the composer. All
+ * answer alike.
+ */
+const demoModels: Record<string, DemoModel[]> = {
+  faux: [
+    { id: 'faux-1', name: 'Faux One', reasoning: true },
+    { id: 'faux-2', name: 'Faux Two', reasoning: true },
+  ],
+  openai: [
+    { id: 'gpt-sol', name: 'GPT Sol', reasoning: true },
+    { id: 'gpt-terra', name: 'GPT Terra', reasoning: true },
+  ],
+  anthropic: [
+    { id: 'claude-opus', name: 'Claude Opus', reasoning: true },
+    { id: 'claude-haiku', name: 'Claude Haiku', reasoning: false },
+  ],
+  google: [{ id: 'gemini-flash', name: 'Gemini Flash', reasoning: true }],
+  xai: [{ id: 'grok', name: 'Grok', reasoning: true }],
+  openrouter: [
+    {
+      id: 'deepseek/deepseek-pro',
+      name: 'DeepSeek: DeepSeek Pro With a Very Long Name 0423',
+      reasoning: true,
+    },
+    { id: 'z-ai/glm', name: 'Z.ai: GLM', reasoning: true },
+  ],
+}
+
+export const demoModelChoices: ModelChoice[] = Object.entries(
+  demoModels,
+).flatMap(([provider, models]) =>
+  models.map(({ id, reasoning }) => ({
+    model: { provider, modelId: id },
+    thinkingLevel: reasoning ? 'medium' : 'off',
+  })),
+)
 
 /**
  * Signing in to the demo's provider: it asks for nothing and stores a login
@@ -134,23 +165,26 @@ export function createDemoModels(script: Script, clock: DemoClock) {
       scenarioReply(request))),
     timestamp: clock.now(),
   })
-  const models = scriptedModels(respond, {
-    tokensPerSecond: 40,
-    models: fauxModels,
-  })
-  const paced = models.getProvider('faux')!
-  const instant = scriptedModels(respond, { models: fauxModels }).getProvider(
-    'faux',
-  )!
-  const current = () => (clock.catchingUp() ? instant : paced)
-  models.setProvider(
-    Object.assign(Object.create(paced), {
-      auth: { oauth: demoLogin },
-      stream: (...args: Parameters<typeof paced.stream>) =>
-        current().stream(...args),
-      streamSimple: (...args: Parameters<typeof paced.streamSimple>) =>
-        current().streamSimple(...args),
-    }),
-  )
+  const models = createModels()
+  for (const [provider, definitions] of Object.entries(demoModels)) {
+    const scripted = (tokensPerSecond?: number) =>
+      scriptedModels(respond, {
+        provider,
+        models: definitions,
+        tokensPerSecond,
+      }).getProvider(provider)!
+    const paced = scripted(40)
+    const instant = scripted()
+    const current = () => (clock.catchingUp() ? instant : paced)
+    models.setProvider(
+      Object.assign(Object.create(paced), {
+        ...(provider === 'faux' && { auth: { oauth: demoLogin } }),
+        stream: (...args: Parameters<typeof paced.stream>) =>
+          current().stream(...args),
+        streamSimple: (...args: Parameters<typeof paced.streamSimple>) =>
+          current().streamSimple(...args),
+      }),
+    )
+  }
   return models
 }

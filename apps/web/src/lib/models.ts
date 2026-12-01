@@ -1,9 +1,27 @@
-import type { ModelOption, ModelRef, ModelSetting } from '@familiar-ai/client'
+import type {
+  ModelOption,
+  ModelRef,
+  ModelSetting,
+  ModelThinkingLevel,
+} from '@familiar-ai/client'
 import { useQuery } from '@tanstack/react-query'
 import { useFamiliarStore, workspace } from './familiar'
 
 /** How the app keys a model, to match a choice to the one in use. */
 export const keyOf = (model: ModelRef) => `${model.provider}/${model.modelId}`
+
+export const LEVEL_NAMES: Record<ModelThinkingLevel, string> = {
+  off: 'Off',
+  minimal: 'Minimal',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra high',
+  max: 'Max',
+}
+
+/** A model's name, less the maker some prefix it with (`DeepSeek: …`). */
+export const shortName = ({ name }: ModelOption) => name.replace(/^[^:]+: /, '')
 
 /**
  * The models the nearest Familiar may use, with their names and reasoning

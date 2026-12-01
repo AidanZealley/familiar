@@ -10,18 +10,8 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { InputGroupButton } from '@/components/ui/input-group'
+import { LEVEL_NAMES } from '@/lib/models'
 import type { ReasoningSelectProps } from './types'
-
-const LEVEL_NAMES: Record<ModelThinkingLevel, string> = {
-  off: 'Off',
-  minimal: 'Minimal',
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'Extra high',
-  max: 'Max',
-}
 
 /** A reasoning level, picked from the ones a model supports. */
 export const ReasoningSelect = ({
@@ -29,29 +19,18 @@ export const ReasoningSelect = ({
   value,
   defaultLevel,
   onChange,
-  place = 'settings',
   disabled,
 }: ReasoningSelectProps) => (
   <DropdownMenu>
     <DropdownMenuTrigger
-      render={
-        place === 'composer' ? (
-          <InputGroupButton size="sm" />
-        ) : (
-          <Button variant="outline" />
-        )
-      }
+      render={<Button variant="outline" />}
       disabled={disabled}
     >
       <BrainIcon />
       {LEVEL_NAMES[value]}
       <CaretDownIcon />
     </DropdownMenuTrigger>
-    <DropdownMenuContent
-      side={place === 'composer' ? 'top' : 'bottom'}
-      align={place === 'composer' ? undefined : 'start'}
-      className="w-48"
-    >
+    <DropdownMenuContent align="start" className="w-48">
       <DropdownMenuGroup>
         <DropdownMenuLabel>Reasoning</DropdownMenuLabel>
         <DropdownMenuRadioGroup

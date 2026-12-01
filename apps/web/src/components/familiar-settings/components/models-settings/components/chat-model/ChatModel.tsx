@@ -48,7 +48,7 @@ export const ChatModel = ({ familiar }: ChatModelProps) => {
           onChange={(model) => save.mutate(model)}
           disabled={save.isPending}
         />
-        <ReasoningPicker place="settings" />
+        <ReasoningPicker />
       </div>
       <FieldError>{error?.message}</FieldError>
     </Field>
