@@ -11,6 +11,7 @@ import {
   type Harness,
   type WatchHandle,
 } from '@earendil-works/pi-durable'
+import { fileRefs, type FileId, type FileStore } from '../files/index.ts'
 import { claimImages } from '../images/store.ts'
 import type { ImageId } from '../images/types.ts'
 import type { Allow } from '../access.ts'
@@ -80,7 +81,7 @@ export type RoomMessage = {
    * attributes words; it grants nothing.
    */
   author: Author
-  /** May be empty when it has images. */
+  /** May be empty when it has images or files. */
   text: string
   /**
    * The images it carries, by the IDs `images.upload` gave them, at most
@@ -88,6 +89,12 @@ export type RoomMessage = {
    * Shown in the room and to each Familiar the message is delivered to.
    */
   images?: readonly ImageId[]
+  /**
+   * The files it carries, by the IDs `files.upload` gave them, at most
+   * `FILE_LIMITS.count`. Familiars shown the message see each one's name,
+   * size and ID, for a tool such as `import_file` to take.
+   */
+  files?: readonly FileId[]
   /**
    * Stable per logical message from this author, so a retried post is
    * admitted once. Scoped to the author: another author's same ID is a
@@ -110,7 +117,8 @@ export type RoomApi = {
    * Posts a message and starts the turns it causes; a retry with the same
    * request ID posts nothing. Returns its entry. Rejects with a MessageError
    * for a message `admitMessage` or the mention rules refuse, an ImageError
-   * `missing` for an image that isn't stored, and a
+   * `missing` for an image that isn't stored, a FileError `missing` for a
+   * file that isn't kept, and a
    * RoomError for a closed room: an archived one, or a DM whose Familiar
    * was removed.
    */
@@ -209,6 +217,7 @@ export function createRooms(
   options: {
     timeZone: string
     allowTools?: Allow
+    files?: FileStore
     now: () => number
   },
 ) {
@@ -235,7 +244,8 @@ export function createRooms(
   const open = (id: RoomId): RoomApi => ({
     id,
     post: async (message) => {
-      const { author, text, images, requestId } = admitMessage(message)
+      const { author, text, images, files, requestId } = admitMessage(message)
+      const kept = files && (await fileRefs(options.files, files))
       const posted = await harness.commit(async (tx) => {
         // Claimed with the post, or, if it fails, not at all.
         const refs = images && (await claimImages(tx, images))
@@ -255,6 +265,7 @@ export function createRooms(
               author,
               text,
               ...(refs && { images: refs }),
+              ...(kept && { files: kept }),
               at: options.now(),
               ...(message.mentions && { mentions: message.mentions }),
               requestId,

@@ -4,8 +4,8 @@ export type ComposerActionsProps = {
   room: RoomSummary
   /** The draft goes as a note. */
   note: boolean
-  /** The draft has images, which a note can't carry. */
-  hasImages: boolean
+  /** The draft has images or files, which a note can't carry. */
+  hasAttachments: boolean
   /** Send is offered and can be pressed. */
   sendable: boolean
   /** Stop is offered in place of Send. */

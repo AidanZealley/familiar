@@ -2,6 +2,7 @@ import {
   memorySecrets,
   openWorkspace,
   type FamiliarId,
+  type FileStore,
 } from '@familiar-ai/core'
 import type { JsonObject } from '@familiar-ai/core/extensions'
 import { replyTo } from '@familiar-ai/core/diagnostics'
@@ -39,6 +40,7 @@ async function open(
   storage = new ReopenableStorage(),
   secrets = memorySecrets(),
   exports?: ComputerExports,
+  files?: FileStore,
 ) {
   const faux = fauxProvider({ models: [{ id: 'faux-1' }] })
   const models = createModels()
@@ -49,7 +51,8 @@ async function open(
     models,
     chatModel: { provider: 'faux', modelId: 'faux-1' },
     timeZone: 'UTC',
-    plugins: [computer({ host, exports })],
+    files,
+    plugins: [computer({ host, exports, files })],
     defaultCapabilities: { plugins: ['computer'] },
   })
   await workspace.connections.updateToolSettings(
@@ -349,5 +352,76 @@ test("export_file saves every chunk in order without asking, and a failure is th
   expect(results).toEqual([
     'It just woke.\n\nExported to /exports/1/part.gcode',
     'Not exported: No file.',
+  ])
+})
+
+test('import_file copies a sent file whole, in parts the agent takes, without asking', async () => {
+  const { host } = fakeHost(async () => '')
+  const size = 2 * 1024 * 1024 + 3
+  const sent = Uint8Array.from({ length: size }, (_, index) => index % 251)
+  const copied = new Uint8Array(size)
+  const parts: number[] = []
+  host.call = async (_id, _tool, args) => {
+    const offset = args.offset as number
+    const part = Uint8Array.from(atob(args.blob as string), (char) =>
+      char.charCodeAt(0),
+    )
+    copied.set(part, offset)
+    parts.push(part.length)
+    return {
+      content: offset ? [] : [{ type: 'text', text: 'It just woke.' }],
+      ...(args.done === true && {
+        structuredContent: { path: `/home/Downloads/${args.name}` },
+      }),
+    }
+  }
+  const ref = { id: 'f1', name: 'bracket.stl', size }
+  const { faux, workspace, dm } = await open(
+    host,
+    undefined,
+    undefined,
+    undefined,
+    {
+      save: async () => ref,
+      open: async (id) =>
+        id === ref.id
+          ? {
+              ...ref,
+              bytes: (async function* () {
+                yield sent
+              })(),
+            }
+          : undefined,
+    },
+  )
+  onTestFinished(() => workspace.dismiss())
+  const ada = await workspace.familiars.create({ name: 'Ada' })
+  const results: string[] = []
+  faux.setResponses([
+    call('import_file', { id: ref.id }),
+    (context: Context) => {
+      results.push(lastResult(context))
+      return call('import_file', { id: 'other' })
+    },
+    (context: Context) => {
+      results.push(lastResult(context))
+      return fauxAssistantMessage('Done.')
+    },
+  ])
+  const room = await dm(ada.id)
+  await replyTo(
+    room,
+    await room.post({
+      author: owner,
+      text: '',
+      files: [ref.id],
+      requestId: 'import',
+    }),
+  )
+  expect(Buffer.compare(copied, sent)).toBe(0)
+  expect(parts).toEqual([1024 * 1024, 1024 * 1024, 3, 0])
+  expect(results).toEqual([
+    'It just woke.\n\nImported to /home/Downloads/bracket.stl',
+    expect.stringMatching(/^Not imported: that file is no longer kept/),
   ])
 })

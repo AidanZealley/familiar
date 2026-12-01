@@ -1,5 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -9,6 +16,7 @@ import {
   ASLEEP,
   CONTROL_TOOL,
   EXPORT_TOOL,
+  IMPORT_TOOL,
   INFO_TOOL,
   PERSON_USED,
 } from '../tools.ts'
@@ -200,4 +208,38 @@ test('the agent exports only regular files, never waiting on a pipe, and nothing
   for (const path of ['pipe', '.', 'missing']) {
     expect((await read(path)).isError).toBe(true)
   }
+})
+
+test('an import is named only once complete, and replaces nothing', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'familiar-import-'))
+  const [agentSide, hostSide] = InMemoryTransport.createLinkedPair()
+  await computerServer(
+    { mask: (text: string) => text } as unknown as Browser,
+    home,
+    activity(undefined, () => {}),
+    computerControl(),
+    { done: Promise.resolve(), takeNote: () => undefined },
+  ).connect(agentSide)
+  const client = new Client({ name: 'test', version: '1.0.0' })
+  await client.connect(hostSide)
+  const write = (copy: string, offset: number, text: string, done: boolean) =>
+    client.callTool({
+      name: IMPORT_TOOL,
+      arguments: { copy, name: 'part.stl', offset, blob: btoa(text), done },
+    })
+  const downloads = join(home, 'Downloads')
+
+  for (const path of ['part.stl', 'part-2.stl']) {
+    const copy = randomUUID()
+    await write(copy, 0, 'sol', false)
+    expect(readdirSync(downloads)).toContain(`.import-${copy}.part`)
+    // A part sent again, as after a lost answer, changes nothing.
+    await write(copy, 3, 'id', false)
+    await write(copy, 3, 'id', false)
+    expect(await write(copy, 5, '', true)).toMatchObject({
+      structuredContent: { path: join(downloads, path) },
+    })
+    expect(readFileSync(join(downloads, path), 'utf8')).toBe('solid')
+  }
+  expect(readdirSync(downloads).sort()).toEqual(['part-2.stl', 'part.stl'])
 })

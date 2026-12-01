@@ -54,25 +54,26 @@ Each default model is `{ provider, modelId, thinkingLevel? }`.
 
 Operations `rooms.*`, asked with `{ room }` except `list` and `create`.
 
-| Route                         | Operation       | Body                                      | Answers                |
-| ----------------------------- | --------------- | ----------------------------------------- | ---------------------- |
-| `GET /rooms`                  | `rooms.list`    |                                           | 200 `RoomListing[]`    |
-| `POST /rooms`                 | `rooms.create`  | `{ name, familiars }`                     | 201 `{ id }`           |
-| `PATCH /rooms/:room`          | `rooms.update`  | `{ name?, familiars?, archived: false? }` | 204                    |
-| `DELETE /rooms/:room`         | `rooms.archive` |                                           | 204                    |
-| `POST /rooms/:room/messages`  | `rooms.post`    | `{ text, requestId, mentions?, images? }` | 202 `{ entry }`        |
-| `POST /rooms/:room/images`    | `rooms.post`    | the image's bytes                         | 201 `ImageRef`         |
-| `GET /rooms/:room/images/:id` | `rooms.history` |                                           | 200 the image          |
-| `POST /rooms/:room/notes`     | `rooms.note`    | `{ text, requestId }`                     | 202 `{ entry }`        |
-| `POST /rooms/:room/read`      | `rooms.read`    | `{ entry }`                               | 204                    |
-| `GET /rooms/:room/history`    | `rooms.history` |                                           | 200 `{ items, next? }` |
-| `POST /rooms/:room/retry`     | `rooms.retry`   | `{ reply }`                               | 202                    |
-| `POST /rooms/:room/stop`      | `rooms.stop`    |                                           | 202                    |
+| Route                           | Operation       | Body                                              | Answers                |
+| ------------------------------- | --------------- | ------------------------------------------------- | ---------------------- |
+| `GET /rooms`                    | `rooms.list`    |                                                   | 200 `RoomListing[]`    |
+| `POST /rooms`                   | `rooms.create`  | `{ name, familiars }`                             | 201 `{ id }`           |
+| `PATCH /rooms/:room`            | `rooms.update`  | `{ name?, familiars?, archived: false? }`         | 204                    |
+| `DELETE /rooms/:room`           | `rooms.archive` |                                                   | 204                    |
+| `POST /rooms/:room/messages`    | `rooms.post`    | `{ text, requestId, mentions?, images?, files? }` | 202 `{ entry }`        |
+| `POST /rooms/:room/images`      | `rooms.post`    | the image's bytes                                 | 201 `ImageRef`         |
+| `POST /rooms/:room/files?name=` | `rooms.post`    | the file's bytes                                  | 201 `FileRef`          |
+| `GET /rooms/:room/images/:id`   | `rooms.history` |                                                   | 200 the image          |
+| `POST /rooms/:room/notes`       | `rooms.note`    | `{ text, requestId }`                             | 202 `{ entry }`        |
+| `POST /rooms/:room/read`        | `rooms.read`    | `{ entry }`                                       | 204                    |
+| `GET /rooms/:room/history`      | `rooms.history` |                                                   | 200 `{ items, next? }` |
+| `POST /rooms/:room/retry`       | `rooms.retry`   | `{ reply }`                                       | 202                    |
+| `POST /rooms/:room/stop`        | `rooms.stop`    |                                                   | 202                    |
 
 A refused message, note or room change answers 400.
 
 - **Rooms.** `GET /rooms` lists every named room and the person's own DMs. Archiving hides a named room and closes it to messages; `archived: false` reopens it. A DM can't be archived.
-- **Messages.** The author is whoever `authenticate` returned. Make one `requestId` per message and reuse it on every retry: a repeat from the same author posts once and answers the first entry. The entry's data carries the `requestId`, so a client can match its pending message to the entry the stream delivers. Bounds are `MESSAGE_LIMITS` and `IMAGE_LIMITS` in the [Core API](/familiar/reference/core/#types).
+- **Messages.** The author is whoever `authenticate` returned. Make one `requestId` per message and reuse it on every retry: a repeat from the same author posts once and answers the first entry. The entry's data carries the `requestId`, so a client can match its pending message to the entry the stream delivers. Bounds are `MESSAGE_LIMITS`, `IMAGE_LIMITS` and `FILE_LIMITS` in the [Core API](/familiar/reference/core/#types).
 - **Mentions** are `{ kind: 'familiar' | 'person', id, start, end }`, the span of an `@Name` in the text. In a named room, a message goes to the Familiars it mentions, or all of them if it mentions none.
 - **Notes** are context for the room's Familiars, such as "Sam joined". No one replies to them. They're for the host's code, not people.
 - **Read** moves the person's read marker forward to `entry`. Their own messages move it too.
@@ -89,6 +90,14 @@ Upload each image as soon as it's attached, then post the message with the IDs, 
 - Refusals answer `{ error, code }`: 415 `unsupported` (not PNG, JPEG, GIF or WebP), 422 `too-large` or `unreadable`, and 501 `unavailable` when the host passed no `images` option. A message naming an image that isn't stored answers 400 `missing`.
 - An upload no message names is removed after a day. Posting keeps it for good.
 - `GET /rooms/:room/images/:id` is cacheable forever, so use it as an `<img src>`.
+
+### Files
+
+Upload each file as soon as it's attached, then post the message with the IDs, up to 10.
+
+- The upload body is the raw bytes, up to 256 MB, streamed to the host's store. `maxBodySize` doesn't apply.
+- Refusals answer `{ error, code }`: 413 `too-large`, 507 `full`, and 501 `unavailable` when the host passed no `files` option. A message naming a file that isn't kept answers 400 `missing`.
+- There's no route to download one.
 
 ## Memory and schedules
 

@@ -2,7 +2,7 @@ import { NoteIcon } from '@phosphor-icons/react'
 import { HourglassSpinner } from '@/components/hourglass-spinner'
 import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Message, MessageContent } from '@/components/ui/message'
-import { DraftImages } from '../../../draft-images'
+import { DraftAttachments } from '../../../draft-attachments'
 import { withMentions } from '../../../person-message'
 import type { PendingMessageProps } from './types'
 
@@ -16,7 +16,7 @@ const Sending = () => (
 
 /**
  * A message or note on its way: drawn as it will be once sent, dimmed,
- * with each image's upload as its tile shows it and "Sending" for its time.
+ * with each attachment's upload as its tile shows it and "Sending" for its time.
  */
 export const PendingMessage = ({
   send: { draft, message },
@@ -36,8 +36,11 @@ export const PendingMessage = ({
   ) : (
     <Message align="end" aria-label="Message sending">
       <MessageContent className="items-end gap-1">
-        {draft.images.length > 0 && (
-          <DraftImages images={draft.images} className="justify-end p-0" />
+        {draft.attachments.length > 0 && (
+          <DraftAttachments
+            attachments={draft.attachments}
+            className="justify-end p-0"
+          />
         )}
         {message.text && (
           <Bubble

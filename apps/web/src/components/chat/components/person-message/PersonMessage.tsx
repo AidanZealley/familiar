@@ -2,17 +2,19 @@ import { Bubble, BubbleContent } from '@/components/ui/bubble'
 import { Message, MessageContent } from '@/components/ui/message'
 import { formatTime } from '@/lib/format'
 import { withMentions } from './withMentions'
+import { MessageFiles } from '../message-files'
 import { MessageImages } from '../message-images'
 import type { PersonMessageProps } from './types'
 
 /**
  * A person's message: no name or avatar, only what they said, any images
- * above it, and when.
+ * and files above it, and when.
  */
 export const PersonMessage = ({ message }: PersonMessageProps) => (
   <Message align="end">
     <MessageContent className="items-end gap-1">
       {message.images && <MessageImages images={message.images} />}
+      {message.files && <MessageFiles files={message.files} />}
       {message.text && (
         <Bubble
           variant="secondary"

@@ -5,7 +5,11 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { promisify } from 'node:util'
-import { openWorkspace, type FamiliarId } from '@familiar-ai/core'
+import {
+  openWorkspace,
+  type FamiliarId,
+  type FileStore,
+} from '@familiar-ai/core'
 import type { JsonObject } from '@familiar-ai/core/extensions'
 import { replyTo } from '@familiar-ai/core/diagnostics'
 import { createModels, type Context } from '@familiar-ai/core/models'
@@ -115,7 +119,19 @@ test.skipIf(!hasImage)(
     const faux = fauxProvider({ models: [{ id: 'faux-1' }] })
     const models = createModels()
     models.setProvider(faux.provider)
+    const sent = randomBytes(5_000_000)
+    const sentRef = { id: 'sent', name: 'sent.stl', size: sent.length }
+    const files: FileStore = {
+      save: async () => sentRef,
+      open: async () => ({
+        ...sentRef,
+        bytes: (async function* () {
+          yield sent
+        })(),
+      }),
+    }
     const workspace = await openWorkspace({
+      files,
       storage: new MemoryStorage(),
       models,
       chatModel: { provider: 'faux', modelId: 'faux-1' },
@@ -123,6 +139,7 @@ test.skipIf(!hasImage)(
       plugins: [
         computer({
           host,
+          files,
           exports: {
             save: async (name, bytes) => {
               let size = 0
@@ -219,6 +236,28 @@ test.skipIf(!hasImage)(
       await dm.post({ author: owner, text: 'Export it', requestId: 'export' }),
     )
     expect(final).toContain(`big.gcode 20000000 ${sum.slice(0, 64)}`)
+
+    // And back, as a file a person sent.
+    faux.setResponses([
+      call('import_file', { id: 'sent' }),
+      (context: Context) => {
+        final = lastResult(context)
+        return fauxAssistantMessage('Imported.')
+      },
+    ])
+    await replyTo(
+      dm,
+      await dm.post({
+        author: owner,
+        text: 'Import it',
+        requestId: 'import',
+        files: ['sent'],
+      }),
+    )
+    expect(final).toContain('/Downloads/sent.stl')
+    expect(await run('sha256sum < ~/Downloads/sent.stl')).toContain(
+      createHash('sha256').update(sent).digest('hex'),
+    )
 
     // Package installation works through apt's explicit proxy config even
     // with no proxy environment. The agent and installed apps stay unprivileged.

@@ -2,6 +2,7 @@ import {
   definePlugin,
   defineTool,
   upgradeWebSocket,
+  type FileStore,
   type PluginEnv,
 } from '@familiar-ai/core'
 import { Hono } from 'hono'
@@ -9,6 +10,7 @@ import { z } from 'zod'
 import type { ComputerHost } from './host.ts'
 import { callComputer } from './call.ts'
 import { exportTool, type ComputerExports } from './export-tool.ts'
+import { importTool } from './import-tool.ts'
 import { loginTools } from './login-tools.ts'
 import { computerLogins, LOGINS } from './logins.ts'
 import { annotationsOf, computerTools } from './tools.ts'
@@ -43,6 +45,11 @@ export type ComputerOptions = {
   host: ComputerHost
   /** Where `export_file` puts files. Without it there's no such tool. */
   exports?: ComputerExports
+  /**
+   * Where the files people send are kept: the workspace's own `files`.
+   * Without it there's no `import_file`.
+   */
+  files?: FileStore
 }
 
 /**
@@ -58,7 +65,7 @@ export type ComputerOptions = {
  * `GET /control` is a WebSocket a person holds to take the computer over:
  * see `CONTROL_PROTOCOL`.
  */
-export function computer({ host, exports }: ComputerOptions) {
+export function computer({ host, exports, files }: ComputerOptions) {
   const logins = computerLogins()
   return definePlugin({
     name: 'computer',
@@ -85,6 +92,7 @@ export function computer({ host, exports }: ComputerOptions) {
         }),
       ),
       ...(exports ? [exportTool(host, exports)] : []),
+      ...(files ? [importTool(host, files)] : []),
       ...loginTools(host, logins),
     ],
     familiarSecrets: [LOGINS],

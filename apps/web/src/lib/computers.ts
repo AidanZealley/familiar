@@ -162,6 +162,7 @@ const calls: Record<string, (target?: string) => string> = {
     command ? `Running ${command}` : 'Running a command',
   read_file: (path) => (path ? `Reading ${path}` : 'Reading a file'),
   write_file: (path) => (path ? `Writing ${path}` : 'Writing a file'),
+  import_file: () => 'Importing a file',
   export_file: (path) => (path ? `Exporting ${path}` : 'Exporting a file'),
 }
 

@@ -32,20 +32,20 @@ describe('outbox', () => {
     })
     const to = {
       uploadImage,
+      uploadFile: async () => ({ id: 'c', name: 'c.stl', size: 5 }),
       send: vi.fn(async () => ({ entry: 7 })),
       note: vi.fn(),
       getState: () => ({ view: undefined }) as unknown as RoomState,
     } as unknown as Room
     const a = { id: 101, file: gif('a') }
     const b = { id: 102, file: gif('b') }
+    const c = { id: 103, file: new File(['solid'], 'c.stl') }
     // Attached: `a` uploads, `b` fails.
-    await Promise.all(
-      [a, b].map(({ id, file }) => upload(id, file, uploadImage)),
-    )
+    await Promise.all([a, b].map(({ id, file }) => upload(id, file, to)))
 
     send(
       room,
-      { text: 'Look', picked: [], images: [a, b], note: false },
+      { text: 'Look', picked: [], attachments: [a, b, c], note: false },
       { text: 'Look' },
       to,
     )
@@ -66,6 +66,7 @@ describe('outbox', () => {
     expect(to.send).toHaveBeenCalledWith('Look', {
       mentions: undefined,
       images: ['a', 'b'],
+      files: ['c'],
       requestId: failed!.requestId,
     })
   })

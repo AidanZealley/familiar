@@ -46,6 +46,7 @@ A workspace holds Familiars and the rooms people talk to them in. Each Familiar 
 | `mcpFetch`            |          | Fetch for owner-configured HTTP MCP servers                                                              |
 | `mcpStdio`            |          | Factory for owner-configured local MCP commands. Without it, they show as failed                         |
 | `images`              |          | `{ processor, maxPixels? }`. Without it, uploads are refused as `unavailable`. See [Images](#images)     |
+| `files`               |          | A `FileStore`. Without it, uploads are refused as `unavailable`. See [Files](#files)                     |
 | `codemodeSandbox`     |          | A JavaScript runner. With it, chats also get Code Mode                                                   |
 | `contextBudget`       |          | Tokens per request before older context is compacted. Default 64,000                                     |
 | `notify`              |          | Delivers scheduled replies and plugins' notifications. See [Notifications](#notifications)               |
@@ -102,16 +103,16 @@ A `RoomListing` is the room's setup plus `last`, its newest entry worth showing;
 
 Each `RoomApi` has:
 
-| Member                                                  | Meaning                                                                        |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `post({ author, text, requestId, mentions?, images? })` | Post a message and start the turns it causes. Returns its entry ID             |
-| `note({ text, requestId })`                             | Post a note: context the Familiars see on their next turn, with no reply       |
-| `watch(window?)`                                        | The log's view, then each commit. Default the newest 50 entries, or `{ from }` |
-| `watchTurns()`                                          | Activity by Familiar: `queued`, `elsewhere` or `running` with the reply so far |
-| `read(person, entry)`                                   | Move a person's read marker forward to `entry`                                 |
-| `history(query, limit)`                                 | Pi's `{ items, next? }` page                                                   |
-| `retry(reply)`                                          | Try a failed reply's turn again, by its entry ID                               |
-| `stop()`                                                | Stop this room's turns                                                         |
+| Member                                                          | Meaning                                                                        |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `post({ author, text, requestId, mentions?, images?, files? })` | Post a message and start the turns it causes. Returns its entry ID             |
+| `note({ text, requestId })`                                     | Post a note: context the Familiars see on their next turn, with no reply       |
+| `watch(window?)`                                                | The log's view, then each commit. Default the newest 50 entries, or `{ from }` |
+| `watchTurns()`                                                  | Activity by Familiar: `queued`, `elsewhere` or `running` with the reply so far |
+| `read(person, entry)`                                           | Move a person's read marker forward to `entry`                                 |
+| `history(query, limit)`                                         | Pi's `{ items, next? }` page                                                   |
+| `retry(reply)`                                                  | Try a failed reply's turn again, by its entry ID                               |
+| `stop()`                                                        | Stop this room's turns                                                         |
 
 - **Who answers.** A DM's message goes to its Familiar. In a named room, it goes to the Familiars it mentions, or all of them if it mentions none. Each decides whether to reply, and can call `stay_quiet` to post nothing.
 - **Mentions** are `{ kind: 'familiar' | 'person', id, start, end }`, spanning an `@Name` in the text. A mention of a Familiar outside the room throws `MessageError`.
@@ -149,6 +150,7 @@ Each `RoomApi` has:
 | `connections.updateToolSettings(connection, tool, change)`   | `{ enabled?, askBeforeRunning?, runInBackground? }`                     |
 | `mcp.add(server)`, `mcp.remove(name)`, `mcp.reconnect(name)` | Owner-configured MCP servers. `add` throws `McpConfigError`             |
 | `images.upload(bytes)`, `images.get(id)`                     | See [Images](#images)                                                   |
+| `files.upload(name, bytes)`                                  | See [Files](#files)                                                     |
 | `questions.answer(familiar, id, answer)`                     | Answer a tool approval, an MCP server's question or a private form      |
 | `account`                                                    | The account's API, if `account` was passed                              |
 
@@ -170,19 +172,29 @@ Pass `images: { processor }` to take them: `createNodePhotonImages()` from `@fam
 
 Only the Familiars a message is delivered to see its images. Others, and memory, see how many there were.
 
+## Files
+
+Pass `files`, a `FileStore` of your own: `save(name, bytes)` keeps a file and answers a `FileRef`, `{ id, name, size }`, and `open(id)` gives it back with its `bytes`. Make IDs unguessable, since any Familiar shown one can use it, and choose the place and the kept name yourself. You decide how long to keep files; messages keep the name and size after.
+
+`files.upload(name, bytes)` takes an async iterable and rejects with a `FileError` whose `code` is `too-large`, `full` or `unavailable`. Post the IDs with the message; `post` throws `FileError` `missing` for one that isn't kept.
+
+Familiars see each file's name, size and ID, never its bytes. The computer plugin's [`import_file`](/familiar/build/computers/#imports) takes the ID.
+
 ## Types
 
 `Author` is `{ id, name }`, both non-empty. `id` is stable and yours. `name` is captured when each message is posted.
 
-| Limit                                   | Value    | Bounds                                                    |
-| --------------------------------------- | -------- | --------------------------------------------------------- |
-| `MESSAGE_LIMITS.text`                   | 128,000  | Characters of a message or note. May be empty with images |
-| `MESSAGE_LIMITS.authorId`, `authorName` | 256, 128 | Characters of an `Author`                                 |
-| `MESSAGE_LIMITS.requestId`              | 128      | Characters. Unique per author                             |
-| `IMAGE_LIMITS.count`                    | 10       | Images per message                                        |
-| `IMAGE_LIMITS.upload`                   | 20 MB    | Bytes an upload may be before it's prepared               |
-| `SCHEDULE_LIMITS.prompt`                | 2,000    | Characters of a schedule's prompt                         |
-| `SCHEDULE_LIMITS.repeat`                | 256      | Characters of a repeat's cron expression                  |
+| Limit                                   | Value    | Bounds                                                             |
+| --------------------------------------- | -------- | ------------------------------------------------------------------ |
+| `MESSAGE_LIMITS.text`                   | 128,000  | Characters of a message or note. May be empty with images or files |
+| `MESSAGE_LIMITS.authorId`, `authorName` | 256, 128 | Characters of an `Author`                                          |
+| `MESSAGE_LIMITS.requestId`              | 128      | Characters. Unique per author                                      |
+| `IMAGE_LIMITS.count`                    | 10       | Images per message                                                 |
+| `IMAGE_LIMITS.upload`                   | 20 MB    | Bytes an upload may be before it's prepared                        |
+| `FILE_LIMITS.count`                     | 10       | Files per message                                                  |
+| `FILE_LIMITS.bytes`                     | 256 MB   | Bytes of a file                                                    |
+| `SCHEDULE_LIMITS.prompt`                | 2,000    | Characters of a schedule's prompt                                  |
+| `SCHEDULE_LIMITS.repeat`                | 256      | Characters of a repeat's cron expression                           |
 
 A message outside these throws `MessageError`, posting nothing.
 

@@ -1,5 +1,5 @@
 import { hc } from 'hono/client'
-import { uploadImage, type UploadOptions } from './images.ts'
+import { upload, type UploadOptions } from './uploads.ts'
 import type { ModelThinkingLevel } from '@earendil-works/pi-ai'
 import type { ModelRef } from '@earendil-works/pi-durable'
 import type {
@@ -12,6 +12,8 @@ import type {
   FamiliarCapabilities,
   FamiliarIdentity,
   FamiliarSummary,
+  FileRef,
+  ImageRef,
   JournalLine,
   McpServer,
   Mention,
@@ -303,7 +305,7 @@ export const familiarCommands = (api: Api, id: number) => {
 }
 
 /**
- * What one room does: posting, uploading images, Stop and paging back.
+ * What one room does: posting, uploading images and files, Stop and paging back.
  * `baseUrl` is where the API is mounted, and `fetch` the host's own, if it
  * gave one, for what Hono's client doesn't make: uploads and image URLs.
  */
@@ -316,11 +318,13 @@ export const roomCommands = (
   const room = api.rooms[':room']
   const param = { room: String(id) }
   const images = `${baseUrl}/rooms/${id}/images`
+  const files = `${baseUrl}/rooms/${id}/files`
   return {
     /**
      * Posts a message as the signed-in person, addressing whoever
-     * `mentions` picks (see `composeMessage`), with any `images`, by the
-     * IDs `uploadImage` gave them. `text` may be empty when it has images.
+     * `mentions` picks (see `composeMessage`), with any `images` and
+     * `files`, by the IDs `uploadImage` and `uploadFile` gave them. `text`
+     * may be empty when it has either.
      * Resolves to its `entry`, the ID it's committed as. A retry that
      * passes the first attempt's `requestId` posts it once, and resolves to
      * the same entry.
@@ -330,10 +334,12 @@ export const roomCommands = (
       {
         mentions,
         images,
+        files,
         requestId = createRequestId(),
       }: {
         mentions?: Mention[]
         images?: readonly string[]
+        files?: readonly string[]
         requestId?: string
       } = {},
     ) =>
@@ -345,16 +351,28 @@ export const roomCommands = (
             requestId,
             ...(mentions?.length && { mentions }),
             ...(images?.length && { images: [...images] }),
+            ...(files?.length && { files: [...files] }),
           },
         }),
       ),
     /**
      * Uploads an image for a message to carry; the server prepares it.
-     * Rejects with an ImageUploadError, whose `code` says why the server
+     * Rejects with an UploadError, whose `code` says why the server
      * refused it, if it did. Reports progress unless the host gave `fetch`.
      */
     uploadImage: (blob: Blob, options?: UploadOptions) =>
-      uploadImage(images, blob, fetch, options),
+      upload<ImageRef>(images, blob, fetch, options),
+    /**
+     * Uploads a file for a message to carry, for Familiars to collect.
+     * Rejects and reports progress as `uploadImage`.
+     */
+    uploadFile: (name: string, blob: Blob, options?: UploadOptions) =>
+      upload<FileRef>(
+        `${files}?name=${encodeURIComponent(name)}`,
+        blob,
+        fetch,
+        options,
+      ),
     /** Where a stored image loads from, as for an `<img>`. */
     imageUrl: (image: string) => `${images}/${image}`,
     /**

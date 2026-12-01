@@ -150,6 +150,10 @@ test('a request is authenticated, then bounded, then allowed, before any route r
     403,
   )
   expect(allow).toHaveBeenCalledWith(sam, 'rooms.post', { room: room.id })
+  // A file upload streams past that bound, to its own, but no further.
+  const files = `/rooms/${room.id}/files?name=part.stl`
+  expect((await post(app, files, huge)).status).toBe(401)
+  expect((await post(app, files, huge, { 'x-person': 'sam' })).status).toBe(403)
   expect(posted).not.toHaveBeenCalled()
 })
 

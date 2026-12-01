@@ -1,7 +1,7 @@
 import { defineTool, familiar } from '@familiar-ai/core'
 import { z } from 'zod'
+import { chunks, reasonOf } from './chunks.ts'
 import type { ComputerHost } from './host.ts'
-import { shorten } from './shorten.ts'
 import { EXPORT_TOOL } from './tools.ts'
 
 /** Where the files Familiars export go, such as a folder on the host. */
@@ -27,29 +27,12 @@ export const exportTool = (host: ComputerHost, exports: ComputerExports) =>
     annotations: { destructiveHint: false },
     execute: async ({ path }: { path: string }, api, context) => {
       const id = await familiar(context).familiarId()
-      const signal = context.abortSignal
-      // What the computer says besides the bytes, such as that it just woke.
-      let notes = ''
+      const { call, result } = chunks(host, id, EXPORT_TOOL, api, context)
 
       async function* bytes() {
         for (let offset = 0; ;) {
-          const result = await host.call(
-            id,
-            EXPORT_TOOL,
-            { path, offset },
-            signal,
-            () => void api.details({ waiting: true }, context).catch(() => {}),
-          )
-          const text = result.content
-            .flatMap((block) => (block.type === 'text' ? [block.text] : []))
-            .join('\n')
-          if (result.isError) {
-            throw new Error(text)
-          }
-          if (text && !notes.includes(text)) {
-            notes = shorten(`${notes}${text}\n\n`, 'end')
-          }
-          const chunk = result.content.find(
+          const { content } = await call({ path, offset })
+          const chunk = content.find(
             (block) => block.type === 'resource',
           )?.resource
           if (!chunk || !('blob' in chunk)) {
@@ -68,24 +51,9 @@ export const exportTool = (host: ComputerHost, exports: ComputerExports) =>
 
       try {
         const saved = await exports.save(path.split('/').at(-1)!, bytes())
-        return {
-          output: [{ type: 'text', text: `${notes}Exported to ${saved}` }],
-        }
+        return result(`Exported to ${saved}`)
       } catch (error) {
-        // Stopped, or the host is closing: Pi reports that itself.
-        if (signal?.aborted) {
-          throw error
-        }
-        const reason = error instanceof Error ? error.message : String(error)
-        return {
-          output: [
-            {
-              type: 'text',
-              text: shorten(`${notes}Not exported: ${reason}`, 'end'),
-            },
-          ],
-          isError: true,
-        }
+        return result(`Not exported: ${reasonOf(error, context)}`, true)
       }
     },
   })

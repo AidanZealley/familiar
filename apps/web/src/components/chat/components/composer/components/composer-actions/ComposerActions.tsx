@@ -16,7 +16,7 @@ import type { ComposerActionsProps } from './types'
 export const ComposerActions = ({
   room,
   note,
-  hasImages,
+  hasAttachments,
   sendable,
   showStop,
   onAttach,
@@ -43,8 +43,10 @@ export const ComposerActions = ({
       variant={note ? 'secondary' : 'ghost'}
       aria-label="Send as a note"
       aria-pressed={note}
-      title={hasImages ? 'A note carries no images' : 'Send as a note'}
-      disabled={hasImages}
+      title={
+        hasAttachments ? 'A note carries no attachments' : 'Send as a note'
+      }
+      disabled={hasAttachments}
       onClick={onToggleNote}
     >
       <NoteIcon weight={note ? 'fill' : 'regular'} />

@@ -5,6 +5,8 @@ import { can, type AccessEnv } from '../access.ts'
 import { MessageError } from '../conversation/message.ts'
 import { streamEvents } from '../http/events.ts'
 import { found } from '../http/found.ts'
+import type { FilesApi } from '../files/index.ts'
+import { FileError, type FileErrorCode } from '../files/types.ts'
 import type { ImagesApi } from '../images/index.ts'
 import { ImageError, type ImageErrorCode } from '../images/types.ts'
 import type { Mention } from './log.ts'
@@ -26,9 +28,17 @@ const IMAGE_STATUS = {
   unavailable: 501,
 } as const satisfies Record<ImageErrorCode, number>
 
+/** The status each refused file answers with. */
+const FILE_STATUS = {
+  'too-large': 413,
+  full: 507,
+  missing: 400,
+  unavailable: 501,
+} as const satisfies Record<FileErrorCode, number>
+
 /**
  * Answers `run`'s response, or 400 when the rooms' or messages' rules
- * refuse it; a refused image answers with its `code` for the client to word.
+ * refuse it; a refused image or file answers with its `code` for the client to word.
  */
 async function refusable(c: Context, run: () => Promise<Response>) {
   try {
@@ -43,9 +53,41 @@ async function refusable(c: Context, run: () => Promise<Response>) {
         IMAGE_STATUS[error.code],
       )
     }
+    if (error instanceof FileError) {
+      return c.json(
+        { error: error.message, code: error.code },
+        FILE_STATUS[error.code],
+      )
+    }
     throw error
   }
 }
+
+const idOf = (c: Context) => Number(c.req.param('room')) as RoomId
+
+/** The room asked for. Someone else's DM is no such room, so nobody learns it exists. */
+const findRoom = async (rooms: RoomsApi, c: Context<AccessEnv>) =>
+  found(await rooms.get(idOf(c), c.get('author').id), 'room')
+
+/**
+ * Uploading a file for a message to carry, as its raw bytes, named by
+ * `?name=`. Apart from `roomRoutes` so it's mounted outside the body limit
+ * the other routes share: it streams to the store, up to `FILE_LIMITS.bytes`.
+ */
+export const fileRoutes = (rooms: RoomsApi, files: FilesApi) =>
+  new Hono<AccessEnv>().post('/:room/files', can('rooms.post'), (c) =>
+    refusable(c, async () => {
+      await findRoom(rooms, c)
+      const body = c.req.raw.body ?? new Blob([]).stream()
+      return c.json(
+        await files.upload(
+          c.req.query('name') ?? '',
+          body as unknown as AsyncIterable<Uint8Array>,
+        ),
+        201,
+      )
+    }),
+  )
 
 /**
  * A named room's setup, as far as the body gives it; `RoomsApi` checks the
@@ -81,10 +123,7 @@ const setup = validator('json', (body, c) => {
  * attribution comes only from the host, never the body.
  */
 export function roomRoutes(rooms: RoomsApi, images: ImagesApi) {
-  const idOf = (c: Context) => Number(c.req.param('room')) as RoomId
-  // Someone else's DM is no such room, so nobody learns it exists.
-  const roomOf = async (c: Context<AccessEnv>) =>
-    found(await rooms.get(idOf(c), c.get('author').id), 'room')
+  const roomOf = (c: Context<AccessEnv>) => findRoom(rooms, c)
 
   return (
     new Hono<AccessEnv>()
@@ -135,6 +174,9 @@ export function roomRoutes(rooms: RoomsApi, images: ImagesApi) {
           if (body.images !== undefined && !Array.isArray(body.images)) {
             return c.json({ error: 'images must be a list of image IDs' }, 400)
           }
+          if (body.files !== undefined && !Array.isArray(body.files)) {
+            return c.json({ error: 'files must be a list of file IDs' }, 400)
+          }
           return {
             text: body.text as string,
             requestId: body.requestId as string,
@@ -143,6 +185,9 @@ export function roomRoutes(rooms: RoomsApi, images: ImagesApi) {
             }),
             ...(body.images !== undefined && {
               images: body.images as string[],
+            }),
+            ...(body.files !== undefined && {
+              files: body.files as string[],
             }),
           }
         }),

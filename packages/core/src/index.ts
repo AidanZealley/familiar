@@ -35,6 +35,15 @@ export {
   type Author,
 } from './conversation/message.ts'
 export {
+  FILE_LIMITS,
+  FileError,
+  type FileErrorCode,
+  type FileId,
+  type FileRef,
+  type FilesApi,
+  type FileStore,
+} from './files/index.ts'
+export {
   IMAGE_LIMITS,
   ImageError,
   type ImageErrorCode,
