@@ -9,6 +9,12 @@ import { defineDocFamily, type ModelRef } from '@earendil-works/pi-durable'
 export type ModelChoice = {
   model: ModelRef
   thinkingLevel: ModelThinkingLevel
+  /**
+   * Whether this choice takes the place of `model`, such as an earlier
+   * version the host no longer offers. At the next open, whatever chose that
+   * model moves to this one (see `replaceModels`).
+   */
+  replaces?: (model: ModelRef) => boolean
 }
 
 /**
@@ -19,7 +25,7 @@ export type ModelChoice = {
 export type ModelSetting = ModelRef & { thinkingLevel?: ModelThinkingLevel }
 
 /** A model choice as clients offer it: its name and the levels it supports. */
-export type ModelOption = ModelChoice & {
+export type ModelOption = Omit<ModelChoice, 'replaces'> & {
   name: string
   thinkingLevels: ModelThinkingLevel[]
 }
@@ -30,6 +36,12 @@ export class ModelError extends Error {}
 /** How Pi keys a model, e.g. in `compaction.modelOverrides`. */
 export const modelKey = (model: ModelRef) =>
   `${model.provider}/${model.modelId}`
+
+/** The model `modelKey` made `key` from; only model IDs may hold a slash. */
+export const modelOfKey = (key: string): ModelRef => {
+  const slash = key.indexOf('/')
+  return { provider: key.slice(0, slash), modelId: key.slice(slash + 1) }
+}
 
 /**
  * The level last picked for each model choice, by `modelKey`. Only models whose
@@ -51,13 +63,14 @@ export function modelOptions(
   models: Models,
   modelChoices: readonly ModelChoice[],
 ): ModelOption[] {
-  return modelChoices.map((choice) => {
-    const model = models.getModel(choice.model.provider, choice.model.modelId)
+  return modelChoices.map(({ model: ref, thinkingLevel }) => {
+    const model = models.getModel(ref.provider, ref.modelId)
     if (!model) {
-      throw new Error(`${modelKey(choice.model)} is not in the catalog.`)
+      throw new Error(`${modelKey(ref)} is not in the catalog.`)
     }
     return {
-      ...choice,
+      model: ref,
+      thinkingLevel,
       name: model.name,
       thinkingLevels: getSupportedThinkingLevels(model),
     }
@@ -65,7 +78,7 @@ export function modelOptions(
 }
 
 /** `model`'s choice, or undefined if it isn't one. */
-export const findModelChoice = <T extends ModelChoice>(
+export const findModelChoice = <T extends Pick<ModelChoice, 'model'>>(
   modelChoices: readonly T[],
   model: ModelRef | undefined,
 ) =>

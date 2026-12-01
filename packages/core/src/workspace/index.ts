@@ -98,6 +98,7 @@ import {
 import { MEMORY_WRITERS } from './harness.ts'
 import {
   ChosenDefaults,
+  replaceModels,
   createModelSettings,
   type ModelDefaults,
   type ModelDefaultsChange,
@@ -581,6 +582,11 @@ export async function openWorkspace(
         context,
       )
     }
+
+    await harness.commit(
+      (tx) => replaceModels(tx, modelChoices, offered),
+      context,
+    )
 
     const opened = new Map<FamiliarId, WorkspaceFamiliar>()
     // Fires when who uses a plugin may have changed, for plugins' watches.

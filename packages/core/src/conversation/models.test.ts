@@ -3,6 +3,7 @@ import { fauxAssistantMessage } from '@earendil-works/pi-ai/providers/faux'
 import {
   createRegistry,
   type HarnessSettings,
+  type ModelRef,
 } from '@earendil-works/pi-durable'
 import { expect, test } from 'vitest'
 import { harnessOptions } from '../workspace/harness.ts'
@@ -19,6 +20,8 @@ const both: ModelChoice[] = [
 const solAndLuna = [
   { id: 'sol', reasoning: true, contextWindow: 16_000 },
   { id: 'luna', reasoning: true, contextWindow: 64_000 },
+  { id: 'terra', reasoning: true, contextWindow: 64_000 },
+  { id: 'plain', reasoning: false, contextWindow: 64_000 },
 ]
 
 // Each reply records the model and level its request was sent with.
@@ -74,6 +77,59 @@ test('a model no longer offered falls back to the default', async () => {
   await f.familiar().setModel(luna)
   await f.reopen({ modelChoices: [both[0]] })
   expect(await f.say('hello')).toEqual(['sol', 'low'])
+})
+
+test('what chose a replaced model moves to its replacement, with its level', async () => {
+  const f = await open()
+  const { id } = f.familiar()
+  await f.workspace().setModelDefaults({
+    memory: { ...luna, thinkingLevel: 'high' },
+  })
+  await f.workspace().familiars.update(id, { memoryModel: luna })
+  await f.familiar().setModel(luna)
+  await f.familiar().setThinkingLevel('high')
+
+  // Not offered and not replaced, as when a key is removed: kept meanwhile.
+  await f.reopen({ modelChoices: [both[0]] })
+  expect(await f.say('one')).toEqual(['sol', 'low'])
+
+  const terra = { provider: 'faux', modelId: 'terra' }
+  const replaces = ({ modelId }: ModelRef) => modelId === 'luna'
+  await f.reopen({
+    modelChoices: [both[0], { model: terra, thinkingLevel: 'low', replaces }],
+  })
+  expect(await f.say('two')).toEqual(['terra', 'high'])
+  expect((await f.workspace().modelDefaults()).memory).toEqual({
+    ...terra,
+    thinkingLevel: 'high',
+  })
+  expect(await f.workspace().familiars.list()).toMatchObject([
+    { chatModel: terra, memoryModel: terra },
+  ])
+
+  // It moved, rather than being read as the new model.
+  await f.reopen({
+    modelChoices: [both[0], { model: terra, thinkingLevel: 'low' }],
+  })
+  expect(await f.say('three')).toEqual(['terra', 'high'])
+})
+
+test('a picked level its replacement does not support is dropped', async () => {
+  const f = await open()
+  await f.familiar().setModel(luna)
+  await f.familiar().setThinkingLevel('high')
+  const plain = { provider: 'faux', modelId: 'plain' }
+  await f.reopen({
+    modelChoices: [
+      both[0],
+      {
+        model: plain,
+        thinkingLevel: 'off',
+        replaces: ({ modelId }) => modelId === 'luna',
+      },
+    ],
+  })
+  expect((await f.familiar().watchModel()).value?.thinkingLevel).toBe('off')
 })
 
 test("a chat follows the workspace's default until it chooses its own", async () => {
