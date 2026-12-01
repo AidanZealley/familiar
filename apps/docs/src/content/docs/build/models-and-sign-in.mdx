@@ -48,4 +48,4 @@ There are two jobs, each with a workspace default:
 
 Change the defaults with `setModelDefaults({ chat?, memory? })`, each `{ provider, modelId, thinkingLevel? }`. A Familiar can choose its own with `familiars.update(id, { chatModel, memoryModel })`, where `null` returns it to the default, or `setModel(ref)` for chat. `setThinkingLevel(level)` sets a chat model's level for that Familiar, and wins over the defaults.
 
-Every model must be in `modelChoices`, or the call throws. A Familiar's choice that a restart no longer offers falls back to the default.
+Every model must be in `modelChoices`, or the call throws. A choice that a restart no longer offers falls back to the default, unless another's `replaces(model)` returns true for it: then it moves to that one, with its level.

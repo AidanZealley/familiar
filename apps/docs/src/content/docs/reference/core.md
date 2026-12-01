@@ -36,7 +36,7 @@ A workspace holds Familiars and the rooms people talk to them in. Each Familiar 
 | `chatModel`           | yes      | `{ provider, modelId }`, the default chat model. Must be in `modelChoices`                               |
 | `timeZone`            | yes      | IANA zone, for memory's dates and schedules. Throws if invalid                                           |
 | `memoryModel`         |          | The default model for memory's filing, which can be cheaper. Default `chatModel`                         |
-| `modelChoices`        |          | `{ model, thinkingLevel }[]` on offer. Must include both defaults. Default `chatModel` at medium         |
+| `modelChoices`        |          | `{ model, thinkingLevel, replaces? }[]`. Must include both defaults. Default `chatModel` at medium       |
 | `hostInstructions`    |          | Added after each Familiar's persona, such as what your UI renders                                        |
 | `account`             |          | `{ login }`: lets the owner sign in to `chatModel.provider`. OpenAI needs `getDeviceId`                  |
 | `plugins`             |          | `FamiliarPlugin[]`                                                                                       |

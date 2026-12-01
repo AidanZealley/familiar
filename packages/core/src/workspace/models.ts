@@ -8,6 +8,7 @@ import {
 import {
   findModelChoice,
   modelKey,
+  modelOfKey,
   ThinkingLevels,
   type ModelChoice,
   type ModelOption,
@@ -32,6 +33,10 @@ import {
  * all of these. A chat's model and level in its `pi.agent` are derived:
  * `applyChatModels` writes them whenever any of this changes, and nothing
  * else writes its model.
+ *
+ * What's chosen names exact models. Each open first moves it on from the
+ * models a choice replaces (`replaceModels`), so nothing else here knows of
+ * them.
  */
 
 /** The model and level for each job, as the workspace defaults them. */
@@ -61,6 +66,58 @@ const setting = ({ model, thinkingLevel }: ModelChoice) => ({
   ...model,
   thinkingLevel,
 })
+
+/**
+ * Moves everything chosen from a model that a choice replaces to that
+ * choice: the defaults, each Familiar's models, and the levels picked in
+ * chats. A level picked for both keeps the new model's, and one the new
+ * model doesn't support is dropped. A model on offer, or that no choice
+ * replaces, stays as it is. Reads everything before its first write.
+ */
+export async function replaceModels(
+  tx: Tx,
+  choices: readonly ModelChoice[],
+  options: readonly ModelOption[],
+) {
+  const replacement = (model: ModelRef | undefined) =>
+    model && !findModelChoice(choices, model)
+      ? choices.find((choice) => choice.replaces?.(model))?.model
+      : undefined
+  const chosen = await tx.doc(ChosenDefaults)
+  const { familiars } = await tx.doc(Familiars)
+  const allLevels = []
+  for (const id of Object.keys(familiars)) {
+    allLevels.push(
+      await familiarDoc(tx, ThinkingLevels, Number(id) as FamiliarId),
+    )
+  }
+
+  for (const job of ['chat', 'memory'] as const) {
+    const model = replacement(chosen[job])
+    if (model) {
+      Object.assign(chosen[job]!, model)
+    }
+  }
+  for (const record of Object.values(familiars)) {
+    for (const job of ['chatModel', 'memoryModel'] as const) {
+      const model = replacement(record[job])
+      if (model) {
+        Object.assign(record[job]!, model)
+      }
+    }
+  }
+  for (const levels of allLevels) {
+    for (const [key, level] of Object.entries(levels)) {
+      const model = replacement(modelOfKey(key))
+      if (model) {
+        delete levels[key]
+        if (findModelChoice(options, model)!.thinkingLevels.includes(level)) {
+          levels[modelKey(model)] ??= level
+        }
+      }
+    }
+  }
+}
 
 export function createModelSettings(
   options: readonly ModelOption[],

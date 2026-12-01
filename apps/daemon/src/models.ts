@@ -16,7 +16,7 @@ import { config, dataPath } from './config.ts'
 registerBunOAuthFlows()
 
 /**
- * The providers whose models `config.modelChoices` offers. OpenAI is reached
+ * The providers whose models `modelChoicesIn` offers. OpenAI is reached
  * by signing in to ChatGPT; the rest by an API key saved in settings.
  */
 export function providerModels(credentials?: CredentialStore) {
@@ -41,13 +41,14 @@ export const openModels = () =>
 
 /**
  * The model choices whose provider has a credential, and the default chat
- * model: the configured OpenAI model if it's offered, else the first. With
- * no credentials, ChatGPT's choices, so the owner can sign in. Read at
- * startup, so a key saved or removed applies after a restart.
+ * model: the configured OpenAI model, or the one that replaces it, if it's
+ * offered, else the first. With no credentials, ChatGPT's choices, so the
+ * owner can sign in. Read at startup, so a key saved or removed applies
+ * after a restart.
  */
 export async function offeredModels(
   models: Pick<Models, 'checkAuth'>,
-  choices: readonly ModelChoice[] = config.modelChoices,
+  choices: readonly ModelChoice[],
   preferred = config.explicit.model,
 ) {
   const offered: ModelChoice[] = []
@@ -59,10 +60,11 @@ export async function offeredModels(
   const modelChoices = offered.length
     ? offered
     : choices.filter(({ model }) => model.provider === 'openai')
-  const chatModel = (
-    modelChoices.find(
-      ({ model }) => model.provider === 'openai' && model.modelId === preferred,
-    ) ?? modelChoices[0]
-  ).model
+  const isPreferred = ({ model, replaces }: ModelChoice) =>
+    preferred !== undefined &&
+    model.provider === 'openai' &&
+    (model.modelId === preferred ||
+      replaces?.({ provider: 'openai', modelId: preferred }))
+  const chatModel = (modelChoices.find(isPreferred) ?? modelChoices[0]).model
   return { modelChoices, chatModel }
 }

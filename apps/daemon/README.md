@@ -12,7 +12,7 @@ The daemon listens on `127.0.0.1:4317` and authenticates every request as its ow
 
 The owner's plugins are `.ts` and `.js` files in `plugins/` in the data directory, loaded at start by [src/plugins.ts](src/plugins.ts). A file that fails to load is skipped and logged. [Extend your Familiar](https://aidanzealley.github.io/familiar/use/extend/) is the guide.
 
-Settings live in `settings.json` in the data directory (`~/.local/share/familiar` on Linux, `~/Library/Application Support/Familiar` on macOS, `%LOCALAPPDATA%\Familiar` on Windows). `FAMILIAR_NAME`, `FAMILIAR_OWNER`, `FAMILIAR_PORT`, `FAMILIAR_MODEL`, `FAMILIAR_HOST` and `FAMILIAR_DATA_DIR` override them. Model choices live in [src/config.ts](src/config.ts).
+Settings live in `settings.json` in the data directory (`~/.local/share/familiar` on Linux, `~/Library/Application Support/Familiar` on macOS, `%LOCALAPPDATA%\Familiar` on Windows). `FAMILIAR_NAME`, `FAMILIAR_OWNER`, `FAMILIAR_PORT`, `FAMILIAR_MODEL`, `FAMILIAR_HOST` and `FAMILIAR_DATA_DIR` override them. Model choices live in [src/model-choices.ts](src/model-choices.ts).
 
 ## Development
 

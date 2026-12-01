@@ -14,6 +14,7 @@ import { config, dataPath, deviceId } from './config.ts'
 import { stdioTransport } from './mcp-stdio.ts'
 import { exportsIn, fileStoreIn, keptFiles } from './kept-files.ts'
 import { ensureDataDir } from './paths.ts'
+import { modelChoicesIn } from './model-choices.ts'
 import { offeredModels, openModels } from './models.ts'
 import { WEB_RENDERING } from './rendering.ts'
 import { loadPlugins } from './plugins.ts'
@@ -43,7 +44,10 @@ export async function serve() {
   const sent = keptFiles(dataPath('files'), { days: 7 })
   await Promise.all([exported.clean(), sent.clean()])
   const files = fileStoreIn(sent)
-  const { modelChoices, chatModel } = await offeredModels(models)
+  const { modelChoices, chatModel } = await offeredModels(
+    models,
+    modelChoicesIn(models),
+  )
   const { workspace } = await openDaemonWorkspace(
     {
       storage: await openNodeSqliteStorage(dataPath('familiar.sqlite')),
