@@ -8,18 +8,18 @@ import {
   modelDefaultsQuery,
   useModelOptions,
 } from '@/lib/models'
-import type { ReasoningPickerProps } from './types'
 
 /**
  * The reasoning level of the nearest Familiar's chat, for the model it's
- * on. A level picked here is remembered for that model, over the default.
+ * on, in its settings, whose Models category shows its failures. A level
+ * picked here is remembered for that model, over the default.
  */
-export const ReasoningPicker = ({ place }: ReasoningPickerProps) => {
+export const ReasoningPicker = () => {
   const familiar = useFamiliarStore()
   const options = useModelOptions()
   const { data: defaults } = useQuery(modelDefaultsQuery)
   const setLevel = useMutation({
-    mutationKey: [place === 'composer' ? 'composer' : 'model'],
+    mutationKey: ['model'],
     mutationFn: (level: ModelThinkingLevel) =>
       familiar.model.setThinkingLevel(level),
   })
@@ -39,7 +39,6 @@ export const ReasoningPicker = ({ place }: ReasoningPickerProps) => {
       value={agent.thinkingLevel}
       defaultLevel={defaultLevel(current, defaults?.chat)}
       onChange={(level) => setLevel.mutate(level)}
-      place={place}
     />
   )
 }

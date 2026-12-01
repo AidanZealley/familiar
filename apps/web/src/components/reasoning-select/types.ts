@@ -7,10 +7,5 @@ export type ReasoningSelectProps = {
   /** The level it runs at unless one is picked, marked "Default". */
   defaultLevel: ModelThinkingLevel
   onChange: (level: ModelThinkingLevel) => void
-  /**
-   * In the composer's toolbar, opening upwards, or in settings, opening
-   * downwards.
-   */
-  place?: 'composer' | 'settings'
   disabled?: boolean
 }
