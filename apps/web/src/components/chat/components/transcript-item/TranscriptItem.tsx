@@ -42,7 +42,7 @@ export const TranscriptItem = ({
       )
     case 'note':
       return <RoomNote note={item} />
-    case 'reply':
+    case 'reply': {
       // Saying nothing is shown once, as a line of its own.
       if (item.quiet) {
         return (
@@ -59,6 +59,8 @@ export const TranscriptItem = ({
           )
         )
       }
+      // A DM shows these under the run, a room over it.
+      const shown = dm ? end : run
       return (
         <FamiliarTurn
           familiar={item.familiar}
@@ -66,10 +68,16 @@ export const TranscriptItem = ({
           busy={busy}
           dm={dm}
           showIdentity={run !== undefined}
-          at={dm ? end?.time : run?.time}
+          at={shown?.time}
+          reading={
+            shown?.time !== undefined && shown.text
+              ? { id: shown.last, text: shown.text }
+              : undefined
+          }
         >
           <Reply reply={item} />
         </FamiliarTurn>
       )
+    }
   }
 }

@@ -43,6 +43,10 @@ The **Settings** menu in the web app switches between light, dark and system app
 
 Familiar reaches OpenAI's models through your ChatGPT sign-in. To use Anthropic, Google, xAI or OpenRouter (for open-weight models such as DeepSeek, Kimi, GLM, MiniMax and Qwen), enter the provider's API key in **Settings › Providers**, where the ChatGPT sign-in also lives, then restart Familiar when Settings asks (or `familiar restart`). Familiar then offers that provider's models. While you're signed in to ChatGPT its models come first and stay the default; otherwise the first provider with a key does, until you choose another in **Settings › Models**. Without a sign-in or any key, Familiar offers ChatGPT's models and asks you to sign in.
 
+### Voice
+
+With a lipservice address in `FAMILIAR_VOICE_URL` and its token in `FAMILIAR_VOICE_TOKEN`, the composer has a microphone that types what you say, and each reply can be read aloud. Recordings and the replies you choose to hear go to that service and its provider. The microphone needs the web app's HTTPS address, or the computer Familiar runs on.
+
 ## Your data
 
 | Platform | Data directory                           |

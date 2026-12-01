@@ -28,21 +28,21 @@ const message = (id: string): TranscriptItem => ({
 })
 
 describe('replyRuns', () => {
-  it('heads each run of one Familiar with the time it finished', () => {
+  it('heads each run of one Familiar with the time it finished and what it said', () => {
     const runs = replyRuns([
       message('m1'),
-      reply('tools', 1, 10),
-      reply('answer', 1, 20),
+      reply('tools', 1, 10, { text: 'Looking.' }),
+      reply('answer', 1, 20, { text: 'Found it.' }),
       reply('quiet', 2, 30, { quiet: true }),
       reply('other', 2, 40),
       message('m2'),
       reply('next', 1, 50),
     ])
     expect([...runs]).toEqual([
-      ['tools', { last: 'answer', time: 20 }],
-      ['quiet', { last: 'quiet', time: 30 }],
-      ['other', { last: 'other', time: 40 }],
-      ['next', { last: 'next', time: 50 }],
+      ['tools', { last: 'answer', time: 20, text: 'Looking.\n\nFound it.' }],
+      ['quiet', { last: 'quiet', time: 30, text: '' }],
+      ['other', { last: 'other', time: 40, text: '' }],
+      ['next', { last: 'next', time: 50, text: '' }],
     ])
   })
 })

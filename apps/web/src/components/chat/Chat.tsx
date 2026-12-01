@@ -1,7 +1,7 @@
 import { useRoom } from '@familiar-ai/client/react'
 import type { TranscriptItem } from '@familiar-ai/client'
 import { cn } from 'cn'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PaneLoader } from '@/components/pane-loader'
 import { Problem } from '@/components/problem'
 import { Button } from '@/components/ui/button'
@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/message-scroller'
 import { useComputerView } from '@/lib/computer-view'
 import { connectionProblems } from '@/lib/connection-problems'
+import { stopReading } from '@/lib/reading'
 import { useFamiliars } from '@/lib/workspace'
 import { Composer, isEmpty, useDraft } from './components/composer'
 import { ComputerPane } from './components/computer-pane'
@@ -61,6 +62,8 @@ export const Chat = ({ room }: ChatProps) => {
     return () => observer.disconnect()
   }, [])
   useReadWhileOpen(room)
+  // A reading's only Stop is in its own room.
+  useEffect(() => stopReading, [])
   const drafting = useDraft()
   const input = useRef<HTMLTextAreaElement>(null)
   const familiars = useFamiliars()

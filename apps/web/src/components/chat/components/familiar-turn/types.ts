@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import type { ReadAloudProps } from '../read-aloud/types'
 
 export type FamiliarTurnProps = {
   familiar: number
@@ -11,5 +12,7 @@ export type FamiliarTurnProps = {
   showIdentity?: boolean
   /** When the turn finished, if shown on this item. */
   at?: number
+  /** What can be read aloud beside the time, if anything. */
+  reading?: ReadAloudProps
   children: ReactNode
 }

@@ -34,3 +34,24 @@ export async function transcribe(
   await check(response)
   return ((await response.json()) as { text: string }).text.trim()
 }
+
+/** The voice service's limit on one reading. */
+const MAX_CHARACTERS = 15_000
+
+/** `text` as audio, whole. */
+export async function speak(text: string, signal: AbortSignal) {
+  if (!text) {
+    throw new Error("There's nothing to read aloud.")
+  }
+  if (text.length > MAX_CHARACTERS) {
+    throw new Error("That's too long to read aloud.")
+  }
+  const response = await fetch('/api/voice/speech', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ input: text }),
+    signal,
+  })
+  await check(response)
+  return response.blob()
+}

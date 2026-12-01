@@ -3,6 +3,7 @@ import { PixelAvatar } from '@/components/pixel-avatar'
 import { formatTime } from '@/lib/format'
 import { asId, useFamiliarSummary } from '@/lib/workspace'
 import { FamiliarLink } from '@/components/familiar-link'
+import { ReadAloud } from '../read-aloud'
 import type { FamiliarTurnProps } from './types'
 
 /**
@@ -18,6 +19,7 @@ export const FamiliarTurn = ({
   busy,
   showIdentity,
   at,
+  reading,
   children,
 }: FamiliarTurnProps) => {
   const summary = useFamiliarSummary(familiar)
@@ -30,11 +32,18 @@ export const FamiliarTurn = ({
     </time>
   )
 
+  const readAloud = reading && <ReadAloud {...reading} />
+
   if (dm) {
     return (
       <div className="flex min-w-0 flex-col gap-1">
         {children}
-        {time}
+        {time && (
+          <div className="flex items-center gap-1">
+            {time}
+            {readAloud}
+          </div>
+        )}
       </div>
     )
   }
@@ -64,6 +73,7 @@ export const FamiliarTurn = ({
           <p className="flex items-baseline gap-2 font-heading text-xs">
             <FamiliarLink id={familiar} then={then} />
             {time}
+            <span className="self-center">{readAloud}</span>
           </p>
         )}
         {children}
