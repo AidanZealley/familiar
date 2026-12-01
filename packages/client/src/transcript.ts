@@ -126,7 +126,10 @@ export type TranscriptItem =
       /** When it was posted, in ms since the epoch. */
       at: number
     }
-  /** A schedule's prompt, arriving now that it's due. A reply follows it. */
+  /**
+   * A schedule's prompt that came due, once a reply follows it: one whose
+   * run stayed quiet, or is still under way, isn't shown.
+   */
   | {
       type: 'scheduled'
       id: string
@@ -172,6 +175,11 @@ export function toRoomTranscript(
     row.kind === 'entry' ? [row.entry] : [],
   )
   const retryable = retryableIn(entries, turns)
+  const answered = new Set(
+    entries
+      .filter((entry) => entry.kind === REPLY_KIND)
+      .map((entry) => (entry.data as unknown as ReplyData).cause),
+  )
   const replying: ReplyingFamiliar[] = []
   for (const turn of Object.values(turns)) {
     if (turn.status !== 'running') {
@@ -189,6 +197,9 @@ export function toRoomTranscript(
   const items: TranscriptItem[] = []
   for (const row of rows) {
     if (row.kind === 'entry') {
+      if (row.entry.kind === SCHEDULED_KIND && !answered.has(row.entry.id)) {
+        continue
+      }
       items.push(...toItems(row.entry, retryable.has(row.entry.id)))
     } else if (row.kind === 'gap') {
       items.push({

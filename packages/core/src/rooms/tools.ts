@@ -63,7 +63,7 @@ export function roomTools(turn: TurnTask, allow?: Allow): ToolRegistration[] {
   const stayQuiet = defineTool({
     name: STAY_QUIET,
     description:
-      "Say nothing this time, when you weren't addressed directly and have nothing distinct to add, or someone else is better placed to answer. Ends your turn.",
+      "Say nothing this time, when you weren't addressed directly and have nothing distinct to add, or someone else is better placed to answer, or when a scheduled check found nothing worth telling anyone. Ends your turn.",
     parameters: schema.obj({
       reason: schema.opt(
         schema.str({ description: 'Why; nobody is shown it' }),

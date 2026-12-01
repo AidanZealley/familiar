@@ -195,6 +195,15 @@ test("a failed reply can be tried again until its Familiar's next reply to the s
   expect(retrying[1]).not.toHaveProperty('retry')
 })
 
+test('a schedule coming due shows only once a reply follows it', () => {
+  const due = (id: number) =>
+    entry(id, 'familiar.scheduled', { familiar: 3, prompt: 'Check', due: id })
+  const { items } = toRoomTranscript(
+    viewOf(due(1), due(2), replied(3, 2, [assistant([text('Finished.')])])),
+  )
+  expect(items.map(({ id }) => id)).toEqual(['entry:2', 'entry:3:0'])
+})
+
 test('a handoff shows who asked whom, and a quiet reply says it passed', () => {
   const quiet = {
     type: 'toolCall',

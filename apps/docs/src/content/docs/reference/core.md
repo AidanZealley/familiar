@@ -57,7 +57,7 @@ A workspace holds Familiars and the rooms people talk to them in. Each Familiar 
 
 ### Notifications
 
-`notify(notification, context?)` receives `{ title, body, url? }`. A scheduled run also passes `{ scheduleId, creator }`, where `creator` is the `Author` who made the schedule, or `undefined`. A plugin's notification has no context.
+`notify(notification, context?)` receives `{ title, body, url? }`. A scheduled run also passes `{ scheduleId, creator }`, where `creator` is the `Author` who made the schedule, or `undefined`; one that stays quiet sends nothing. A plugin's notification has no context.
 
 Familiar never chooses recipients; your host does. The creator is attribution, not a recipient. [Serve the API](/familiar/build/serve-the-api/#notifications) has an example.
 

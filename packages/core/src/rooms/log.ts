@@ -237,8 +237,8 @@ const excerpt = (text: string) => {
 /**
  * A room's newest entry worth showing, as a list previews it: who it's
  * from, the start of what it says, and when. A reply that stayed quiet
- * isn't worth showing; a failed one is, so a list can say the room's last
- * turn failed.
+ * isn't worth showing, nor a schedule falling due, as its run may stay quiet;
+ * a failed reply is, so a list can say the room's last turn failed.
  */
 export type RoomPreview = {
   entry: EntryId
@@ -263,7 +263,10 @@ export type RoomPreview = {
       outcome: Exclude<ReplyData['outcome'], 'quiet'>
     }
   | {
-      /** A handoff, from `familiar`, or `familiar`'s reminder falling due. */
+      /**
+       * A handoff, from `familiar`, or `familiar`'s reminder falling due;
+       * `reminder` only in previews stored before they stopped counting.
+       */
       kind: 'handoff' | 'reminder'
       familiar: FamiliarId
       /** Its name at the time. */
@@ -317,17 +320,9 @@ function previewOf(
         name: nameOf(from),
       }
     }
-    case SCHEDULED_KIND: {
-      const { familiar, prompt, due, late } = entry.data
-      return {
-        entry: id,
-        at: late ?? due,
-        text: excerpt(prompt),
-        kind: 'reminder',
-        familiar,
-        name: nameOf(familiar),
-      }
-    }
+    // Its run's reply or failure is what's worth showing, if it has one.
+    case SCHEDULED_KIND:
+      return undefined
     case NOTE_KIND:
       return {
         entry: id,

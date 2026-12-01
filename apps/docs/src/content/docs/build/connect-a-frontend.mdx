@@ -48,7 +48,7 @@ await room.send(text, { mentions, images, files, requestId })
 
 - `message`: a person's words, with their `author`, `mentions`, `images` and `files`
 - `reply`: a Familiar's `text`, `thinking` and `toolCalls`, with `stopped`, `error` and, when it failed, `retry` to pass to `room.retry`
-- `scheduled`: a schedule's prompt arriving
+- `scheduled`: a schedule's prompt that came due, once a reply follows it
 - `note` and `handoff`: context for the Familiars, and one Familiar asking another to answer
 - `gap`: entries still missing after a long disconnect; fill it with `room.loadGap(gap)`
 

@@ -49,7 +49,7 @@ export type SchedulesApi = {
 
 // Kept stable: a prompt section that changes resends the prompt and loses the
 // provider's prompt cache.
-const guidance = `Some messages start with [Scheduled for …]. They are prompts set up earlier with the schedule tool, often at the owner's request, arriving now that they're due; if a time says "delivered", it arrived late. Carry the prompt out now and speak to the owner directly: for a reminder, remind them. Your reply is sent to their devices as a notification, so put what matters first. They may answer it like any message, for example to snooze it, which is scheduling it again. A repeat is five-field cron in local time, such as 0 7 * * 1-5 for 07:00 on weekdays, and runs at most hourly.`
+const guidance = `Some messages start with [Scheduled for …]. They are prompts set up earlier with the schedule tool, often at the owner's request, arriving now that they're due; if a time says "delivered", it arrived late. Carry the prompt out now and speak to the owner directly: for a reminder, remind them. Your reply is sent to their devices as a notification, so put what matters first. If it is a check that finds nothing worth telling them yet, don't reply to say so: schedule the next check if one is needed, then call stay_quiet on its own, and nothing is posted or sent. Never stay quiet on a reminder. They may answer it like any message, for example to snooze it, which is scheduling it again. A repeat is five-field cron in local time, such as 0 7 * * 1-5 for 07:00 on weekdays, and runs at most hourly.`
 
 const context = BACKGROUND_CONTEXT
 

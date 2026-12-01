@@ -2,7 +2,6 @@ import type { Context } from '@earendil-works/chord/context'
 import {
   defineTask,
   type Cursor,
-  type EntryId,
   type TaskId,
   type TaskRuntime,
   type Tx,
@@ -88,15 +87,31 @@ export function scheduledInput(
 /** Roughly what a notification shows before the system cuts it off. */
 const BODY_LENGTH = 180
 
-/** The assistant text across all tool rounds of a scheduled reply. */
-async function scheduledReply(
+/**
+ * How a scheduled run ended: with a reply, choosing to say nothing (see
+ * `stay_quiet`), or without one, as when it failed or was stopped.
+ */
+type Outcome =
+  { status: 'replied'; text: string } | { status: 'quiet' } | typeof unanswered
+
+const unanswered = { status: 'unanswered' } as const
+
+async function outcomeOf(
   tx: Tx,
   familiar: FamiliarId,
-  answer: EntryId | null | undefined,
-  input: EntryId | undefined,
-) {
+  { answer, input }: Partial<TurnResult> = {},
+): Promise<Outcome> {
   if (answer == null) {
-    return ''
+    return unanswered
+  }
+  // A tool ended the run, so its answer is that call and no reply is posted,
+  // whatever it said on the way.
+  const last = (await tx.entry(answer))?.model?.at(-1)
+  if (
+    last?.role === 'assistant' &&
+    last.content.some((block) => block.type === 'toolCall')
+  ) {
+    return { status: 'quiet' }
   }
   const parts: string[] = []
   for await (const entry of entriesOf(tx, {
@@ -110,7 +125,8 @@ async function scheduledReply(
       parts.push(said.text)
     }
   }
-  return parts.join('\n').trim()
+  const text = parts.join('\n').trim()
+  return text ? { status: 'replied', text } : unanswered
 }
 
 /** A reply as a notification's body: plain text, cut at a word near the limit. */
@@ -177,9 +193,9 @@ export async function scheduleRuns(tx: Tx, familiar: FamiliarId, id: string) {
 /**
  * One task per schedule: it sleeps until the schedule is due, posts it to
  * the room it was made in, where its Familiar takes a turn, and notifies the
- * host with the reply, or with the prompt if there was none, so a reminder
- * is never lost. One with no room to run in submits its prompt straight to
- * the chat instead. A task that wakes to find its schedule gone finishes
+ * host with the reply, or with the prompt if the run went unanswered, so a
+ * reminder is never lost. A run that stayed quiet notifies no one. A schedule
+ * with no room to run in submits its prompt straight to the chat. A task that wakes to find its schedule gone finishes
  * without doing anything: cancelling is removing the schedule.
  */
 export function createScheduleTask(
@@ -190,24 +206,26 @@ export function createScheduleTask(
   type Runtime = TaskRuntime<ScheduleInput, ScheduleStep, null, object>
 
   /**
-   * Notifies the host with `reply`, or the prompt if it's empty, then
-   * sleeps until the next occurrence or finishes.
+   * Notifies the host of `outcome`, then sleeps until the next occurrence
+   * or finishes.
    */
   const notifyAndAdvance = async (
     { familiar, id }: ScheduleInput,
     { prompt, creator, due }: Delivery,
     name: string,
-    reply: string,
+    outcome: Outcome,
     runtime: Runtime,
     context: Context,
   ) => {
     // A crash between notifying and the commit below notifies again on
     // rerun: better twice than never.
-    if (notify) {
+    if (notify && outcome.status !== 'quiet') {
       await notify(
         {
           title: name,
-          body: notificationBody(reply || prompt),
+          body: notificationBody(
+            outcome.status === 'replied' ? outcome.text : prompt,
+          ),
           url: '/',
         },
         { scheduleId: id, creator },
@@ -368,23 +386,21 @@ export function createScheduleTask(
         )
         const settled = await submission.wait(context)
 
-        let reply = ''
+        let outcome: Outcome = unanswered
         if (settled.status === 'done') {
           // A task commit returns its next state, not values, so read into this.
           await runtime.commit(async (tx) => {
-            reply = await scheduledReply(
-              tx,
-              familiar,
-              settled.answer,
-              settled.entry,
-            )
+            outcome = await outcomeOf(tx, familiar, {
+              answer: settled.answer,
+              input: settled.entry,
+            })
           }, context)
         }
         await notifyAndAdvance(
           task.input,
           delivery,
           name,
-          reply,
+          outcome,
           runtime,
           context,
         )
@@ -392,10 +408,10 @@ export function createScheduleTask(
 
       notify: async (task, runtime, context) => {
         const { turns, phase: _, ...delivery } = task.state.checkpoint
-        const outcomes = await runtime.outcomes(turns, context)
+        const [turn] = await runtime.outcomes(turns, context)
         // A task commit returns its next state, not values, so read into these.
         let name: string | undefined
-        let reply = ''
+        let outcome: Outcome = unanswered
         await runtime.commit(async (tx) => {
           const { familiar, id } = task.input
           // Cancelled while its turn ran: the room has the reply, but no
@@ -404,15 +420,8 @@ export function createScheduleTask(
             return finished
           }
           name = (await familiarRecord(tx, familiar)).name
-          for (const { result } of outcomes) {
-            reply =
-              (await scheduledReply(
-                tx,
-                familiar,
-                result?.answer,
-                result?.input,
-              )) || reply
-          }
+          // A schedule's entry goes to its Familiar alone, so it's one turn.
+          outcome = await outcomeOf(tx, familiar, turn?.result)
           return undefined
         }, context)
         if (name === undefined) {
@@ -422,7 +431,7 @@ export function createScheduleTask(
           task.input,
           delivery,
           name,
-          reply,
+          outcome,
           runtime,
           context,
         )
