@@ -51,7 +51,7 @@ export const Markdown = ({ text, mentions }: MarkdownProps) => {
         enabled: true,
         renderModal: (props) => <LinkConfirmation {...props} />,
       }}
-      className="min-w-0 text-sm leading-relaxed"
+      className="min-w-0 text-sm leading-relaxed [&_[data-streamdown=link]]:text-(--link)"
     >
       {text}
     </Streamdown>
