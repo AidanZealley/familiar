@@ -131,11 +131,14 @@ export const computerTools = {
   },
 } satisfies Record<string, ComputerTool>
 
-/** The most bytes of a file one export call carries. */
-export const EXPORT_CHUNK = 1024 * 1024
+/** The most bytes of a file one export or import call carries. */
+export const FILE_CHUNK = 1024 * 1024
 
 /** The agent's half of the plugin's `export_file`. */
 export const EXPORT_TOOL = 'export_file'
+
+/** The agent's half of the plugin's `import_file`. */
+export const IMPORT_TOOL = 'import_file'
 
 /**
  * Every tool the agent runs for a Familiar: those it's offered as they are,
@@ -148,6 +151,17 @@ export const agentTools = {
       'For the host: the bytes of a file from `offset`, none at its end.',
     input: z.object({ path: z.string(), offset: z.number().int().min(0) }),
     reads: true,
+  },
+  [IMPORT_TOOL]: {
+    description:
+      'For the host: writes part of the file `copy` at `offset`, starting it at 0. Once `done`, names it in Downloads and answers its path.',
+    input: z.object({
+      copy: z.uuid(),
+      name: z.string(),
+      offset: z.number().int().min(0),
+      blob: z.string(),
+      done: z.boolean(),
+    }),
   },
 } satisfies Record<string, ComputerTool>
 

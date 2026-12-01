@@ -8,7 +8,7 @@ import { mcpRoutes } from '../mcp/http.ts'
 import { pluginRoutes } from '../plugins/http.ts'
 import { isWebSocketUpgrade } from '../plugins/websocket.ts'
 import { connectionRoutes } from '../connections/http.ts'
-import { roomRoutes } from '../rooms/http.ts'
+import { fileRoutes, roomRoutes } from '../rooms/http.ts'
 import { defaultRoutes, familiarRoutes, meRoutes } from '../workspace/http.ts'
 import type { Workspace } from '../workspace/index.ts'
 import type { AccessEnv, Allow } from '../access.ts'
@@ -153,7 +153,7 @@ const sameOriginWebSockets: MiddlewareHandler = async (c, next) => {
  * A workspace's HTTP API as a fetch handler: the workspace, its Familiars
  * and its rooms. Every request is authenticated first (401), then a
  * WebSocket upgrade from another origin is refused (403), then its body
- * is bounded (413), then `allow` is asked (403), all before the route reads
+ * is bounded (413; a file upload's as it streams), then `allow` is asked (403), all before the route reads
  * the body or changes anything; a missing Familiar or room is 404 after.
  * Mount it under any path.
  *
@@ -184,6 +184,7 @@ export function createHttpApi(
       await next()
     })
     .use(sameOriginWebSockets)
+    .route('/rooms', fileRoutes(workspace.rooms, workspace.files))
     .use(bodyLimit({ maxSize: options.maxBodySize ?? DEFAULT_MAX_BODY_SIZE }))
     .route('/plugins', pluginRoutes(workspace, options.upgradeWebSocket))
     .route('/', routes(workspace, options.push))

@@ -12,13 +12,13 @@ import { titleOf, useFamiliars } from '@/lib/workspace'
 import { ArchivedNotice } from './components/archived-notice'
 import { ComposerActions } from './components/composer-actions'
 import { ComposerNotice } from './components/composer-notice'
-import { DraftImages } from '../draft-images'
+import { DraftAttachments } from '../draft-attachments'
 import { MentionMenu } from './components/mention-menu'
 import { suggestionsFor, toParts } from './mentions'
 import type { ComposerProps } from './types'
 
 /**
- * Writing to a room: words, `@` mentions and images, sent as a message or
+ * Writing to a room: words, `@` mentions, images and files, sent as a message or
  * a note. The chat owns the draft, as `drafting`, so a failed send in the
  * transcript can be taken back into it; Send hands it to the outbox, which
  * shows it in the transcript until it's posted, and Stop stops the room.
@@ -27,7 +27,7 @@ export const Composer = ({ room, busy, drafting, input }: ComposerProps) => {
   const familiars = useFamiliars()
   const store = useRoomStore()
   const { draft, refused, sendable } = drafting
-  const { text, note, images } = draft
+  const { text, note, attachments } = draft
   const title = titleOf(room, familiars)
   const focus = () => input.current?.focus()
   const stop = useMutation({
@@ -133,10 +133,10 @@ export const Composer = ({ room, busy, drafting, input }: ComposerProps) => {
           Send is while the box is empty; keep the same glass either way, so
           strong colours behind it don't swamp the placeholder. */}
       <InputGroup className="bg-background/80 backdrop-blur-xl has-disabled:bg-background/80 has-disabled:opacity-100 dark:bg-[color-mix(in_oklab,var(--color-input)_30%,var(--color-background))]/80 dark:has-disabled:bg-[color-mix(in_oklab,var(--color-input)_30%,var(--color-background))]/80">
-        {images.length > 0 && (
+        {attachments.length > 0 && (
           <InputGroupAddon align="block-start" className="p-0">
-            <DraftImages
-              images={images}
+            <DraftAttachments
+              attachments={attachments}
               onRetry={drafting.retry}
               onRemove={(id) => {
                 drafting.remove(id)
@@ -160,9 +160,9 @@ export const Composer = ({ room, busy, drafting, input }: ComposerProps) => {
         <ComposerActions
           room={room}
           note={note}
-          hasImages={images.length > 0}
+          hasAttachments={attachments.length > 0}
           sendable={sendable}
-          showStop={busy && !text.trim() && !images.length}
+          showStop={busy && !text.trim() && !attachments.length}
           onAttach={drafting.attach}
           onMention={() => {
             drafting.startMention()

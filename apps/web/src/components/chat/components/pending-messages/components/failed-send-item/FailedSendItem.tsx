@@ -1,6 +1,6 @@
 import { WarningCircleIcon } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
-import { DraftImages } from '../../../draft-images'
+import { DraftAttachments } from '../../../draft-attachments'
 import type { FailedSendItemProps } from './types'
 
 /**
@@ -34,7 +34,9 @@ export const FailedSendItem = ({
           {draft.text}
         </p>
       )}
-      {draft.images.length > 0 && <DraftImages images={draft.images} />}
+      {draft.attachments.length > 0 && (
+        <DraftAttachments attachments={draft.attachments} />
+      )}
       <div className="flex justify-end gap-1 px-2 pt-1 pb-2">
         <Button size="xs" variant="ghost" onClick={onDiscard}>
           Discard

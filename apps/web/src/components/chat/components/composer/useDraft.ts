@@ -1,93 +1,107 @@
 import {
+  FILE_LIMITS,
   IMAGE_LIMITS,
-  ImageUploadError,
+  UploadError,
   type FamiliarSummary,
 } from '@familiar-ai/client'
 import { useRoomStore } from '@familiar-ai/client/react'
 import { useEffect, useEffectEvent, useState } from 'react'
-import { isImage, refusalOf } from '@/lib/images'
+import { isImage, refusalOf } from '@/lib/attachments'
 import {
   forget,
   keysOf,
   nextId,
   upload,
+  type Attachment,
   type Draft,
-  type DraftImage,
 } from '@/lib/outbox'
 import { completeMention } from './mentions'
 
-const empty: Draft = { text: '', picked: [], images: [], note: false }
+const empty: Draft = { text: '', picked: [], attachments: [], note: false }
 
 export const isEmpty = (draft: Draft) =>
-  !draft.text.trim() && !draft.images.length
+  !draft.text.trim() && !draft.attachments.length
 
-/** `draft` without the image `id`. */
+/** `draft` without the attachment `id`. */
 const without = (draft: Draft, id: number): Draft => ({
   ...draft,
-  images: draft.images.filter((image) => image.id !== id),
+  attachments: draft.attachments.filter((each) => each.id !== id),
 })
 
 /**
  * The room's draft, and every change to it: the only writer of what's
- * typed, picked and attached. Each image's upload starts as it's attached,
- * in the outbox, under the image's key, and is the draft's until it's
+ * typed, picked and attached. Each upload starts as it's attached,
+ * in the outbox, under the attachment's key, and is the draft's until it's
  * taken to send; the draft's uploads go with it, as when the room changes.
- * `refused` says why the last images couldn't be attached, until more are
+ * `refused` says why the last files couldn't be attached, until more are
  * or the draft is taken.
  */
 export const useDraft = () => {
   const store = useRoomStore()
   const [draft, setDraft] = useState<Draft>(empty)
   const [refused, setRefused] = useState<string>()
-  const { text, images } = draft
+  const { text, attachments } = draft
 
   const forgetUploads = useEffectEvent(() => forget(keysOf(draft)))
   useEffect(() => () => forgetUploads(), [])
 
-  /** Uploads `image`; if the daemon refuses it, it's removed, with why. */
-  const startUpload = ({ id, file }: DraftImage) =>
-    upload(id, file, store.uploadImage).catch((error: unknown) => {
+  /** Uploads `attachment`; if the daemon refuses it, it's removed, with why. */
+  const startUpload = ({ id, file }: Attachment) =>
+    upload(id, file, store).catch((error: unknown) => {
       setDraft((draft) => without(draft, id))
       setRefused(
-        error instanceof ImageUploadError && error.code
-          ? refusalOf(error.code)
-          : "That image couldn't be uploaded.",
+        error instanceof UploadError && error.code
+          ? refusalOf(file, error.code)
+          : `That ${isImage(file) ? 'image' : 'file'} couldn't be uploaded.`,
       )
     })
 
   /**
-   * Attaches what fits of the images among `files`, each shown at once and
-   * uploading, and says why any others weren't, or why
-   * none were: a note carries no images.
+   * Attaches what fits of `files`, each shown at once and uploading, and
+   * says why any others weren't, or why none were: a note carries none.
    */
   const attach = (files: readonly File[]) => {
-    const room = IMAGE_LIMITS.count - images.length
-    const usable = files.filter(isImage)
     if (!files.length) {
       return
     }
     if (draft.note) {
-      setRefused('A note carries no images.')
+      setRefused('A note carries no attachments.')
       return
     }
+    const room = (kind: boolean, count: number) =>
+      Math.max(
+        0,
+        count - attachments.filter(({ file }) => isImage(file) === kind).length,
+      )
+    const images = files.filter(isImage)
+    const others = files.filter((file) => !isImage(file))
+    const fitting = others.filter(({ size }) => size <= FILE_LIMITS.bytes)
+    const taken = [
+      ...images.slice(0, room(true, IMAGE_LIMITS.count)),
+      ...fitting.slice(0, room(false, FILE_LIMITS.count)),
+    ]
     setRefused(
-      usable.length > room
-        ? `A message takes up to ${IMAGE_LIMITS.count} images.`
-        : usable.length < files.length
-          ? 'Only images can be attached.'
+      fitting.length < others.length
+        ? refusalOf(
+            others.find((file) => !fitting.includes(file))!,
+            'too-large',
+          )
+        : taken.length < files.length
+          ? `A message takes up to ${IMAGE_LIMITS.count} images and ${FILE_LIMITS.count} files.`
           : undefined,
     )
-    const added = usable
-      .slice(0, Math.max(0, room))
-      .map((file) => ({ id: nextId(), file }))
-    setDraft((draft) => ({ ...draft, images: [...draft.images, ...added] }))
+    const added = taken.map((file) => ({ id: nextId(), file }))
+    setDraft((draft) => ({
+      ...draft,
+      attachments: [...draft.attachments, ...added],
+    }))
     added.forEach(startUpload)
   }
 
   return {
     draft,
     refused,
-    /** Words or images, however far their uploads have got. */
+    /** Words or attachments, however far their uploads have got. */
     sendable: !isEmpty(draft),
     type: (text: string) => setDraft((draft) => ({ ...draft, text })),
     /** Completes the `@` being typed as `familiar`'s name. */
@@ -106,8 +120,8 @@ export const useDraft = () => {
     toggleNote: () => setDraft((draft) => ({ ...draft, note: !draft.note })),
     attach,
     /** Tries a failed upload again. */
-    retry: (image: DraftImage) => void startUpload(image),
-    /** Removes an image, stopping its upload if it's running. */
+    retry: (attachment: Attachment) => void startUpload(attachment),
+    /** Removes an attachment, stopping its upload if it's running. */
     remove: (id: number) => {
       forget([id])
       setDraft((draft) => without(draft, id))

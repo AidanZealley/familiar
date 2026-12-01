@@ -12,7 +12,7 @@ import {
 import { settingsComputerLimit } from './computer-limit.ts'
 import { config, dataPath, deviceId } from './config.ts'
 import { stdioTransport } from './mcp-stdio.ts'
-import { exportFolder } from './exports.ts'
+import { exportsIn, fileStoreIn, keptFiles } from './kept-files.ts'
 import { ensureDataDir } from './paths.ts'
 import { offeredModels, openModels } from './models.ts'
 import { WEB_RENDERING } from './rendering.ts'
@@ -39,8 +39,10 @@ export async function serve() {
     hostId: computerHostId(),
     maxComputers: computerLimit.get,
   })
-  const exports = exportFolder(dataPath('exports'))
-  await exports.clean()
+  const exported = keptFiles(dataPath('exports'), { days: 1 })
+  const sent = keptFiles(dataPath('files'), { days: 7 })
+  await Promise.all([exported.clean(), sent.clean()])
+  const files = fileStoreIn(sent)
   const { modelChoices, chatModel } = await offeredModels(models)
   const { workspace } = await openDaemonWorkspace(
     {
@@ -59,7 +61,7 @@ export async function serve() {
       notify: push.notify,
       plugins: await loadPlugins(config.pluginsDir, [
         webPlugin,
-        computer({ host: computers, exports }),
+        computer({ host: computers, exports: exportsIn(exported), files }),
       ]),
       // What Familiars call the owner, until they choose another name.
       people: [{ id: OWNER_ID, name: config.owner }],
@@ -70,6 +72,7 @@ export async function serve() {
       mcpStdio: stdioTransport,
       // Photon in a worker thread, which exits when idle to free its memory.
       images: { processor: await createNodePhotonImages() },
+      files,
       codemodeSandbox: new CodemodeSandbox({
         memoryLimitBytes: 256 * 1024 * 1024,
       }),

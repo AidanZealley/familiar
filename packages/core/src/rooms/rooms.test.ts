@@ -18,6 +18,7 @@ import {
   scriptedModels,
   type ScriptedRequest,
 } from '../models/scripted.ts'
+import type { FileRef } from '../files/index.ts'
 import {
   definePlugin,
   defineTool,
@@ -1236,4 +1237,82 @@ test('an uploaded image reaches the Familiars its message is delivered to; catch
     ),
   )
   expect(batch.messages[0].text).toBe('Look [1 image]')
+})
+
+test('Familiars see the name and ID of each file sent; memory keeps only its name', async () => {
+  const seen: ScriptedRequest[] = []
+  const storage = new ReopenableStorage()
+  const kept: FileRef[] = []
+  const { workspace, dismiss, create, room } = await open(
+    (request) => {
+      seen.push(request)
+      return echo(request)
+    },
+    {
+      storage,
+      files: {
+        save: async (name, bytes) => {
+          let size = 0
+          for await (const part of bytes) {
+            size += part.length
+          }
+          const ref = { id: `file-${kept.length}`, name, size }
+          kept.push(ref)
+          return ref
+        },
+        open: async (id) => {
+          const ref = kept.find((each) => each.id === id)
+          return ref && { ...ref, bytes: (async function* () {})() }
+        },
+      },
+    },
+  )
+  const [ada, bo] = [await create('Ada'), await create('Bo')]
+  const id = await workspace.rooms.create({ name: 'kitchen', familiars: [ada] })
+  const kitchen = await room(id)
+  const ref = await workspace.files.upload(
+    'bracket.stl',
+    new Blob(['solid']).stream() as unknown as AsyncIterable<Uint8Array>,
+  )
+  await kitchen.post({
+    author: AIDAN,
+    text: 'Slice it',
+    requestId: 'm1',
+    files: [ref.id],
+  })
+  await expect.poll(async () => (await replies(kitchen)).length).toBe(1)
+  expect((await log(kitchen))[0].data).toMatchObject({ files: [ref] })
+  const shown = 'Slice it\n[File "bracket.stl", 1 KB, id file-0]'
+  expect(seen.find((request) => request.type === 'message')).toMatchObject({
+    text: shown,
+  })
+  await expect(
+    kitchen.post({
+      author: AIDAN,
+      text: '',
+      requestId: 'm2',
+      files: ['gone'],
+    }),
+  ).rejects.toMatchObject({ code: 'missing' })
+
+  // Bo joins later, and can still collect it.
+  await workspace.rooms.update(id, { familiars: [ada, bo] })
+  await kitchen.post({
+    author: AIDAN,
+    text: '@Bo hi',
+    requestId: 'm3',
+    mentions: [mention(bo)],
+  })
+  await expect
+    .poll(async () => (await inputs(workspace, bo))[0]?.context)
+    .toContain('[Aidan]: Slice it\n  [File "bracket.stl", 1 KB, id file-0]')
+  await dismiss()
+
+  const batch = await withHarness(storage, (harness) =>
+    harness.commit(
+      async (tx) => nextBatch(tx, ada, null, await tx.doc(People)),
+      context,
+    ),
+  )
+  expect(batch.messages[0].text).toBe('Slice it [file "bracket.stl"]')
 })

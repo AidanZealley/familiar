@@ -1,26 +1,28 @@
 import {
   createRequestId,
-  ImageUploadError,
+  UploadError,
   type FamiliarSummary,
+  type FileRef,
   type ImageRef,
   type Mention,
   type RoomState,
   type RoomStore,
+  type UploadOptions,
 } from '@familiar-ai/client'
 import { createStore } from 'zustand/vanilla'
-import { refusalOf, shrinkForUpload } from './images'
+import { isImage, refusalOf, shrinkForUpload } from './attachments'
 
 /**
  * The outbox: everything on its way from this page to the daemon, kept for
  * the page's life: it outlives the composer and each room's own store.
  *
- * - `uploads`: each image's upload, by the key of its image. Written only
+ * - `uploads`: each attachment's upload, by its key. Written only
  *   by `upload` and `forget`.
  * - `sends`: each room's sent messages and notes, oldest first, until the
  *   room shows them. Written only by `send`, its delivery, and the failed
  *   item's `retry`, `take` and `discard`.
  *
- * A send is a small state machine. `uploading` waits for its images, then
+ * A send is a small state machine. `uploading` waits for its uploads, then
  * `posting` posts it with the `requestId` it was given at Send, then
  * `posted` holds the entry it was committed as. Any step can end in
  * `failed`, and only a failed send can be retried (back to `uploading`,
@@ -28,43 +30,43 @@ import { refusalOf, shrinkForUpload } from './images'
  * edit, or discarded. So one delivery runs per send, and nothing else
  * writes it meanwhile.
  *
- * An image's upload belongs to the draft it's attached to until Send, then
- * to the send; `take` hands it back. Whoever drops an image forgets its
+ * An upload belongs to the draft it's attached to until Send, then
+ * to the send; `take` hands it back. Whoever drops an attachment forgets its
  * upload: the draft's owner, `discard`, or `send`, as it clears out sends
  * the room has shown.
  */
 
 /**
  * What's drafted: what's typed, the Familiars picked from the `@` menu
- * while typing it, the images attached, and whether it goes as a note:
- * context no one replies to, which carries no images.
+ * while typing it, the images and files attached, and whether it goes as a
+ * note: context no one replies to, which carries neither.
  */
 export type Draft = {
   text: string
   picked: readonly FamiliarSummary[]
-  images: readonly DraftImage[]
+  attachments: readonly Attachment[]
   note: boolean
 }
 
 /**
- * An image attached to a draft: shown from its `file`, and uploaded under
+ * An image or file attached to a draft: shown from its `file`, and uploaded under
  * its `id`, which says in `uploads` how far its upload has got.
  */
-export type DraftImage = {
+export type Attachment = {
   /** Its identity, as `nextId` gives it, and its upload's key. */
   id: number
   file: File
 }
 
 /**
- * Where an image's upload is: sending bytes, waiting while the daemon
+ * Where an upload is: sending bytes, waiting while the daemon
  * prepares it, stored as `ref`, or failed before the daemon answered,
  * which trying again may fix. A refused upload has no state: it's gone.
  */
 export type UploadState =
   | { status: 'uploading'; loaded: number; total: number }
   | { status: 'preparing' }
-  | { status: 'ready'; ref: ImageRef }
+  | { status: 'ready'; ref: ImageRef | FileRef }
   | { status: 'failed' }
 
 /** Where a send is; see the outbox. `error` says why, for the person. */
@@ -88,10 +90,13 @@ export type Send = {
 }
 
 /** What a send needs of its room: its store's commands, and its state. */
-export type Room = Pick<RoomStore, 'send' | 'note' | 'uploadImage' | 'getState'>
+export type Room = Pick<
+  RoomStore,
+  'send' | 'note' | 'uploadImage' | 'uploadFile' | 'getState'
+>
 
-/** Uploads a blob to the open room, as the room store's `uploadImage`. */
-export type Uploader = Room['uploadImage']
+/** What uploads to the open room. */
+export type Uploader = Pick<Room, 'uploadImage' | 'uploadFile'>
 
 export const outbox = createStore<{
   uploads: ReadonlyMap<number, UploadState>
@@ -99,11 +104,11 @@ export const outbox = createStore<{
 }>(() => ({ uploads: new Map(), sends: new Map() }))
 
 let lastId = 0
-/** A key for an image or a send, unique while the page is open. */
+/** A key for an attachment or a send, unique while the page is open. */
 export const nextId = () => ++lastId
 
-/** The upload keys of `draft`'s images. */
-export const keysOf = (draft: Draft) => draft.images.map((image) => image.id)
+/** The upload keys of `draft`'s attachments. */
+export const keysOf = (draft: Draft) => draft.attachments.map(({ id }) => id)
 
 /** Each running upload's abort and end, by key. Not state: nothing renders it. */
 const running = new Map<
@@ -123,8 +128,8 @@ const setUpload = (key: number, state: UploadState | undefined) =>
   })
 
 /**
- * Uploads `file` as `key`, shrunk first, then `ready` or `failed`. Rejects
- * with the ImageUploadError when the daemon refused it, whose `code` says
+ * Uploads `file` as `key`, shrunk first if it's an image, then `ready` or `failed`. Rejects
+ * with the UploadError when the daemon refused it, whose `code` says
  * why, and removes it. Uploading a failed key again tries again.
  */
 export function upload(key: number, file: File, uploader: Uploader) {
@@ -138,7 +143,7 @@ export function upload(key: number, file: File, uploader: Uploader) {
   const run = async () => {
     update({ status: 'uploading', loaded: 0, total: file.size })
     try {
-      const ref = await uploader(await shrinkForUpload(file), {
+      const options: UploadOptions = {
         signal: controller.signal,
         onProgress: (loaded, total) =>
           update(
@@ -146,13 +151,16 @@ export function upload(key: number, file: File, uploader: Uploader) {
               ? { status: 'uploading', loaded, total }
               : { status: 'preparing' },
           ),
-      })
+      }
+      const ref = isImage(file)
+        ? await uploader.uploadImage(await shrinkForUpload(file), options)
+        : await uploader.uploadFile(file.name, file, options)
       update({ status: 'ready', ref })
     } catch (error) {
       if (controller.signal.aborted) {
         return
       }
-      if (error instanceof ImageUploadError && error.code) {
+      if (error instanceof UploadError && error.code) {
         update(undefined)
         throw error
       }
@@ -199,38 +207,39 @@ const failedSend = (room: number, key: number) =>
     ?.find((send) => send.key === key && send.phase.status === 'failed')
 
 /**
- * Waits for `images` to upload, starting any that failed or were refused
- * (the automatic retry), and gives their refs, or why one didn't upload.
+ * Waits for `attachments` to upload, starting any that failed or were refused
+ * (the automatic retry), and gives their IDs, or why one didn't upload.
  */
 async function uploaded(
-  images: readonly DraftImage[],
+  attachments: readonly Attachment[],
   uploader: Uploader,
-): Promise<{ refs: string[] } | { error: string }> {
+): Promise<{ images: string[]; files: string[] } | { error: string }> {
   let refused: string | undefined
   await Promise.all(
-    images.map(({ id, file }) => {
+    attachments.map(({ id, file }) => {
       const state = outbox.getState().uploads.get(id)
       const attempt =
         !state || state.status === 'failed'
           ? upload(id, file, uploader)
           : running.get(id)?.done
       return attempt?.catch((error: unknown) => {
-        if (error instanceof ImageUploadError && error.code) {
-          refused = refusalOf(error.code)
+        if (error instanceof UploadError && error.code) {
+          refused = refusalOf(file, error.code)
         }
       })
     }),
   )
   const { uploads } = outbox.getState()
-  const refs: string[] = []
-  for (const { id } of images) {
+  const images: string[] = []
+  const files: string[] = []
+  for (const { id, file } of attachments) {
     const state = uploads.get(id)
     if (state?.status !== 'ready') {
-      return { error: refused ?? "An image couldn't be uploaded." }
+      return { error: refused ?? "An attachment couldn't be uploaded." }
     }
-    refs.push(state.ref.id)
+    ;(isImage(file) ? images : files).push(state.ref.id)
   }
-  return { refs }
+  return { images, files }
 }
 
 /** Runs send `key` from `uploading` to `posted` or `failed`. */
@@ -241,9 +250,9 @@ async function deliver(room: number, key: number, to: Room) {
     .find((each) => each.key === key)!
   const { draft, message, requestId } = send
   setPhase(room, key, { status: 'uploading' })
-  const images = await uploaded(draft.images, to.uploadImage)
-  if ('error' in images) {
-    setPhase(room, key, { status: 'failed', error: images.error })
+  const attached = await uploaded(draft.attachments, to)
+  if ('error' in attached) {
+    setPhase(room, key, { status: 'failed', error: attached.error })
     return
   }
   setPhase(room, key, { status: 'posting' })
@@ -252,7 +261,7 @@ async function deliver(room: number, key: number, to: Room) {
       ? await to.note(message.text, { requestId })
       : await to.send(message.text, {
           mentions: message.mentions,
-          images: images.refs,
+          ...attached,
           requestId,
         })
     setPhase(room, key, { status: 'posted', entry })
@@ -287,7 +296,7 @@ export const isShown = (send: Send, view: RoomState['view']) => {
 }
 
 /**
- * Sends `draft` to `room`, as `message`, once its images are uploaded,
+ * Sends `draft` to `room`, as `message`, once its attachments are uploaded,
  * however far they've got. It's pending from now until the room shows it.
  * Clears out, with their uploads, the room's sends it already shows.
  */

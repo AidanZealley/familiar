@@ -9,6 +9,7 @@ import {
   HANDOFF_KIND,
   MESSAGE_KIND,
   NOTE_KIND,
+  withFiles,
   withImages,
   type Addressed,
 } from '../conversation/message.ts'
@@ -83,7 +84,10 @@ function line(
   if (entry.kind === MESSAGE_KIND) {
     // Only the turn that answers a message shows its images.
     const data = entry.data as RoomMessageData
-    return said(data.author.name, withImages(data.text, data.images?.length))
+    return said(
+      data.author.name,
+      withFiles(withImages(data.text, data.images?.length), data.files),
+    )
   }
   if (entry.kind === REPLY_KIND) {
     const data = entry.data as unknown as ReplyData

@@ -1,5 +1,5 @@
 import { cn } from 'cn'
-import { ImageIcon, WarningCircleIcon } from '@phosphor-icons/react'
+import { FileIcon, ImageIcon, WarningCircleIcon } from '@phosphor-icons/react'
 import { useMemo } from 'react'
 import { LiveStatus } from '@/components/live-status'
 import { Badge } from '@/components/ui/badge'
@@ -7,6 +7,7 @@ import { ItemContent, ItemDescription, ItemTitle } from '@/components/ui/item'
 import { useWorkspace } from '@/lib/familiar'
 import { formatLatest } from '@/lib/format'
 import { liveOf, previewOf, useFamiliars } from '@/lib/workspace'
+import { AttachedCount } from './components/attached-count'
 import type { RowSummaryProps } from './types'
 
 /**
@@ -60,17 +61,18 @@ export const RowSummary = ({ title, room, fallback }: RowSummaryProps) => {
             {failed && <WarningCircleIcon className="size-3 shrink-0" />}
             {preview.by && <span className="shrink-0">{preview.by}:</span>}
             {preview.images && (
-              <span
-                className="flex shrink-0 items-center gap-0.5"
-                aria-label={`${preview.images} image${preview.images === 1 ? '' : 's'}`}
-              >
-                <ImageIcon className="size-3" />
-                {preview.images > 1 && (
-                  <span className="text-[11px] tabular-nums">
-                    {preview.images}
-                  </span>
-                )}
-              </span>
+              <AttachedCount
+                icon={<ImageIcon className="size-3" />}
+                count={preview.images}
+                noun="image"
+              />
+            )}
+            {preview.files && (
+              <AttachedCount
+                icon={<FileIcon className="size-3" />}
+                count={preview.files}
+                noun="file"
+              />
             )}
             <span className="truncate">{preview.text}</span>
           </ItemDescription>
