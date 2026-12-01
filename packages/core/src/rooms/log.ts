@@ -111,6 +111,8 @@ export type ReplyData = {
    * person last spoke; on answered replies. One at `MAX_DEPTH` goes to no one.
    */
   depth?: number
+  /** The stored images its tools meant the person to see. */
+  images?: ImageRef[]
   /** The Familiars its text names with `@[Name]`, found as it's posted. */
   mentions?: Mention[]
   /**

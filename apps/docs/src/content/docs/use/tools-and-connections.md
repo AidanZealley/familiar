@@ -29,6 +29,8 @@ Connections shows each server's status, for example **Ready**, **Needs a token**
 A local command runs with the same permissions as Familiar's own user account. Only add servers you trust. Anyone who can reach your Familiar can add one.
 :::
 
+Pictures a server marks as meant for you, with MCP's `audience` annotation, appear with the Familiar's reply.
+
 ## Asking before a tool runs
 
 A connection's tool can run as soon as a Familiar calls it, ask you first, or never run. By default, Familiar asks for tools that explicitly declare a destructive action. Tools without hints run by default. Check **Ask first** on any tool you want to approve manually.

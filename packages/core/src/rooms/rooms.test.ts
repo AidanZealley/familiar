@@ -1160,6 +1160,63 @@ const keepImages: ImageProcessor = {
   }),
 }
 
+test('a reply carries the images its tools meant the person to see, and only those', async () => {
+  const image = (audience?: string[]) => ({
+    type: 'image' as const,
+    data: PIXEL,
+    mimeType: 'image/png',
+    ...(audience && { annotations: { audience } }),
+  })
+  const pictures = (name: string, ...output: ReturnType<typeof image>[]) =>
+    defineTool({
+      name,
+      description: 'Takes pictures',
+      parameters: schema.obj({}),
+      execute: async () => ({ output }),
+    })
+  const { workspace, create, room } = await open(
+    (request) =>
+      request.type === 'message'
+        ? call(request.text, {})
+        : fauxAssistantMessage('Done.'),
+    {
+      images: { processor: keepImages },
+      plugins: [
+        definePlugin({
+          name: 'camera',
+          title: 'Camera',
+          tools: [
+            pictures('for_model', image(), image(['assistant'])),
+            pictures('for_both', image(['user', 'assistant']), {
+              ...image(['user']),
+              data: btoa('not an image'),
+            }),
+          ],
+        }),
+      ],
+    },
+  )
+  const kitchen = await room(
+    await workspace.rooms.create({
+      name: 'kitchen',
+      familiars: [await create('Ada')],
+    }),
+  )
+  for (const text of ['for_model', 'for_both']) {
+    await kitchen.post({ author: AIDAN, text, requestId: text })
+  }
+  await expect.poll(() => replies(kitchen)).toHaveLength(2)
+
+  const [hidden, shown] = await replies(kitchen)
+  expect(hidden.images).toBeUndefined()
+  expect(shown.images).toEqual([
+    expect.objectContaining({ mimeType: 'image/png', width: 1, height: 1 }),
+  ])
+  expect(await workspace.images.get(shown.images![0].id)).toMatchObject({
+    mimeType: 'image/png',
+  })
+})
+
 test('an uploaded image reaches the Familiars its message is delivered to; catch-up and memory see only how many', async () => {
   const seen: ScriptedRequest[] = []
   const storage = new ReopenableStorage()

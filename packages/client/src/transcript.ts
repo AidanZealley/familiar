@@ -87,6 +87,8 @@ export type TranscriptItem =
       mentions?: Mention[]
       thinking: string
       toolCalls: ToolCall[]
+      /** The images its tools showed the person: on a reply's last item. */
+      images?: ImageRef[]
       /** When it was written, in ms since the epoch. */
       at?: number
       /** Someone stopped it before it finished. */
@@ -286,12 +288,14 @@ function toItems(entry: EntryRecord, retryable: boolean): TranscriptItem[] {
   }
 }
 
+type ReplyItem = Extract<TranscriptItem, { type: 'reply' }>
+
 /** A copied reply: an item per message the Familiar wrote, with its tools' results. */
 function toReplies(id: string, reply: ReplyData): TranscriptItem[] {
   const calls = new Map<string, ToolCall>()
   // Room routing records spans in the nonempty assistant texts joined by newlines.
   let offset = 0
-  const items = reply.messages.flatMap((message: Message, index) => {
+  const items = reply.messages.flatMap<ReplyItem>((message: Message, index) => {
     if (message.role === 'toolResult') {
       settle(calls, message)
       return []
@@ -321,6 +325,10 @@ function toReplies(id: string, reply: ReplyData): TranscriptItem[] {
       },
     ]
   })
+  const shown = items.at(-1)
+  if (shown && reply.images?.length) {
+    shown.images = reply.images
+  }
   const error =
     reply.outcome === 'failed' ? failureText(reply.failure) : undefined
   if (!error && (reply.outcome !== 'stopped' || items.length > 0)) {
@@ -405,7 +413,7 @@ function toReply(
   familiar: number,
   message: AssistantMessage,
   calls: Map<string, ToolCall>,
-): Extract<TranscriptItem, { type: 'reply' }> {
+): ReplyItem {
   const textBlocks: string[] = []
   let thinking = ''
   const toolCalls: ToolCall[] = []

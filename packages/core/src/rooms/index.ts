@@ -13,6 +13,7 @@ import {
 } from '@earendil-works/pi-durable'
 import { fileRefs, type FileId, type FileStore } from '../files/index.ts'
 import { claimImages } from '../images/store.ts'
+import type { ImagesApi } from '../images/index.ts'
 import type { ImageId } from '../images/types.ts'
 import type { Allow } from '../access.ts'
 import { declineWaiting } from '../questions/index.ts'
@@ -219,10 +220,11 @@ export function createRooms(
     allowTools?: Allow
     files?: FileStore
     now: () => number
+    images: ImagesApi
   },
 ) {
   const turn = createTurnTask(harness, options.timeZone)
-  const answer = createAnswer(turn)
+  const answer = createAnswer(harness, turn, options.images)
 
   const postScheduled: PostScheduled = async (tx, room, entry, requestId) =>
     (

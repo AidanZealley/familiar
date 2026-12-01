@@ -2,7 +2,13 @@ import { expect, test } from 'vitest'
 import { toolResult } from './tool-result.ts'
 
 test('preserves MCP errors and content order without fetching resources', () => {
-  const image = { type: 'image' as const, data: 'AA==', mimeType: 'image/png' }
+  // Its audience says whether a reply shows it.
+  const image = {
+    type: 'image' as const,
+    data: 'AA==',
+    mimeType: 'image/png',
+    annotations: { audience: ['user' as const] },
+  }
   expect(
     toolResult({
       isError: true,

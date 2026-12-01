@@ -6,6 +6,7 @@ import { Images, storeImage } from './store.ts'
 import { ImageError, isImageId, type ImageId, type ImageRef } from './types.ts'
 
 export { imagesExtension, imageReference } from './extension.ts'
+export { imagesForPerson } from './for-person.ts'
 export { claimImages } from './store.ts'
 export * from './types.ts'
 

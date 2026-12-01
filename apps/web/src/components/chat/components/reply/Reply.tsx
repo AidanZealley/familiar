@@ -1,6 +1,7 @@
 import { WarningCircleIcon, SquareIcon } from '@phosphor-icons/react'
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker'
 import { Message, MessageContent } from '@/components/ui/message'
+import { MessageImages } from '../message-images'
 import { ReplyText } from '../reply-text'
 import { RetryReply } from './components/retry-reply'
 import { Thinking } from '../thinking'
@@ -14,6 +15,7 @@ export const Reply = ({ reply }: ReplyProps) => (
       {reply.toolCalls.map((call) => (
         <ToolCall key={call.id} call={call} familiar={reply.familiar} />
       ))}
+      {reply.images && <MessageImages images={reply.images} />}
       {reply.text && <ReplyText text={reply.text} mentions={reply.mentions} />}
       {reply.stopped && (
         <Marker className="text-muted-foreground">
