@@ -1,7 +1,10 @@
+import { LockSimpleIcon } from '@phosphor-icons/react'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { useId, useState, type FormEvent } from 'react'
+import { ChoiceCard } from '@/components/choice-card'
 import { SettingsFooter } from '@/components/settings-footer'
-import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import {
   Field,
   FieldContent,
@@ -10,8 +13,7 @@ import {
   FieldGroup,
   FieldLabel,
 } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { RadioGroup } from '@/components/ui/radio-group'
 import { Switch } from '@/components/ui/switch'
 import { queryClient } from '@/lib/familiar'
 import { providerKeysQuery } from '@/lib/providers'
@@ -22,6 +24,8 @@ import {
   type VoiceChange,
   type VoiceState,
 } from '@/lib/voice'
+import { ServerFields } from './components/server-fields'
+import { VoiceTest } from './components/voice-test'
 import type { VoiceSettingsProps } from './types'
 
 type Draft = {
@@ -54,10 +58,23 @@ const changeOf = (draft: Draft): VoiceChange =>
             : draft.removeToken && { token: null }),
         }
 
+/** To Providers, where OpenRouter's key is kept, in the same dialog. */
+const providersLink = (
+  <Link
+    to="."
+    search={(prev) => ({ ...prev, category: 'providers' })}
+    state={(prev) => prev}
+    replace
+  >
+    Providers
+  </Link>
+)
+
 /**
  * Where dictation and reading aloud go: OpenRouter, with the key its models
- * use, or the owner's own service. A draft until saved; the test tries
- * what's saved.
+ * use, or the owner's own service. Each is a card, and the chosen one holds
+ * what it needs and its test. A draft until saved; the test tries what's
+ * saved.
  */
 export const VoiceSettings = ({ voice }: VoiceSettingsProps) => {
   const id = useId()
@@ -82,6 +99,12 @@ export const VoiceSettings = ({ voice }: VoiceSettingsProps) => {
     !draft.on || draft.kind === 'openrouter' || URL.canParse(draft.url.trim())
   const { setting, fixed } = voice
   const hasToken = setting.kind === 'server' && setting.hasToken
+  // In the saved service's card, while it's chosen.
+  const testHere = (kind: Draft['kind']) =>
+    draft.kind === kind &&
+    setting.kind === kind && (
+      <VoiceTest voice={voice} changed={changed} test={test} />
+    )
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -91,9 +114,19 @@ export const VoiceSettings = ({ voice }: VoiceSettingsProps) => {
   return (
     <form onSubmit={submit} className="flex flex-1 flex-col">
       <FieldGroup className="flex-1 gap-6">
+        {fixed && (
+          <p className="flex items-start gap-2 bg-muted/50 px-3 py-2.5 text-xs/relaxed text-muted-foreground">
+            <LockSimpleIcon className="mt-0.5 size-4 shrink-0" />
+            <span>
+              Set by <code className="text-foreground">FAMILIAR_VOICE_URL</code>{' '}
+              where Familiar runs, so it can&rsquo;t be changed here.
+            </span>
+          </p>
+        )}
+
         <Field orientation="horizontal">
           <FieldContent>
-            <FieldLabel htmlFor={`${id}-on`}>Voice</FieldLabel>
+            <FieldLabel htmlFor={`${id}-on`}>Microphone and speaker</FieldLabel>
             <FieldDescription>
               A microphone in the composer, and a speaker beside each reply.
             </FieldDescription>
@@ -107,118 +140,72 @@ export const VoiceSettings = ({ voice }: VoiceSettingsProps) => {
         </Field>
 
         {draft.on && (
-          <RadioGroup
-            value={draft.kind}
-            onValueChange={(kind) => edit({ kind: kind as Draft['kind'] })}
-            disabled={fixed}
-          >
-            <Field orientation="horizontal">
-              <RadioGroupItem value="openrouter" id={`${id}-openrouter`} />
-              <FieldContent>
-                <FieldLabel htmlFor={`${id}-openrouter`}>OpenRouter</FieldLabel>
-                <FieldDescription>
-                  With xAI&rsquo;s voice.{' '}
-                  {openrouterKey === false ? (
-                    <span className="text-destructive">
-                      Add an OpenRouter key in Providers first.
-                    </span>
-                  ) : openrouterKey ? (
-                    'Uses your OpenRouter key from Providers.'
+          <section className="flex flex-col gap-2">
+            <h3 id={`${id}-service`} className="text-xs font-medium">
+              Service
+            </h3>
+            <RadioGroup
+              aria-labelledby={`${id}-service`}
+              value={draft.kind}
+              onValueChange={(kind) => edit({ kind: kind as Draft['kind'] })}
+              disabled={fixed}
+              className="gap-1.5"
+            >
+              <ChoiceCard
+                value="openrouter"
+                title={
+                  <>
+                    OpenRouter
+                    {openrouterKey !== undefined && (
+                      <Badge
+                        variant={openrouterKey ? 'secondary' : 'destructive'}
+                      >
+                        {openrouterKey ? 'Key set' : 'No key'}
+                      </Badge>
+                    )}
+                  </>
+                }
+                description={
+                  openrouterKey === false ? (
+                    <>
+                      xAI&rsquo;s voice. Add an OpenRouter key in{' '}
+                      {providersLink} to use it.
+                    </>
                   ) : (
-                    'Uses the OpenRouter key in Providers.'
-                  )}
-                </FieldDescription>
-              </FieldContent>
-            </Field>
-            <Field orientation="horizontal">
-              <RadioGroupItem value="server" id={`${id}-server`} />
-              <FieldContent>
-                <FieldLabel htmlFor={`${id}-server`}>
-                  Your own service
-                </FieldLabel>
-                <FieldDescription>
-                  Anything with OpenAI&rsquo;s audio API, such as lipservice or
-                  Speaches.
-                </FieldDescription>
-              </FieldContent>
-            </Field>
-          </RadioGroup>
-        )}
-
-        {draft.on && draft.kind === 'server' && (
-          <>
-            <Field>
-              <FieldLabel htmlFor={`${id}-url`}>Address</FieldLabel>
-              <Input
-                id={`${id}-url`}
-                type="url"
-                inputMode="url"
-                placeholder="http://127.0.0.1:4330"
-                value={draft.url}
-                disabled={fixed}
-                onChange={(event) => edit({ url: event.target.value })}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor={`${id}-token`}>Token</FieldLabel>
-              <div className="flex gap-2">
-                <Input
-                  id={`${id}-token`}
-                  type="password"
-                  autoComplete="off"
-                  placeholder={
-                    hasToken && !draft.removeToken ? 'Saved' : 'None'
-                  }
-                  value={draft.token}
-                  disabled={fixed}
-                  onChange={(event) =>
-                    edit({ token: event.target.value, removeToken: false })
-                  }
-                />
-                {hasToken && !draft.removeToken && !fixed && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => edit({ token: '', removeToken: true })}
-                  >
-                    Remove
-                  </Button>
-                )}
-              </div>
-              <FieldDescription>
-                Sent as a bearer token, if the service asks for one.
-              </FieldDescription>
-            </Field>
-          </>
-        )}
-
-        {fixed && (
-          <FieldDescription>
-            Set by <code>FAMILIAR_VOICE_URL</code> where Familiar runs.
-          </FieldDescription>
-        )}
-
-        {setting.kind !== 'off' && !changed && (
-          <Field>
-            <div className="flex items-center gap-3">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={!voice.ready || test.isPending}
-                onClick={() => test.mutate()}
+                    <>
+                      xAI&rsquo;s voice, with the OpenRouter key in{' '}
+                      {providersLink}.
+                    </>
+                  )
+                }
               >
-                {test.isPending ? 'Testing…' : 'Test'}
-              </Button>
-              <p className="text-sm text-muted-foreground" role="status">
-                {!voice.ready
-                  ? voice.problem
-                  : test.data !== undefined
-                    ? `Heard: “${test.data}”`
-                    : 'Says a sentence, then listens to it.'}
-              </p>
-            </div>
-            <FieldError>{test.error?.message}</FieldError>
-          </Field>
+                {testHere('openrouter')}
+              </ChoiceCard>
+              <ChoiceCard
+                value="server"
+                title="Your own service"
+                description="Anything with OpenAI’s audio API, such as lipservice or Speaches."
+              >
+                {draft.kind === 'server' && (
+                  <>
+                    <ServerFields
+                      id={id}
+                      url={draft.url}
+                      token={draft.token}
+                      tokenSaved={hasToken && !draft.removeToken}
+                      disabled={fixed}
+                      onUrl={(url) => edit({ url })}
+                      onToken={(token) => edit({ token, removeToken: false })}
+                      onRemoveToken={() =>
+                        edit({ token: '', removeToken: true })
+                      }
+                    />
+                    {testHere('server')}
+                  </>
+                )}
+              </ChoiceCard>
+            </RadioGroup>
+          </section>
         )}
 
         <FieldError>{save.error?.message}</FieldError>
