@@ -43,6 +43,17 @@ The **Settings** menu in the web app switches between light, dark and system app
 
 Familiar reaches OpenAI's models through your ChatGPT sign-in. To use Anthropic, Google, xAI or OpenRouter (for open-weight models such as DeepSeek, Kimi, GLM, MiniMax and Qwen), enter the provider's API key in **Settings › Providers**, where the ChatGPT sign-in also lives, then restart Familiar when Settings asks (or `familiar restart`). Familiar then offers that provider's models. While you're signed in to ChatGPT its models come first and stay the default; otherwise the first provider with a key does, until you choose another in **Settings › Models**. Without a sign-in or any key, Familiar offers ChatGPT's models and asks you to sign in.
 
+### Voice
+
+**Settings › Voice** adds a microphone to the composer, which types what you say, and a speaker beside each reply, which reads it aloud. Choose where speech goes:
+
+- **OpenRouter** uses the OpenRouter key in **Settings › Providers**, with xAI's speech models.
+- **Your own service** is anything with OpenAI's audio API, such as lipservice or Speaches, at its address, with a token if it asks for one.
+
+**Test** says a sentence and listens to it, so you hear about a wrong key or address before you need it. Your Familiars' names are sent with each recording so they're spelled right.
+
+Recordings, and the replies you choose to hear, go to that service and its providers; Familiar keeps neither. The microphone needs the web app's HTTPS address, or the computer Familiar runs on. `FAMILIAR_VOICE_URL`, with `FAMILIAR_VOICE_TOKEN`, sets your own service from the environment instead, as a development daemon might.
+
 ## Your data
 
 | Platform | Data directory                           |
@@ -55,7 +66,7 @@ It holds the conversation, memory, logins and keys, notification subscriptions, 
 
 ### Stored credentials
 
-Familiar encrypts connection keys in `secrets.json`, and your ChatGPT login and API keys in `auth.json`, under a `vault.key` it creates beside them.
+Familiar encrypts connection keys in `secrets.json`, your ChatGPT login and API keys in `auth.json`, and the voice setting in `voice.json`, under a `vault.key` it creates beside them.
 
 Stop Familiar before backing up or restoring the data directory, and keep `vault.key` with the files. Without it they can't be read: delete them, then sign in and enter your keys again. Encryption protects copied files, not a machine someone controls, and the conversation itself isn't encrypted.
 

@@ -3,6 +3,8 @@ import type { RunHead } from '../transcript-items/layout'
 
 export type TranscriptItemProps = {
   item: TranscriptItem
+  /** The room it's in, whose replies can be read aloud. */
+  room: number
   /** A DM's: no portraits or names, nor the gutter they take. */
   dm: boolean
   busy: boolean

@@ -302,6 +302,12 @@ function toItems(entry: EntryRecord, retryable: boolean): TranscriptItem[] {
 type ReplyItem = Extract<TranscriptItem, { type: 'reply' }>
 
 /** A copied reply: an item per message the Familiar wrote, with its tools' results. */
+/**
+ * The room entry a transcript item shows: an item is `entry:` and its entry's
+ * ID, and a reply's add the message's place in it, as `toItems` names them.
+ */
+export const entryOf = (item: string) => Number(item.split(':')[1])
+
 function toReplies(id: string, reply: ReplyData): TranscriptItem[] {
   const calls = new Map<string, ToolCall>()
   // Room routing records spans in the nonempty assistant texts joined by newlines.

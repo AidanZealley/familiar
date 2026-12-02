@@ -26,12 +26,13 @@ import { WebSocket } from 'ws'
 import { settingsComputerLimit } from './computer-limit.ts'
 import { daemonApp, listen, OWNER_ID, type ServeOptions } from './serve.ts'
 import type { UpdateInfo } from './updates.ts'
+import { memoryVoiceSettings } from './voice-setting.ts'
 import { openDaemonWorkspace } from './workspace.ts'
 
 async function daemon(
   options: Pick<
     ServeOptions,
-    'webDir' | 'avatarsDir' | 'models' | 'computerLimit' | 'updater'
+    'webDir' | 'avatarsDir' | 'models' | 'computerLimit' | 'updater' | 'voice'
   > = {},
 ) {
   const models = createModels()
@@ -491,4 +492,23 @@ test("a person's control lasts as long as their socket", async () => {
   // Refused: closed with why.
   refusal.reason = 'Someone else is using this computer.'
   expect(await takeOver().closed).toEqual([4000, refusal.reason])
+})
+
+test('voice is the owner’s alone', async () => {
+  const { app } = await daemon({ voice: memoryVoiceSettings() })
+  expect(
+    (await app.request('/api/voice', { headers: { host: 'evil.example' } }))
+      .status,
+  ).toBe(401)
+  expect(
+    await (
+      await app.request('/api/voice', { headers: { host: local } })
+    ).json(),
+  ).toMatchObject({ setting: { on: false }, ready: false })
+})
+
+test('voice is absent without a service', async () => {
+  const { app } = await daemon()
+  const response = await app.request('/api/voice', { headers: { host: local } })
+  expect(response.status).toBe(404)
 })
