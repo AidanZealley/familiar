@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useId, useState, type FormEvent } from 'react'
 import { SettingsFooter } from '@/components/settings-footer'
 import { Button } from '@/components/ui/button'
@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Switch } from '@/components/ui/switch'
 import { queryClient } from '@/lib/familiar'
+import { providerKeysQuery } from '@/lib/providers'
 import {
   saveVoice,
   testVoice,
@@ -71,6 +72,9 @@ export const VoiceSettings = ({ voice }: VoiceSettingsProps) => {
     },
   })
   const test = useMutation({ mutationFn: testVoice })
+  const { data: keys } = useQuery(providerKeysQuery)
+  // Unknown where the host keeps its models' keys itself.
+  const openrouterKey = keys?.find(({ id }) => id === 'openrouter')?.set
 
   const saved = JSON.stringify(changeOf(draftOf(voice)))
   const changed = JSON.stringify(changeOf(draft)) !== saved
@@ -113,7 +117,16 @@ export const VoiceSettings = ({ voice }: VoiceSettingsProps) => {
               <FieldContent>
                 <FieldLabel htmlFor={`${id}-openrouter`}>OpenRouter</FieldLabel>
                 <FieldDescription>
-                  Uses the OpenRouter key in Providers, and xAI&rsquo;s voice.
+                  With xAI&rsquo;s voice.{' '}
+                  {openrouterKey === false ? (
+                    <span className="text-destructive">
+                      Add an OpenRouter key in Providers first.
+                    </span>
+                  ) : openrouterKey ? (
+                    'Uses your OpenRouter key from Providers.'
+                  ) : (
+                    'Uses the OpenRouter key in Providers.'
+                  )}
                 </FieldDescription>
               </FieldContent>
             </Field>
