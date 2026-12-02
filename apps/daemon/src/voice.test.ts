@@ -1,18 +1,6 @@
-import { REPLY_KIND } from '@familiar-ai/core'
 import { expect, test, vi } from 'vitest'
 import { voiceRoutes, type VoiceOptions } from './voice.ts'
 import { memoryVoiceSettings, type VoiceSetting } from './voice-setting.ts'
-
-const assistant = (text: string) => ({
-  role: 'assistant',
-  content: [{ type: 'text', text }],
-})
-
-const reply = (id: number, texts: string[], outcome = 'answered') => ({
-  id,
-  kind: REPLY_KIND,
-  data: { outcome, messages: texts.map(assistant) },
-})
 
 const openrouter: VoiceSetting = {
   on: true,
@@ -33,13 +21,6 @@ function setup(
   const fetch = vi.fn((url: URL, init: RequestInit) =>
     Promise.resolve(answer(url, init)),
   )
-  const history = vi.fn(async () => ({
-    items: [
-      reply(4, ['Let me look.', '**Plant** it in autumn.']),
-      { id: 5, kind: 'familiar.message', data: {} },
-      reply(6, ['Hmm.'], 'quiet'),
-    ],
-  }))
   const settings = memoryVoiceSettings(setting)
   const app = voiceRoutes({
     settings,
@@ -50,15 +31,11 @@ function setup(
       familiars: {
         list: async () => [{ name: 'Bramble' }, { name: 'Bramble' }],
       },
-      rooms: {
-        get: async (room: number) => (room === 1 ? { history } : undefined),
-      },
     } as unknown as VoiceOptions['workspace'],
-    person: 'owner',
     fetch: fetch as unknown as typeof globalThis.fetch,
   })
   const answerWith = (next: Answer) => (answer = next)
-  return { app, fetch, history, settings, answerWith }
+  return { app, fetch, settings, answerWith }
 }
 
 const recording = () => {
@@ -131,46 +108,6 @@ test('a refused token is the owner’s to fix; other refusals pass on', async ()
   expect(
     await (await app.request('/transcriptions', recording())).json(),
   ).toEqual({ error: 'Too quiet' })
-})
-
-test('reads a run of replies aloud, as words, streamed', async () => {
-  const { app, fetch, history } = setup(openrouter)
-  const response = await app.request('/rooms/1/speech?from=4&to=6')
-  expect(response.headers.get('content-type')).toBe('audio/mpeg')
-  expect(await response.text()).toBe('audio')
-  expect(history).toHaveBeenCalledWith(
-    { minEntryId: 4, maxEntryId: 6, order: 'ascending' },
-    50,
-  )
-  const { url, init } = sent(fetch)
-  expect(url).toBe('https://openrouter.ai/api/v1/audio/speech')
-  expect(JSON.parse(init.body as string)).toEqual({
-    model: 'x-ai/grok-voice-tts-1.0',
-    voice: 'eve',
-    // The quiet reply isn't read, nor the marks around words.
-    input: 'Let me look.\n\nPlant it in autumn.',
-    response_format: 'mp3',
-  })
-})
-
-test('Safari’s first look at the audio makes no speech', async () => {
-  const { app, fetch } = setup()
-  const response = await app.request('/rooms/1/speech?from=4&to=6', {
-    headers: { range: 'bytes=0-1' },
-  })
-  expect(response.status).toBe(206)
-  expect(response.headers.get('content-range')).toBe('bytes 0-1/*')
-  expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([
-    0xff, 0xf3,
-  ])
-  expect(fetch).not.toHaveBeenCalled()
-})
-
-test('reads only rooms the person is in', async () => {
-  const { app, fetch } = setup()
-  expect((await app.request('/rooms/2/speech?from=4&to=6')).status).toBe(404)
-  expect((await app.request('/rooms/1/speech?from=x&to=6')).status).toBe(400)
-  expect(fetch).not.toHaveBeenCalled()
 })
 
 test('each service keeps its details while another is chosen or voice is off', async () => {

@@ -73,10 +73,9 @@ const providersLink = (
 )
 
 /**
- * Where dictation and reading aloud go: OpenRouter, with the key its models
- * use, or the owner's own service. Each is a card, and the chosen one holds
- * what it needs and its test. A draft until saved; the test tries what's
- * saved.
+ * Where dictation goes: OpenRouter, with the key its models use, or the
+ * owner's own service. Each is a card, and the chosen one holds what it needs
+ * and its test. A draft until saved; the test tries what's saved.
  */
 export const VoiceSettings = ({ voice }: VoiceSettingsProps) => {
   const id = useId()
@@ -132,10 +131,8 @@ export const VoiceSettings = ({ voice }: VoiceSettingsProps) => {
 
         <Field orientation="horizontal">
           <FieldContent>
-            <FieldLabel htmlFor={`${id}-on`}>Microphone and speaker</FieldLabel>
-            <FieldDescription>
-              A microphone in the composer, and a speaker beside each reply.
-            </FieldDescription>
+            <FieldLabel htmlFor={`${id}-on`}>Microphone</FieldLabel>
+            <FieldDescription>A microphone in the composer.</FieldDescription>
           </FieldContent>
           <Switch
             id={`${id}-on`}

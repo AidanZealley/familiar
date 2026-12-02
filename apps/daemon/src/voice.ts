@@ -1,24 +1,15 @@
 import type { Models } from '@earendil-works/pi-ai'
-import {
-  REPLY_KIND,
-  type HistoryQuery,
-  type ReplyData,
-  type RoomId,
-  type Workspace,
-} from '@familiar-ai/core'
+import type { Workspace } from '@familiar-ai/core'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { validator } from 'hono/validator'
-import { speakable } from './speakable.ts'
 import { VoiceSetting, type VoiceSettings } from './voice-setting.ts'
 
 export type VoiceOptions = {
   settings: VoiceSettings
   /** Where the OpenRouter key is saved, with its models'. */
   models?: Pick<Models, 'getAuth'>
-  workspace: Pick<Workspace, 'familiars' | 'rooms'>
-  /** Whose rooms replies are read from. */
-  person: string
+  workspace: Pick<Workspace, 'familiars'>
   /** Replaceable in tests. */
   fetch?: typeof fetch
 }
@@ -33,12 +24,8 @@ const OPENROUTER = {
 
 /** A recording's limit is the services' own, 25 MB, with room for its form. */
 const MAX_RECORDING = 25 * 1024 * 1024 + 64 * 1024
-/** The services' limit on one reading. */
-const MAX_CHARACTERS = 15_000
 /** How many names a transcription may favour: xAI's limit. */
 const MAX_KEYTERMS = 100
-/** A run longer than this many entries is read from its start. */
-const MAX_ENTRIES = 50
 
 /** Where speech goes, with what it needs to get there. */
 type Target = {
@@ -50,7 +37,7 @@ type Target = {
 
 /** A refusal, by the status the browser gets. */
 class VoiceError extends Error {
-  readonly status: 400 | 404 | 409 | 413 | 429 | 502
+  readonly status: 400 | 409 | 429 | 502
 
   constructor(status: VoiceError['status'], message: string) {
     super(message)
@@ -68,7 +55,6 @@ export function voiceRoutes({
   settings,
   models,
   workspace,
-  person,
   ...options
 }: VoiceOptions) {
   const request = options.fetch ?? fetch
@@ -192,9 +178,6 @@ export function voiceRoutes({
 
   /** `text` as MP3, streamed as it's made. */
   const speak = async (target: Target, text: string, signal: AbortSignal) => {
-    if (text.length > MAX_CHARACTERS) {
-      throw new VoiceError(413, "That's too long to read aloud.")
-    }
     const response = await call(target, 'audio/speech', {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -212,58 +195,6 @@ export function voiceRoutes({
     }
     return response.body
   }
-
-  /** A run of replies' words as they're read aloud: entries `from` to `to`. */
-  const replyText = async (room: number, from: number, to: number) => {
-    const found = await workspace.rooms.get(room as RoomId, person)
-    if (!found) {
-      throw new VoiceError(404, 'No such room.')
-    }
-    const { items } = await found.history(
-      {
-        minEntryId: from as HistoryQuery['minEntryId'],
-        maxEntryId: to as HistoryQuery['maxEntryId'],
-        order: 'ascending',
-      },
-      MAX_ENTRIES,
-    )
-    // As the chat shows it: each message's text, a paragraph apart.
-    const markdown = items
-      .flatMap((entry) =>
-        entry.kind === REPLY_KIND ? [entry.data as unknown as ReplyData] : [],
-      )
-      .filter(({ outcome }) => outcome !== 'quiet')
-      .flatMap(({ messages }) => messages)
-      .flatMap((message) =>
-        message.role === 'assistant'
-          ? [
-              message.content
-                .flatMap((block) => (block.type === 'text' ? [block.text] : []))
-                .join('\n'),
-            ]
-          : [],
-      )
-      .filter(Boolean)
-      .join('\n\n')
-    const text = speakable(markdown)
-    if (!text) {
-      throw new VoiceError(404, "There's nothing to read aloud.")
-    }
-    return text
-  }
-
-  const audio = (
-    body: ReadableStream<Uint8Array> | Uint8Array<ArrayBuffer>,
-    init: ResponseInit = {},
-  ) =>
-    new Response(body, {
-      ...init,
-      headers: {
-        'content-type': 'audio/mpeg',
-        'cache-control': 'no-store',
-        ...init.headers,
-      },
-    })
 
   /** What the settings page shows: never the token itself. */
   const state = async () => {
@@ -287,11 +218,6 @@ export function voiceRoutes({
       ready: problem === undefined,
       ...(problem !== undefined && { problem }),
     }
-  }
-
-  const id = (value: string | undefined) => {
-    const number = Number(value)
-    return Number.isSafeInteger(number) && number >= 0 ? number : undefined
   }
 
   return (
@@ -368,29 +294,6 @@ export function voiceRoutes({
           })
         },
       )
-      .get('/rooms/:room/speech', async (c) => {
-        const room = id(c.req.param('room'))
-        const from = id(c.req.query('from'))
-        const to = id(c.req.query('to'))
-        if (room === undefined || from === undefined || to === undefined) {
-          throw new VoiceError(
-            400,
-            'Name the room, and the entries from and to.',
-          )
-        }
-        const target = await targetOf()
-        const text = await replyText(room, from, to)
-        // Safari asks for the first two bytes before it plays anything. Making
-        // the speech for that and again for the whole would pay for it twice,
-        // so the start every MP3 frame from xAI has answers instead.
-        if (c.req.header('range') === 'bytes=0-1') {
-          return audio(new Uint8Array([0xff, 0xf3]), {
-            status: 206,
-            headers: { 'content-range': 'bytes 0-1/*' },
-          })
-        }
-        return audio(await speak(target, text, c.req.raw.signal))
-      })
       .onError((error, c) => {
         if (error instanceof VoiceError) {
           return c.json({ error: error.message }, error.status)

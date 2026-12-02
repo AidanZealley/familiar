@@ -2,7 +2,6 @@ import { cn } from 'cn'
 import { MoonIcon } from '@phosphor-icons/react'
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker'
 import { FamiliarLink } from '@/components/familiar-link'
-import { speechUrl } from '@/lib/voice'
 import { FamiliarTurn } from '../familiar-turn'
 import { PersonMessage } from '../person-message'
 import { Reply } from '../reply'
@@ -20,7 +19,6 @@ import type { TranscriptItemProps } from './types'
  */
 export const TranscriptItem = ({
   item,
-  room,
   dm,
   busy,
   run,
@@ -44,7 +42,7 @@ export const TranscriptItem = ({
       )
     case 'note':
       return <RoomNote note={item} />
-    case 'reply': {
+    case 'reply':
       // Saying nothing is shown once, as a line of its own.
       if (item.quiet) {
         return (
@@ -61,8 +59,6 @@ export const TranscriptItem = ({
           )
         )
       }
-      // A DM shows these under the run, a room over it.
-      const shown = dm ? end : run
       return (
         <FamiliarTurn
           familiar={item.familiar}
@@ -70,19 +66,10 @@ export const TranscriptItem = ({
           busy={busy}
           dm={dm}
           showIdentity={run !== undefined}
-          at={shown?.time}
-          reading={
-            shown?.time !== undefined && shown.says
-              ? {
-                  id: shown.last,
-                  src: speechUrl(room, shown.first, shown.last),
-                }
-              : undefined
-          }
+          at={dm ? end?.time : run?.time}
         >
           <Reply reply={item} />
         </FamiliarTurn>
       )
-    }
   }
 }

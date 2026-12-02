@@ -164,7 +164,6 @@ export function daemonApp(
         settings: options.voice,
         ...(options.models && { models: options.models }),
         workspace,
-        person: OWNER_ID,
       }),
     )
   }
