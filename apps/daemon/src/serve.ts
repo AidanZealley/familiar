@@ -14,6 +14,7 @@ import { computerLimitRoutes, type ComputerLimit } from './computer-limit.ts'
 import { providerRoutes } from './providers.ts'
 import { updateRoutes, type Updater } from './updates.ts'
 import { voiceRoutes } from './voice.ts'
+import { voiceTurnRoutes } from './voice-turns.ts'
 import type { VoiceSettings } from './voice-setting.ts'
 
 export type ServeOptions = {
@@ -167,6 +168,15 @@ export function daemonApp(
       }),
     )
   }
+  // Spoken turns need no speech service here: the device's does the speaking.
+  app.use('/api/voice/turns', ownersOnly)
+  app.route(
+    '/api/voice/turns',
+    voiceTurnRoutes({
+      workspace,
+      person: { id: OWNER_ID, name: options.owner },
+    }),
+  )
   // Every Familiar's computer at once, which the plugin's routes, each
   // Familiar's own, can't give.
   const { computers } = options

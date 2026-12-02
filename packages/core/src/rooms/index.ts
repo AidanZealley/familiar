@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import {
   defineExtension,
+  LiveDoc,
   type ConversationWatch,
   type ConversationWindow,
   type EntryQuery,
@@ -9,6 +10,7 @@ import {
   type Page,
   type EntryId,
   type Harness,
+  type TaskId,
   type WatchHandle,
 } from '@earendil-works/pi-durable'
 import { fileRefs, type FileId, type FileStore } from '../files/index.ts'
@@ -34,7 +36,17 @@ import {
   type RoomListing,
   type RoomsState,
 } from './listing.ts'
-import { markRead, post, retryTurn, type Mention } from './log.ts'
+import { entriesOf } from '../pi/entries.ts'
+import {
+  markRead,
+  post,
+  REPLY_KIND,
+  retryTurn,
+  type Mention,
+  type ReplyData,
+  type TurnInput,
+  type TurnResult,
+} from './log.ts'
 import {
   archiveRoom,
   createRoom,
@@ -50,7 +62,7 @@ import {
 import { createAnswer } from './answer.ts'
 import { replyingIn } from './status.ts'
 import { roomTools } from './tools.ts'
-import { canDeliver, createTurnTask } from './turn.ts'
+import { canDeliver, createTurnTask, TURN_TASK } from './turn.ts'
 
 /** Pi's entry bounds and ordering, scoped to one room. */
 export type HistoryQuery = Pick<
@@ -84,6 +96,12 @@ export type RoomMessage = {
   author: Author
   /** May be empty when it has images or files. */
   text: string
+  /**
+   * The host's context for the message, which Familiars it reaches see with
+   * it but which the person didn't say, such as how it was sent. At most
+   * `MESSAGE_LIMITS.note` characters.
+   */
+  note?: string
   /**
    * The images it carries, by the IDs `images.upload` gave them, at most
    * `IMAGE_LIMITS.count`. Posting claims them, so they're kept for good.
@@ -152,6 +170,13 @@ export type RoomApi = {
    * nothing of their work in other rooms.
    */
   watchTurns(): Promise<WatchHandle<RoomActivity>>
+  /**
+   * The replies to `entry`, oldest first, once every turn it caused has
+   * ended: one per Familiar that answered, failed or was stopped, and none
+   * for one that stayed quiet. A turn ends after its reply is posted, so
+   * nothing more answers `entry` once this resolves, until a retry.
+   */
+  replies(entry: EntryId): Promise<ReplyData[]>
   /**
    * Tries a failed reply's turn again: its Familiar answers the same entry
    * anew, and the new reply follows in the log; the failed one stays.
@@ -246,7 +271,8 @@ export function createRooms(
   const open = (id: RoomId): RoomApi => ({
     id,
     post: async (message) => {
-      const { author, text, images, files, requestId } = admitMessage(message)
+      const { author, text, note, images, files, requestId } =
+        admitMessage(message)
       const kept = files && (await fileRefs(options.files, files))
       const posted = await harness.commit(async (tx) => {
         // Claimed with the post, or, if it fails, not at all.
@@ -266,6 +292,7 @@ export function createRooms(
             data: {
               author,
               text,
+              ...(note !== undefined && { note }),
               ...(refs && { images: refs }),
               ...(kept && { files: kept }),
               at: options.now(),
@@ -310,6 +337,56 @@ export function createRooms(
     watch: async (window) =>
       (await harness.conversation(id, context))!.watch(context, window),
     watchTurns: () => watchActivity(harness, id),
+    replies: async (entry) => {
+      const { tasks } = await harness.inspect(context)
+      const turns = tasks.filter(({ record }) => {
+        const input = record.input as TurnInput
+        return (
+          record.kind === TURN_TASK &&
+          String(input.room) === String(id) &&
+          input.cause === entry
+        )
+      })
+      await Promise.all(
+        turns.map(async ({ record }) => {
+          const turn = await harness.waitForTask(
+            record.id as TaskId<TurnResult>,
+            context,
+          )
+          const { outcome } = turn.state
+          if (
+            outcome.status !== 'completed' ||
+            outcome.result.answer === null
+          ) {
+            return
+          }
+          // A turn ends when its answer settles, but its reply is posted by
+          // the run's after-run task, and the run lasts until that ends. A
+          // chat has one run at a time, so a run still held for after-run
+          // tasks is this one, or a later one whose wait does no harm.
+          const { familiar } = turn.input as TurnInput
+          const { run } =
+            (await harness.snapshot(LiveDoc, familiar, context)) ?? {}
+          if (run?.afterRun) {
+            await harness.waitForTask(run.taskId, context)
+          }
+        }),
+      )
+      return harness.commit(async (tx) => {
+        const replies: ReplyData[] = []
+        for await (const later of entriesOf(tx, {
+          conversationId: id,
+          minEntryId: entry,
+          order: 'ascending',
+        })) {
+          const reply = later.data as unknown as ReplyData
+          if (later.kind === REPLY_KIND && reply.cause === entry) {
+            replies.push(reply)
+          }
+        }
+        return replies
+      }, context)
+    },
     stop: () => stop(id),
   })
 

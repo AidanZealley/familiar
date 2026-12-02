@@ -512,3 +512,16 @@ test('voice is absent without a service', async () => {
   const response = await app.request('/api/voice', { headers: { host: local } })
   expect(response.status).toBe(404)
 })
+
+test('spoken turns are open to the owner’s addresses only, with or without a voice service', async () => {
+  const { app } = await daemon()
+  const turn = (host: string) =>
+    app.request('/api/voice/turns', {
+      method: 'POST',
+      headers: { host, 'content-type': 'application/json' },
+      body: JSON.stringify({ familiar: 999, text: 'Hi', requestId: 'r' }),
+    })
+  expect((await turn('evil.example')).status).toBe(401)
+  // Reached: no such Familiar.
+  expect((await turn('100.97.253.21:4320')).status).toBe(404)
+})

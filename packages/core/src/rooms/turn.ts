@@ -70,7 +70,8 @@ type TurnStep =
 type ChatInput =
   | {
       kind: typeof MESSAGE_KIND
-      data: MessageData & Required<Omit<MessageData, 'images' | 'files'>>
+      data: MessageData &
+        Required<Omit<MessageData, 'images' | 'files' | 'note'>>
     }
   | { kind: typeof SCHEDULED_KIND; data: ScheduledData & Required<InRoom> }
   | { kind: typeof RELAY_KIND; data: RelayData & Required<InRoom> }
@@ -144,14 +145,16 @@ const deliveryHandlers = new Map<string, PrepareInput>([
   [
     MESSAGE_KIND,
     (cause, where) => {
-      const { author, text, images, files } = cause.data as RoomMessageData
+      const { author, text, note, images, files } =
+        cause.data as RoomMessageData
       return {
-        input: formatMessage({ author, text: withFiles(text, files) }),
+        input: formatMessage({ author, note, text: withFiles(text, files) }),
         entry: {
           kind: MESSAGE_KIND,
           data: {
             author,
             text,
+            ...(note !== undefined && { note }),
             ...(images?.length && { images: images.length }),
             ...(files && { files }),
             ...where,
