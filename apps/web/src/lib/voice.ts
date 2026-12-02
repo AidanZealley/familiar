@@ -3,10 +3,17 @@ import { queryOptions } from '@tanstack/react-query'
 import { check } from './http'
 
 /** Where speech goes, as the daemon shows it: never a key or token. */
-export type VoiceSetting =
-  | { kind: 'off' }
-  | { kind: 'openrouter' }
-  | { kind: 'server'; url: string; hasToken: boolean }
+export type VoiceService = 'openrouter' | 'server'
+
+/**
+ * Whether voice is on, which service it uses, and each service's details,
+ * kept while another is chosen or voice is off.
+ */
+export type VoiceSetting = {
+  on: boolean
+  service: VoiceService
+  server: { url?: string; hasToken: boolean }
+}
 
 export type VoiceState = {
   setting: VoiceSetting
@@ -18,11 +25,15 @@ export type VoiceState = {
   problem?: string
 }
 
-/** What saving sends: a token left out is kept, and `null` removes it. */
-export type VoiceChange =
-  | { kind: 'off' }
-  | { kind: 'openrouter' }
-  | { kind: 'server'; url: string; token?: string | null }
+/**
+ * What saving sends. An empty address clears it; a token left out is kept,
+ * and `null` removes it.
+ */
+export type VoiceChange = {
+  on: boolean
+  service: VoiceService
+  server: { url: string; token?: string | null }
+}
 
 /** The voice setting, or null where the daemon has none, such as a demo's. */
 export const voiceQuery = queryOptions({

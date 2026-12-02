@@ -14,11 +14,17 @@ const reply = (id: number, texts: string[], outcome = 'answered') => ({
   data: { outcome, messages: texts.map(assistant) },
 })
 
+const openrouter: VoiceSetting = {
+  on: true,
+  service: 'openrouter',
+  server: {},
+}
+
 function setup(
   setting: VoiceSetting = {
-    kind: 'server',
-    url: 'http://127.0.0.1:4330',
-    token: 'secret',
+    on: true,
+    service: 'server',
+    server: { url: 'http://127.0.0.1:4330', token: 'secret' },
   },
   key: string | null = 'sk-or-key',
 ) {
@@ -81,7 +87,7 @@ test('dictation goes to your own service with its token and the Familiars’ nam
 })
 
 test('OpenRouter uses the key saved for its models, with xAI’s', async () => {
-  const { app, fetch, answerWith } = setup({ kind: 'openrouter' })
+  const { app, fetch, answerWith } = setup(openrouter)
   answerWith(() => Response.json({ text: 'Hi', usage: {} }))
   expect(
     await (await app.request('/transcriptions', recording())).json(),
@@ -94,8 +100,9 @@ test('OpenRouter uses the key saved for its models, with xAI’s', async () => {
 
 test('says why voice is unavailable, asking no one', async () => {
   for (const [setting, key, problem] of [
-    [{ kind: 'off' }, 'sk-or-key', 'Voice is off.'],
-    [{ kind: 'openrouter' }, null, 'Add an OpenRouter key in Providers.'],
+    [{ ...openrouter, on: false }, 'sk-or-key', 'Voice is off.'],
+    [openrouter, null, 'Add an OpenRouter key in Providers.'],
+    [{ ...openrouter, service: 'server' }, null, "Add your service's address."],
   ] as const) {
     const { app, fetch } = setup(setting, key)
     expect(await (await app.request('/')).json()).toMatchObject({
@@ -127,7 +134,7 @@ test('a refused token is the owner’s to fix; other refusals pass on', async ()
 })
 
 test('reads a run of replies aloud, as words, streamed', async () => {
-  const { app, fetch, history } = setup({ kind: 'openrouter' })
+  const { app, fetch, history } = setup(openrouter)
   const response = await app.request('/rooms/1/speech?from=4&to=6')
   expect(response.headers.get('content-type')).toBe('audio/mpeg')
   expect(await response.text()).toBe('audio')
@@ -166,7 +173,7 @@ test('reads only rooms the person is in', async () => {
   expect(fetch).not.toHaveBeenCalled()
 })
 
-test('a token is kept until replaced or removed, and never shown', async () => {
+test('each service keeps its details while another is chosen or voice is off', async () => {
   const { app, settings } = setup()
   const put = (body: unknown) =>
     app.request('/', {
@@ -174,23 +181,46 @@ test('a token is kept until replaced or removed, and never shown', async () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     })
+  const lipservice = { url: 'http://127.0.0.1:4330', token: 'secret' }
 
-  const moved = await put({ kind: 'server', url: 'http://box:4330' })
-  expect(await moved.json()).toMatchObject({
-    setting: { kind: 'server', url: 'http://box:4330', hasToken: true },
+  // Off, then OpenRouter, then back: the address and token are still there.
+  await put({ on: false, service: 'server' })
+  await put({ on: true, service: 'openrouter' })
+  expect(settings.get().setting).toEqual({
+    on: true,
+    service: 'openrouter',
+    server: lipservice,
+  })
+  const back = await put({ on: true, service: 'server' })
+  expect(await back.json()).toMatchObject({
+    setting: {
+      on: true,
+      service: 'server',
+      server: { url: lipservice.url, hasToken: true },
+    },
     ready: true,
   })
   expect(JSON.stringify(await (await app.request('/')).json())).not.toContain(
     'secret',
   )
-  expect(settings.get().setting).toMatchObject({ token: 'secret' })
 
-  await put({ kind: 'server', url: 'http://box:4330', token: null })
-  expect(settings.get().setting).not.toHaveProperty('token')
+  // A new address keeps the token; `null` removes it.
+  await put({ on: true, service: 'server', server: { url: 'http://box:4330' } })
+  expect(settings.get().setting.server).toEqual({
+    url: 'http://box:4330',
+    token: 'secret',
+  })
+  await put({
+    on: true,
+    service: 'server',
+    server: { url: 'http://box:4330', token: null },
+  })
+  expect(settings.get().setting.server).toEqual({ url: 'http://box:4330' })
 
-  expect((await put({ kind: 'server', url: 'ftp://box' })).status).toBe(400)
-  expect((await put({ kind: 'openrouter' })).status).toBe(200)
-  expect(settings.get().setting).toEqual({ kind: 'openrouter' })
+  expect(
+    (await put({ on: true, service: 'server', server: { url: 'ftp://box' } }))
+      .status,
+  ).toBe(400)
 })
 
 test('the test speaks, then hears what it said', async () => {

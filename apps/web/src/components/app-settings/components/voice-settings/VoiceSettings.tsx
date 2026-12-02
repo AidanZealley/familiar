@@ -22,6 +22,7 @@ import {
   testVoice,
   voiceQuery,
   type VoiceChange,
+  type VoiceService,
   type VoiceState,
 } from '@/lib/voice'
 import { ServerFields } from './components/server-fields'
@@ -30,7 +31,7 @@ import type { VoiceSettingsProps } from './types'
 
 type Draft = {
   on: boolean
-  kind: 'openrouter' | 'server'
+  service: VoiceService
   url: string
   /** A new token; empty keeps the saved one. */
   token: string
@@ -38,25 +39,25 @@ type Draft = {
 }
 
 const draftOf = ({ setting }: VoiceState): Draft => ({
-  on: setting.kind !== 'off',
-  kind: setting.kind === 'server' ? 'server' : 'openrouter',
-  url: setting.kind === 'server' ? setting.url : '',
+  on: setting.on,
+  service: setting.service,
+  url: setting.server.url ?? '',
   token: '',
   removeToken: false,
 })
 
-const changeOf = (draft: Draft): VoiceChange =>
-  !draft.on
-    ? { kind: 'off' }
-    : draft.kind === 'openrouter'
-      ? { kind: 'openrouter' }
-      : {
-          kind: 'server',
-          url: draft.url.trim(),
-          ...(draft.token.trim()
-            ? { token: draft.token.trim() }
-            : draft.removeToken && { token: null }),
-        }
+// Every service's details go with each save, so none is lost by choosing
+// another or turning voice off.
+const changeOf = (draft: Draft): VoiceChange => ({
+  on: draft.on,
+  service: draft.service,
+  server: {
+    url: draft.url.trim(),
+    ...(draft.token.trim()
+      ? { token: draft.token.trim() }
+      : draft.removeToken && { token: null }),
+  },
+})
 
 /** To Providers, where OpenRouter's key is kept, in the same dialog. */
 const providersLink = (
@@ -95,14 +96,17 @@ export const VoiceSettings = ({ voice }: VoiceSettingsProps) => {
 
   const saved = JSON.stringify(changeOf(draftOf(voice)))
   const changed = JSON.stringify(changeOf(draft)) !== saved
+  const url = draft.url.trim()
+  // Your own service needs an address to be used; one kept for later needn't.
   const valid =
-    !draft.on || draft.kind === 'openrouter' || URL.canParse(draft.url.trim())
+    url === '' ? !(draft.on && draft.service === 'server') : URL.canParse(url)
   const { setting, fixed } = voice
-  const hasToken = setting.kind === 'server' && setting.hasToken
-  // In the saved service's card, while it's chosen.
-  const testHere = (kind: Draft['kind']) =>
-    draft.kind === kind &&
-    setting.kind === kind && (
+  const hasToken = setting.server.hasToken
+  // In the saved service's card, while it's chosen and on.
+  const testHere = (service: VoiceService) =>
+    setting.on &&
+    draft.service === service &&
+    setting.service === service && (
       <VoiceTest voice={voice} changed={changed} test={test} />
     )
 
@@ -146,8 +150,10 @@ export const VoiceSettings = ({ voice }: VoiceSettingsProps) => {
             </h3>
             <RadioGroup
               aria-labelledby={`${id}-service`}
-              value={draft.kind}
-              onValueChange={(kind) => edit({ kind: kind as Draft['kind'] })}
+              value={draft.service}
+              onValueChange={(service) =>
+                edit({ service: service as VoiceService })
+              }
               disabled={fixed}
               className="gap-1.5"
             >
@@ -186,7 +192,7 @@ export const VoiceSettings = ({ voice }: VoiceSettingsProps) => {
                 title="Your own service"
                 description="Anything with OpenAI’s audio API, such as lipservice or Speaches."
               >
-                {draft.kind === 'server' && (
+                {draft.service === 'server' && (
                   <>
                     <ServerFields
                       id={id}

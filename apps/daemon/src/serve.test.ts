@@ -504,7 +504,7 @@ test('voice is the owner’s alone', async () => {
     await (
       await app.request('/api/voice', { headers: { host: local } })
     ).json(),
-  ).toMatchObject({ setting: { kind: 'off' }, ready: false })
+  ).toMatchObject({ setting: { on: false }, ready: false })
 })
 
 test('voice is absent without a service', async () => {

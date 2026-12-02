@@ -76,9 +76,10 @@ export function voiceRoutes({
   const targetOf = async (
     setting = settings.get().setting,
   ): Promise<Target> => {
-    switch (setting.kind) {
-      case 'off':
-        throw new VoiceError(409, 'Voice is off.')
+    if (!setting.on) {
+      throw new VoiceError(409, 'Voice is off.')
+    }
+    switch (setting.service) {
       case 'openrouter': {
         const key = (await models?.getAuth('openrouter'))?.auth.apiKey
         if (!key) {
@@ -92,8 +93,12 @@ export function voiceRoutes({
         } satisfies Target
       }
       case 'server': {
+        const { url, token } = setting.server
+        if (!url) {
+          throw new VoiceError(409, "Add your service's address.")
+        }
         // OpenAI's API is under `/v1`, so a bare address means there.
-        const base = new URL(setting.url)
+        const base = new URL(url)
         if (base.pathname === '/') {
           base.pathname = '/v1/'
         } else if (!base.pathname.endsWith('/')) {
@@ -102,8 +107,8 @@ export function voiceRoutes({
         return {
           name: 'The voice service',
           base,
-          headers: setting.token
-            ? { authorization: `Bearer ${setting.token}` }
+          headers: token
+            ? { authorization: `Bearer ${token}` }
             : ({} as Record<string, string>),
         } satisfies Target
       }
@@ -270,10 +275,14 @@ export function voiceRoutes({
       problem = (error as Error).message
     }
     return {
-      setting:
-        setting.kind === 'server'
-          ? { kind: setting.kind, url: setting.url, hasToken: !!setting.token }
-          : setting,
+      setting: {
+        on: setting.on,
+        service: setting.service,
+        server: {
+          ...(setting.server.url && { url: setting.server.url }),
+          hasToken: !!setting.server.token,
+        },
+      },
       fixed,
       ready: problem === undefined,
       ...(problem !== undefined && { problem }),
@@ -291,16 +300,19 @@ export function voiceRoutes({
       .put(
         '/',
         validator('json', (body, c) => {
-          // A token left out is kept; `null` removes it.
-          const { token, ...rest } = (body ?? {}) as { token?: unknown }
-          const previous = settings.get().setting
-          const kept =
-            token === undefined && previous.kind === 'server'
-              ? previous.token
-              : token
+          // Each service's details are kept while it isn't chosen. A token
+          // left out is kept too; `null` removes it, as an empty address does.
+          const change = (body ?? {}) as {
+            server?: { url?: unknown; token?: unknown }
+          }
+          const previous = settings.get().setting.server
+          const { url, token = previous.token } = change.server ?? previous
           const parsed = VoiceSetting.safeParse({
-            ...rest,
-            ...(kept != null && { token: kept }),
+            ...change,
+            server: {
+              ...(url !== '' && url != null && { url }),
+              ...(token != null && { token }),
+            },
           })
           if (!parsed.success) {
             const [issue] = parsed.error.issues
