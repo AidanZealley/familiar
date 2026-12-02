@@ -97,6 +97,18 @@ export const availableQuery = queryOptions({
   staleTime: 60_000,
 })
 
+/**
+ * The newer version the installation's own source offers, if any: undefined
+ * when it runs the latest, or the latest isn't known yet.
+ */
+export const updateFor = (
+  installed: { version: string; source: UpdateSource } | null | undefined,
+  available: Partial<Record<UpdateSource, string>> | undefined,
+) => {
+  const latest = installed && available?.[installed.source]
+  return latest && latest !== installed.version ? latest : undefined
+}
+
 /** How long an update's job may take to record that it started. */
 const START_LIMIT_MS = 60_000
 
