@@ -30,11 +30,13 @@ export type Author = {
 /**
  * A person's message as stored, without parsing the model's copy. `images`
  * counts what it carried: the model's copy has the images themselves, and a
- * line for each of its `files`.
+ * line for each of its `files`. `note` is the host's context for it, such as
+ * how it was sent, which Familiars see with it but the person didn't say.
  */
 export type MessageData = {
   author: Author
   text: string
+  note?: string
   images?: number
   files?: FileRef[]
 } & InRoom
@@ -68,6 +70,8 @@ export const MESSAGE_LIMITS = {
    * messages are refused, not cut.
    */
   text: 128_000,
+  /** A host's note on a message: a line or two of context, not a document. */
+  note: 1_000,
   requestId: 128,
   authorId: 256,
   authorName: 128,
@@ -217,11 +221,20 @@ function admitText(
 export function admitMessage(message: {
   author: Author
   text: string
+  note?: string
   requestId: string
   images?: readonly ImageId[]
   files?: readonly FileId[]
 }) {
   const author = authorSnapshot(message.author)
+  if (
+    message.note !== undefined &&
+    !bounded(message.note, MESSAGE_LIMITS.note)
+  ) {
+    throw new MessageError(
+      `A message's note needs text, of at most ${MESSAGE_LIMITS.note} characters.`,
+    )
+  }
   const images = message.images === undefined ? [] : admitImages(message.images)
   const files = message.files === undefined ? [] : admitFiles(message.files)
   const { text, requestId } = admitText(
@@ -232,6 +245,7 @@ export function admitMessage(message: {
   return {
     author,
     text,
+    ...(message.note !== undefined && { note: message.note }),
     ...(images.length && { images }),
     ...(files.length && { files }),
     requestId: personRequestId(author, requestId),
@@ -260,22 +274,34 @@ export const formatAuthor = (author: Author | string) =>
 
 /**
  * What the model sees for a person's message: a first line naming the author,
- * then their words unchanged. The author is a JSON string, with Unicode line
- * breaks escaped too, so no name can end the line or the quotes early.
+ * a line with the host's note if it has one, then their words unchanged. The
+ * author and note are JSON strings, with Unicode line breaks escaped too, so
+ * neither can end its line or the quotes early.
  */
 export const formatMessage = ({
   author,
   text,
-}: Pick<MessageData, 'author' | 'text'>) =>
-  `[Message from ${formatAuthor(author)}]\n${text}`
+  note,
+}: Pick<MessageData, 'author' | 'text' | 'note'>) =>
+  `[Message from ${formatAuthor(author)}]\n${
+    note === undefined ? '' : `[Note: ${formatAuthor(note)}]\n`
+  }${text}`
 
 /** `formatMessage` read back, or undefined for text it didn't write. */
 export const readMessage = (
   text: string,
-): Pick<MessageData, 'author' | 'text'> | undefined => {
-  const match = /^\[Message from (.*)\]\n([\s\S]*)$/.exec(text)
+): Pick<MessageData, 'author' | 'text' | 'note'> | undefined => {
+  const match = /^\[Message from (.*)\]\n(?:\[Note: (.*)\]\n)?([\s\S]*)$/.exec(
+    text,
+  )
   return match
-    ? { author: JSON.parse(match[1]) as Author, text: match[2] }
+    ? {
+        author: JSON.parse(match[1]) as Author,
+        ...(match[2] !== undefined && {
+          note: JSON.parse(match[2]) as string,
+        }),
+        text: match[3],
+      }
     : undefined
 }
 

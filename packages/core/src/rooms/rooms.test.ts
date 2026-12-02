@@ -214,6 +214,51 @@ test('a DM delivers a message to its Familiar once, and copies the answer back a
   ])
 })
 
+test("a host's note reaches the Familiar with its message, and replies() resolves once the turn has ended", async () => {
+  const notes: (string | undefined)[] = []
+  const { workspace, create, room } = await open((request) => {
+    if (request.type === 'message') {
+      notes.push(request.note)
+      if (request.text === 'Shh') {
+        return call('stay_quiet', {})
+      }
+    }
+    return echo(request)
+  })
+  const ada = await create('Ada')
+  const dm = await room(await workspace.rooms.dm(ada, AIDAN.id))
+  const note = 'Spoken aloud in the Bedroom.'
+
+  await expect(
+    dm.post({
+      author: AIDAN,
+      text: 'Hi',
+      note: 'x'.repeat(1_001),
+      requestId: 'long',
+    }),
+  ).rejects.toThrow(MessageError)
+
+  const entry = await dm.post({
+    author: AIDAN,
+    text: 'Lights?',
+    note,
+    requestId: 'v1',
+  })
+  const [reply, ...others] = await dm.replies(entry)
+  expect(others).toEqual([])
+  expect(reply).toMatchObject({ cause: entry, outcome: 'answered' })
+  expect(said(reply)).toBe('Re: Lights?')
+  expect(notes).toEqual([note])
+  // Kept with the message, apart from what the person said.
+  expect((await log(dm))[0].data).toMatchObject({ text: 'Lights?', note })
+
+  // Staying quiet posts nothing, and still ends the wait.
+  const quiet = await dm.post({ author: AIDAN, text: 'Shh', requestId: 'v2' })
+  expect(await dm.replies(quiet)).toEqual([])
+  // Asked after the fact, the replies are read from the log.
+  expect(await dm.replies(entry)).toEqual([reply])
+})
+
 test('group messages reach every Familiar, and a mention marks a direct request', async () => {
   // Each answers "Dinner?" only once both are asked, so they must run at once.
   let asked = 0

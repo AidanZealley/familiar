@@ -39,7 +39,13 @@ export type TurnActivity = {
   | {
       /** Its Familiar is replying here. */
       status: 'running'
-      /** The reply so far, as Pi publishes it. */
+      /**
+       * Which of the run's tool rounds `generation` is answering, from 0: a
+       * round's partial reply is replaced by the next round's, so this
+       * tells them apart.
+       */
+      round: number
+      /** The current round's reply so far, as Pi publishes it. */
       generation?: LiveState['generation']
       /** The current round's tool calls. */
       tools?: LiveState['tools']
@@ -81,6 +87,7 @@ export function activityOf(
         familiar,
         cause: running.cause,
         status: 'running',
+        round: run!.turns,
         ...(live!.generation && { generation: live!.generation }),
         ...(live!.tools && { tools: live!.tools }),
         ...(asking.length > 0 && { questions: asking }),

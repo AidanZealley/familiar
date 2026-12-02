@@ -61,6 +61,8 @@ export type RoomMessageData = {
   author: Author
   /** Empty when it has images or files and no words. */
   text: string
+  /** The host's context for it, which Familiars see with it (see `MessageData`). */
+  note?: string
   /**
    * The stored images it carries. Messages posted before images were stored
    * apart have them inline, with no `id`.

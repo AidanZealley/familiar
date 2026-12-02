@@ -1,0 +1,263 @@
+import { MemoryStorage } from '@earendil-works/pi-durable'
+import { fauxAssistantMessage } from '@earendil-works/pi-ai/providers/faux'
+import {
+  openWorkspace,
+  type ReplyData,
+  type RoomActivity,
+  type RoomApi,
+} from '@familiar-ai/core'
+import { scriptedModels } from '@familiar-ai/core/models/scripted'
+import { expect, onTestFinished, test } from 'vitest'
+import {
+  createSpeech,
+  paragraphs,
+  spokenNote,
+  voiceTurnRoutes,
+  type VoiceLine,
+  type VoiceTurnOptions,
+} from './voice-turns.ts'
+
+const AIDAN = { id: 'owner', name: 'Aidan' }
+
+const turn = (body: object) => ({
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
+/** A response's NDJSON lines, read to its end. */
+const lines = async (response: Response) =>
+  (await response.text())
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as VoiceLine)
+
+test('paragraphs end at blank lines outside code blocks, the last only once it is all there', () => {
+  const text = 'One.\n\nTwo\nlines.\n\n```\na\n\nb\n```\n\nThree'
+  expect(paragraphs(text, false)).toEqual([
+    'One.',
+    'Two\nlines.',
+    '```\na\n\nb\n```',
+  ])
+  expect(paragraphs(text, true)).toEqual([
+    'One.',
+    'Two\nlines.',
+    '```\na\n\nb\n```',
+    'Three',
+  ])
+})
+
+test('speech reads each paragraph once, round by round and in order, as it is finished', () => {
+  const said: string[] = []
+  const speech = createSpeech((text) => said.push(text))
+  speech.hear(0, 'Let me **check**.')
+  expect(said).toEqual([])
+  // A later round finishes the earlier one.
+  speech.hear(1, "It's 19 degrees.\n\nThe heat")
+  expect(said).toEqual(['Let me check.', "It's 19 degrees."])
+  speech.finish([
+    'Let me **check**.',
+    "It's 19 degrees.\n\nThe heating is on.\n\n```\ncode\n```",
+  ])
+  expect(said).toEqual([
+    'Let me check.',
+    "It's 19 degrees.",
+    'The heating is on.',
+    'Code block.',
+  ])
+})
+
+test('a spoken turn goes to the DM with where it was said, and streams the reply to read aloud', async () => {
+  const shown: (string | undefined)[] = []
+  const workspace = await openWorkspace({
+    storage: new MemoryStorage(),
+    models: scriptedModels((request) => {
+      if (request.type === 'message') {
+        shown.push(request.note)
+        return fauxAssistantMessage(
+          "It's **19** degrees.\n\nThe heating is on.",
+        )
+      }
+      return fauxAssistantMessage('Done.')
+    }),
+    chatModel: { provider: 'faux', modelId: 'faux-1' },
+    timeZone: 'UTC',
+  })
+  onTestFinished(() => workspace.dismiss())
+  const { id } = await workspace.familiars.create({ name: 'GLaDOS' })
+  const app = voiceTurnRoutes({ workspace, person: AIDAN })
+
+  const response = await app.request(
+    '/',
+    turn({
+      familiar: id,
+      text: "What's the temperature in here?",
+      location: "Kids' room",
+      requestId: 'r1',
+    }),
+  )
+  expect(response.headers.get('content-type')).toBe('application/x-ndjson')
+  expect(await lines(response)).toEqual([
+    { type: 'say', text: "It's 19 degrees." },
+    { type: 'say', text: 'The heating is on.' },
+    { type: 'done', outcome: 'answered' },
+  ])
+  expect(shown).toEqual([spokenNote("Kids' room")])
+  expect(shown[0]).toContain("in Kids' room")
+
+  // The exchange is in the owner's DM, as typed messages are.
+  const dm = (await workspace.rooms.get(
+    await workspace.rooms.dm(id, AIDAN.id),
+  ))!
+  const { items } = await dm.history({ order: 'ascending' }, 10)
+  expect(items[0]!.data).toMatchObject({
+    author: AIDAN,
+    text: "What's the temperature in here?",
+  })
+})
+
+test('refuses an unknown Familiar or a malformed turn, posting nothing', async () => {
+  const workspace = {
+    familiars: { list: async () => [{ id: 1, name: 'GLaDOS' }] },
+    rooms: {},
+  } as unknown as VoiceTurnOptions['workspace']
+  const app = voiceTurnRoutes({ workspace, person: AIDAN })
+  const status = async (body: object) =>
+    (await app.request('/', turn(body))).status
+  expect(await status({ familiar: 2, text: 'Hi', requestId: 'a' })).toBe(404)
+  expect(await status({ familiar: '1', text: 'Hi', requestId: 'a' })).toBe(400)
+  expect(await status({ familiar: 1, requestId: 'a' })).toBe(400)
+  expect(
+    await status({ familiar: 1, text: 'Hi', requestId: 'a', location: 7 }),
+  ).toBe(400)
+})
+
+/** A room whose activity and replies the test plays out. */
+function playedRoom() {
+  let listener: ((call: never) => Promise<void>) | undefined
+  let reply!: (replies: ReplyData[]) => void
+  const watch = {
+    value: {} as RoomActivity,
+    start: (next: typeof listener) => {
+      listener = next
+    },
+    stop: async () => ({ kind: 'stopped' as const }),
+    closed: new Promise(() => {}),
+  }
+  const room = {
+    post: async () => 5,
+    watchTurns: async () => watch,
+    replies: () => new Promise<ReplyData[]>((resolve) => (reply = resolve)),
+  } as unknown as RoomApi
+  const workspace = {
+    familiars: { list: async () => [{ id: 1, name: 'GLaDOS' }] },
+    rooms: { dm: async () => 9, get: async () => room },
+  } as unknown as VoiceTurnOptions['workspace']
+  const show = async (activity: RoomActivity) => {
+    watch.value = activity
+    await listener?.({ kind: 'value', value: activity, ops: [] } as never)
+  }
+  const running = (round: number, text: string, more: object = {}) =>
+    show({
+      1: {
+        familiar: 1,
+        cause: 5,
+        status: 'running',
+        round,
+        generation: {
+          attempt: 0,
+          message: { role: 'assistant', content: [{ type: 'text', text }] },
+        },
+        ...more,
+      },
+    } as unknown as RoomActivity)
+  return {
+    app: voiceTurnRoutes({ workspace, person: AIDAN }),
+    running,
+    reply: (data: Partial<ReplyData>) =>
+      reply([{ familiar: 1, cause: 5, messages: [], ...data } as ReplyData]),
+  }
+}
+
+/** Reads `response`'s lines as they arrive. */
+function reader(response: Response) {
+  const lines = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+  let buffered = ''
+  return async () => {
+    while (!buffered.includes('\n')) {
+      const { value, done } = await lines.read()
+      if (done) {
+        return undefined
+      }
+      buffered += value
+    }
+    const at = buffered.indexOf('\n')
+    const line = buffered.slice(0, at)
+    buffered = buffered.slice(at + 1)
+    return JSON.parse(line) as VoiceLine
+  }
+}
+
+test('speaks each finished paragraph while the Familiar is still writing, then the rest from its reply', async () => {
+  const { app, running, reply } = playedRoom()
+  const next = reader(
+    await app.request('/', turn({ familiar: 1, text: 'Hi', requestId: 'a' })),
+  )
+
+  await running(0, 'Let me check.')
+  await running(1, 'Done: the bedroom')
+  expect(await next()).toEqual({ type: 'say', text: 'Let me check.' })
+  await running(1, 'Done: the bedroom is winding down.\n\nSleep')
+  expect(await next()).toEqual({
+    type: 'say',
+    text: 'Done: the bedroom is winding down.',
+  })
+
+  reply({
+    outcome: 'answered',
+    messages: [
+      { role: 'assistant', content: [{ type: 'text', text: 'Let me check.' }] },
+      { role: 'toolResult', content: [] },
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'text',
+            text: 'Done: the bedroom is winding down.\n\nSleep well.',
+          },
+        ],
+      },
+    ] as unknown as ReplyData['messages'],
+  })
+  expect(await next()).toEqual({ type: 'say', text: 'Sleep well.' })
+  expect(await next()).toEqual({ type: 'done', outcome: 'answered' })
+  expect(await next()).toBeUndefined()
+})
+
+test('a question ends the spoken turn, leaving it to answer in the app', async () => {
+  const { app, running } = playedRoom()
+  const next = reader(
+    await app.request('/', turn({ familiar: 1, text: 'Hi', requestId: 'a' })),
+  )
+  await running(0, '', { questions: [{ id: 'q', kind: 'tool' }] })
+  expect(await next()).toEqual({
+    type: 'say',
+    text: 'GLaDOS has a question for you in the app.',
+  })
+  expect(await next()).toEqual({ type: 'done', outcome: 'question' })
+})
+
+test('a failed or stopped reply is said as such', async () => {
+  for (const [outcome, text] of [
+    ['failed', "GLaDOS couldn't answer that."],
+    ['stopped', 'GLaDOS was stopped.'],
+  ] as const) {
+    const { app, reply } = playedRoom()
+    const next = reader(
+      await app.request('/', turn({ familiar: 1, text: 'Hi', requestId: 'a' })),
+    )
+    reply({ outcome })
+    expect(await next()).toEqual({ type: 'say', text })
+    expect(await next()).toEqual({ type: 'done', outcome })
+  }
+})

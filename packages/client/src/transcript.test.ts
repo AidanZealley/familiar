@@ -283,7 +283,7 @@ test('running Familiars appear together without adding items to the transcript',
 
   const pickedUp = toRoomTranscript(view, {
     ...turns,
-    3: { ...turns[3]!, status: 'running' },
+    3: { ...turns[3]!, status: 'running', round: 0 },
   })
   expect(pickedUp.items).toEqual(items)
   expect(pickedUp.replying).toContainEqual({ familiar: 3 })

@@ -19,7 +19,7 @@ import { introducedAs } from '../persona.ts'
 import { readRelay } from '../rooms/log.ts'
 import { SCHEDULED_PREFIX } from '../schedules/task.ts'
 
-type Said = Pick<MessageData, 'author' | 'text'>
+type Said = Pick<MessageData, 'author' | 'text' | 'note'>
 
 /** A person's message, after the people's earlier messages in this request. */
 export type ScriptedMessage = { type: 'message'; earlier: Said[] } & Said
