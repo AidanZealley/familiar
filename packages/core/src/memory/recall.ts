@@ -5,7 +5,7 @@ import { localDay, localMinute } from '../time.ts'
 import { datesIn, type DateRange } from './dates.ts'
 import { placeOf } from './exchanges.ts'
 import { TERMS } from './search.ts'
-import type { Hit, MemoryView } from './view.ts'
+import type { Hit, MemoryView, SearchOptions } from './view.ts'
 
 /**
  * What search finds, as the model is shown it: evidence with its date, who
@@ -55,45 +55,61 @@ export const withoutRecall = (message: Message): Message =>
  * How much evidence each shows, best first: automatic recall, and the
  * `recall` tool. Enough that a question which counts, orders or compares
  * can see every piece, and each exchange long enough to read in context.
+ * Automatic recall keeps its notes apart, so long exchanges that match more
+ * words never crowd out the notes they were distilled into.
  */
-export const RECALL = { limit: 20, tokens: 6_000 }
-export const RECALL_TOOL = { limit: 25, tokens: 8_000 }
+export const RECALL = {
+  notes: { limit: 8, tokens: 1_500 },
+  exchanges: { limit: 40, tokens: 10_000 },
+}
+export const RECALL_TOOL = { limit: 40, tokens: 10_000 }
 
 /** About this many characters of an exchange are shown around its first match. */
-const EXCERPT = 800
+const EXCERPT = 600
 
-/** Around the first word of `query` that `text` contains. */
+/** Around the first word of `text` that search would match to a word of `query`. */
 export function excerpt(text: string, query: string, length = EXCERPT) {
   const flat = text.replace(/\s+/g, ' ').trim()
   if (flat.length <= length) {
     return flat
   }
-  const lower = flat.toLowerCase()
-  const at = Math.min(
-    ...query
-      .split(/[^\p{L}\p{N}]+/u)
-      .map((word) => TERMS.processTerm(word))
-      .flatMap((term) => (term ? [lower.indexOf(term)] : []))
-      .filter((index) => index !== -1),
-    flat.length,
-  )
-  const start = at === flat.length ? 0 : Math.max(0, at - length / 3)
+  const terms = new Set(termsOf(query))
+  const at =
+    [...flat.matchAll(WORD)].find(([word]) =>
+      terms.has(TERMS.processTerm(word) ?? ''),
+    )?.index ?? 0
+  const start = Math.max(0, at - length / 3)
   const end = Math.min(flat.length, start + length)
   return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`
 }
 
-/** One item of evidence, as the model reads it. */
+const WORD = /[\p{L}\p{N}]+/gu
+
+const termsOf = (text: string) =>
+  [...text.matchAll(WORD)].flatMap(([word]) => TERMS.processTerm(word) ?? [])
+
+/** How much of an input is shown when only its day made it evidence. */
+const BRIEF = 200
+
+/**
+ * One item of evidence, as the model reads it. A brief one, found by its day
+ * alone, shows only the start of what was said.
+ */
 export function describeHit(
   hit: Hit,
   query: string,
   rooms: Readonly<RoomRegistry>,
   timeZone: string,
+  brief = false,
 ) {
   if (hit.kind === 'exchange') {
     const { exchange, lines } = hit
     const who = exchange.author ? `${exchange.author.name} in ` : ''
+    const said = brief
+      ? excerpt(exchange.input, '', BRIEF)
+      : excerpt(exchange.text, query)
     return [
-      `${exchange.id}, ${localMinute(exchange.at, timeZone)}, ${who}${placeOf(rooms, exchange.room)}: ${excerpt(exchange.text, query)}`,
+      `${exchange.id}, ${localMinute(exchange.at, timeZone)}, ${who}${placeOf(rooms, exchange.room)}: ${said}`,
       ...lines.map((line) => `  Journal, on ${line.on}: ${line.text}`),
     ].join('\n')
   }
@@ -108,18 +124,24 @@ export function describeHit(
 const dayOf = (hit: Hit, timeZone: string) =>
   hit.kind === 'exchange' ? localDay(hit.exchange.at, timeZone) : hit.note.since
 
-/** As many of `hits`, best first, as `budget` allows, then put in time order. */
+/** As many of `hits`, best first, as `budget` allows; those in `brief` shown briefly. */
 function within(
   hits: readonly Hit[],
   query: string,
   rooms: Readonly<RoomRegistry>,
   timeZone: string,
   { limit, tokens }: { limit: number; tokens: number },
+  brief: ReadonlySet<Hit> = new Set(),
 ) {
   const kept: { hit: Hit; text: string }[] = []
   let left = tokens
-  for (const hit of hits.slice(0, limit)) {
-    const text = describeHit(hit, query, rooms, timeZone)
+  let full = 0
+  for (const hit of hits) {
+    // Brief items count only against the tokens.
+    if (!brief.has(hit) && ++full > limit) {
+      break
+    }
+    const text = describeHit(hit, query, rooms, timeZone, brief.has(hit))
     left -= estimateTextTokens(text)
     if (left < 0) {
       break
@@ -127,6 +149,11 @@ function within(
     kept.push({ hit, text })
   }
   return kept
+}
+
+/** Their texts, in time order. */
+const inTimeOrder = (kept: { hit: Hit; text: string }[], timeZone: string) =>
+  kept
     .sort(
       (a, b) =>
         dayOf(a.hit, timeZone).localeCompare(dayOf(b.hit, timeZone)) ||
@@ -134,16 +161,24 @@ function within(
           (b.hit.kind === 'exchange' ? b.hit.exchange.at : 0),
     )
     .map(({ text }) => text)
-}
 
 const idOf = (hit: Hit) =>
   hit.kind === 'exchange' ? hit.exchange.id : hit.note.id
 
+/** A window of days this short is read whole, not only where words match. */
+const NARROW_DAYS = 7
+
+const daysIn = ({ start, end }: DateRange) =>
+  (Date.parse(end) - Date.parse(start)) / (24 * 60 * 60 * 1000) + 1
+
 /**
  * Automatic recall's note for the latest message, or null when nothing
- * matched: notes, and exchanges compaction took out of the model's view.
- * What falls on the days the message names comes first, then the rest: a
- * date read wrongly, such as last June for next June, only costs ranking.
+ * matched: the best notes, and the best exchanges compaction took out of the
+ * model's view, each within its own budget. What falls on the days the
+ * message names comes first, then the rest: a date read wrongly, such as
+ * last June for next June, only costs ranking. When those days are few,
+ * everything said on them comes next, matching or not, since "what did I
+ * do last Saturday" rarely shares a word with the answer.
  */
 export function recallNote(
   view: MemoryView,
@@ -152,22 +187,49 @@ export function recallNote(
   rooms: Readonly<RoomRegistry>,
   timeZone: string,
 ) {
-  const before = view.viewStart()
-  const options = {
-    now,
-    // Without a compaction the whole chat is in view: only notes can add anything.
-    ...(before === undefined ? { kind: 'note' as const } : { before }),
-  }
   const ranges = datesIn(query, localDay(now, timeZone))
-  const dated = new Set(
-    ranges.length ? view.search(query, { ...options, ranges }).map(idOf) : [],
-  )
-  const hits = view
-    .search(query, options)
-    .sort((a, b) => Number(dated.has(idOf(b))) - Number(dated.has(idOf(a))))
-  const kept = within(hits, query, rooms, timeZone, RECALL)
+  const narrow =
+    ranges.length > 0 &&
+    ranges.reduce((days, range) => days + daysIn(range), 0) <= NARROW_DAYS
+  const before = view.viewStart()
+  const seen = new Set<string>()
+  const unseen = (hits: Hit[]) =>
+    hits.filter((hit) => !seen.has(idOf(hit)) && seen.add(idOf(hit)))
+  const ranked = (options: SearchOptions) => {
+    const dated = unseen(
+      ranges.length ? view.search(query, { ...options, ranges }) : [],
+    )
+    // Only exchanges: every note made before the days covers them.
+    const window = unseen(
+      narrow && options.kind === 'exchange'
+        ? view.search('', { ...options, ranges })
+        : [],
+    )
+    return {
+      hits: [...dated, ...window, ...unseen(view.search(query, options))],
+      window,
+    }
+  }
+  const notes = ranked({ now, kind: 'note' })
+  // Without a compaction the whole chat is in view: only notes can add anything.
+  const exchanges =
+    before === undefined
+      ? { hits: [], window: [] }
+      : ranked({ now, kind: 'exchange', before })
+  const kept = [
+    ...within(notes.hits, query, rooms, timeZone, RECALL.notes),
+    ...within(
+      exchanges.hits,
+      query,
+      rooms,
+      timeZone,
+      RECALL.exchanges,
+      new Set(exchanges.window),
+    ),
+  ]
+  const total = notes.hits.length + exchanges.hits.length
   return kept.length
-    ? `${RECALL_HEADING}: ${shown(kept.length, hits.length)}, oldest first; use them only if relevant.\n${kept.join('\n')}`
+    ? `${RECALL_HEADING}: ${shown(kept.length, total)}, oldest first; use them only if relevant.\n${inTimeOrder(kept, timeZone).join('\n')}`
     : null
 }
 
@@ -195,6 +257,6 @@ export function recallText(
   })
   const kept = within(hits, query, rooms, timeZone, RECALL_TOOL)
   return kept.length
-    ? `Showing ${shown(kept.length, hits.length)}, in time order${kept.length < hits.length ? '. For the rest, search narrower words or days' : ''}:\n${kept.join('\n')}`
+    ? `Showing ${shown(kept.length, hits.length)}, in time order${kept.length < hits.length ? '. For the rest, search narrower words or days' : ''}:\n${inTimeOrder(kept, timeZone).join('\n')}`
     : 'Nothing found.'
 }

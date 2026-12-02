@@ -65,6 +65,8 @@ export type Exchange = {
   room?: RoomId
   /** The input's text, then the replies. */
   text: string
+  /** The input's text alone. */
+  input: string
   /** Its newest entry: the last reply, or the input if none yet. */
   last: EntryId
 }
@@ -114,6 +116,7 @@ export function transcriptReader(familiar: FamiliarId) {
                 : {}),
             ...(room !== undefined && { room }),
             text: inputText(said),
+            input: inputText(said),
             last: entry.id,
           }
         } else if (said && open) {

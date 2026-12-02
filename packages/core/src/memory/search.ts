@@ -1,15 +1,19 @@
 import MiniSearch from 'minisearch'
+import { stemmer } from 'stemmer'
 import { overlaps, type DateRange } from './dates.ts'
 
 /**
- * One word index over exchanges (`x…`) and notes (`n…`). An exchange also
- * carries its journal lines as extra words, a note its subject's name.
+ * One word index over exchanges (`x…`) and notes (`n…`). An exchange's input
+ * counts for more than the replies after it, and it also carries its journal
+ * lines as extra words; a note carries its subject's name.
  * Everything in it is derived (see view.ts), so it owns nothing.
  */
 
 export type SearchDoc = {
   id: string
   text: string
+  /** An exchange's input, which counts for more than the rest of its text. */
+  input?: string
   /** Words that also find it: an exchange's journal lines, a note's subject. */
   keys: string
   /** The days it covers: an exchange's own day and its lines' days; a note's since onwards. */
@@ -38,7 +42,8 @@ export const TERMS = {
     if (STOP_WORDS.has(lower) || (lower.length < 3 && !/^\d+$/.test(lower))) {
       return null
     }
-    return lower
+    // Stems, so "bake" finds "baking" and "plants" finds "plant".
+    return /^\d+$/.test(lower) ? lower : stemmer(lower)
   },
   searchOptions: {
     prefix: (term: string) => term.length >= 4,
@@ -54,9 +59,9 @@ export const hasTerms = (query: string) =>
 
 export function createSearchIndex() {
   const index = new MiniSearch<SearchDoc>({
-    fields: ['text', 'keys'],
+    fields: ['input', 'text', 'keys'],
     ...TERMS,
-    searchOptions: { ...TERMS.searchOptions, boost: { keys: 1.5 } },
+    searchOptions: { ...TERMS.searchOptions, boost: { input: 2, keys: 1.5 } },
   })
   const days = new Map<string, DateRange[]>()
 

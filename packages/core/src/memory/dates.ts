@@ -2,8 +2,9 @@ import { formatDay, parseDay } from '../time.ts'
 
 /**
  * The days a message names, for searches that filter by date. Only explicit
- * dates count: ordinary words like "may" or a passing number never become
- * dates, so search stays unfiltered for them.
+ * dates count, absolute or counted back from today: ordinary words like
+ * "may" or a passing number never become dates, so search stays unfiltered
+ * for them.
  */
 
 const MONTHS =
@@ -12,6 +13,25 @@ const MONTHS =
   )
 const MONTH = `(${MONTHS.join('|')})`
 const ORDINAL = '(?:st|nd|rd|th)?'
+const WEEKDAYS =
+  'sunday monday tuesday wednesday thursday friday saturday'.split(' ')
+const COUNTS =
+  'a an one two three four five six seven eight nine ten eleven twelve'.split(
+    ' ',
+  )
+const COUNT = `(\\d{1,3}|${COUNTS.join('|')}|a couple of|a few)`
+const DAY = 24 * 60 * 60 * 1000
+
+const countOf = (word: string) => {
+  const lower = word.toLowerCase()
+  return lower === 'a couple of'
+    ? 2
+    : lower === 'a few'
+      ? 3
+      : /^\d+$/.test(lower)
+        ? Number(lower)
+        : Math.max(1, COUNTS.indexOf(lower) - 1)
+}
 
 export type DateRange = { start: string; end: string }
 
@@ -99,6 +119,55 @@ export function datesIn(text: string, today: string): DateRange[] {
   )) {
     const month = monthOf(name)
     addMonth(yearOf(undefined, month), month)
+  }
+
+  // Counted back from today, give or take, since people round: "yesterday",
+  // "10 days ago", "two weeks ago", "a month ago", "last Saturday", "last
+  // weekend", "last week", "last month".
+  const back = (days: number, slack: number) =>
+    ranges.push({
+      start: formatDay(new Date(now.getTime() - (days + slack) * DAY)),
+      end: formatDay(new Date(now.getTime() - Math.max(0, days - slack) * DAY)),
+    })
+  if (/\byesterday\b/i.test(text)) {
+    back(1, 0)
+  }
+  for (const [, count, unit] of text.matchAll(
+    new RegExp(`\\b${COUNT}\\s+(day|week|month)s?\\s+ago\\b`, 'gi'),
+  )) {
+    const n = countOf(count)
+    const lower = unit.toLowerCase()
+    if (lower === 'day') {
+      back(n, 1)
+    } else if (lower === 'week') {
+      back(7 * n, 3)
+    } else {
+      back(30 * n, 10)
+    }
+  }
+  const weekday = now.getUTCDay()
+  for (const [, name] of text.matchAll(
+    new RegExp(
+      `\\b(?:last|past|this past)\\s+(${WEEKDAYS.join('|')})\\b`,
+      'gi',
+    ),
+  )) {
+    // The latest one before today.
+    back(((weekday - WEEKDAYS.indexOf(name.toLowerCase()) + 6) % 7) + 1, 0)
+  }
+  if (/\b(?:last|past|this past)\s+weekend\b/i.test(text)) {
+    const sunday = ((weekday + 6) % 7) + 1
+    back(sunday, 0)
+    back(sunday + 1, 0)
+  }
+  if (/\b(?:last|past)\s+week\b/i.test(text)) {
+    back(10, 4)
+  }
+  if (/\blast\s+month\b/i.test(text)) {
+    addMonth(
+      now.getUTCMonth() === 0 ? now.getUTCFullYear() - 1 : now.getUTCFullYear(),
+      (now.getUTCMonth() + 11) % 12,
+    )
   }
 
   return ranges

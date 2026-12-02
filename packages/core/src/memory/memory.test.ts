@@ -10,6 +10,7 @@ import { fakeClock, testHost, TEST_ZONE, timeAt } from '../testing.ts'
 import { applyFiling, type FileArgs } from './filing/apply.ts'
 import type { BatchMessage } from './filing/batch.ts'
 import type { JournalState, MemoryState, PageState } from './store.ts'
+import { datesIn } from './dates.ts'
 import { createMemoryIndex } from './view.ts'
 import { recallIn, withoutRecall } from './recall.ts'
 import { onlyFamiliar, storageWith, withHarness } from './testing.ts'
@@ -209,12 +210,14 @@ test('search finds an exchange by its journal lines and their days, and a note b
     id: 'x1',
     at,
     text: 'Had a great time at the weekend.',
+    input: 'Had a great time at the weekend.',
     last: 2 as EntryId,
   })
   index.addExchange({
     id: 'x3',
     at,
     text: 'Lunch was fine.',
+    input: 'Lunch was fine.',
     last: 4 as EntryId,
   })
   index.setMonth('2026-03', {
@@ -316,4 +319,23 @@ test("a run's requests repeat its recall note on the input, so each extends the 
   expect(earlier.slice(0, -1).map(recallIn)).not.toContain(
     expect.stringContaining('Grace lives in Leeds.'),
   )
+})
+
+test('days counted back from today become the days they name, give or take', () => {
+  // A Thursday.
+  const today = '2023-03-09'
+  const days = (text: string) =>
+    datesIn(text, today).map(({ start, end }) => `${start}..${end}`)
+  expect(days('What did I buy 10 days ago?')).toEqual([
+    '2023-02-26..2023-02-28',
+  ])
+  expect(days('the event two weeks ago')).toEqual(['2023-02-20..2023-02-26'])
+  expect(days('jewelry last Saturday')).toEqual(['2023-03-04..2023-03-04'])
+  expect(days('the past weekend')).toEqual([
+    '2023-03-05..2023-03-05',
+    '2023-03-04..2023-03-04',
+  ])
+  expect(days('yesterday')).toEqual(['2023-03-08..2023-03-08'])
+  expect(days('last month')).toEqual(['2023-02-01..2023-02-28'])
+  expect(days('I may go in a few days')).toEqual([])
 })

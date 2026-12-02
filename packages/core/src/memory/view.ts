@@ -76,6 +76,7 @@ export function createMemoryIndex(timeZone: string) {
     index.put({
       id: exchange.id,
       text: exchange.text,
+      input: exchange.input,
       keys: keys.map((line) => line.text).join('\n'),
       days: [
         { start: day, end: day },
