@@ -1,5 +1,6 @@
 import {
   ArrowCircleUpIcon,
+  ArrowUpIcon,
   GearSixIcon,
   BellIcon,
   CpuIcon,
@@ -19,7 +20,7 @@ import { SettingsDialog } from '@/components/settings-dialog'
 import { Badge } from '@/components/ui/badge'
 import { computerLimitQuery } from '@/lib/computers'
 import { useWorkspace } from '@/lib/familiar'
-import { updateQuery } from '@/lib/updates'
+import { availableQuery, updateFor, updateQuery } from '@/lib/updates'
 import { AppearanceSettings } from './components/appearance-settings'
 import { ComputerLimit } from './components/computer-limit'
 import { ComputersOverview } from './components/computers-overview'
@@ -38,6 +39,11 @@ export const AppSettings = () => {
   const { data: maxComputers } = useQuery(computerLimitQuery)
   // Only where the daemon updates its own installation.
   const { data: update } = useQuery(updateQuery)
+  // Only an installed Familiar has a newer version to offer.
+  const { data: available } = useQuery({
+    ...availableQuery,
+    enabled: !!update?.installed,
+  })
 
   return (
     <SettingsDialog
@@ -155,6 +161,17 @@ export const AppSettings = () => {
                     id: 'updates',
                     label: 'Updates',
                     icon: ArrowCircleUpIcon,
+                    // Quiet, as Connections' count is, but not in the danger colour: nothing's wrong.
+                    badge: updateFor(update.installed, available) && (
+                      <Badge
+                        variant="info"
+                        // As narrow as a count's.
+                        className="px-1.5"
+                        aria-label="Update available"
+                      >
+                        <ArrowUpIcon weight="bold" />
+                      </Badge>
+                    ),
                     keywords: 'version update upgrade release main restart',
                     description:
                       'The version Familiar runs, and updating it. Familiar restarts to finish.',
