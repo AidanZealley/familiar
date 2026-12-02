@@ -6,6 +6,7 @@ export { fileCredentialStore } from './credentials.ts'
 export { jsonFile } from './json-file.ts'
 export { lockDataDir, lockHeld, takeLock } from './lock.ts'
 export { fileSecretStore } from './secrets.ts'
+export { encryptedJsonFile } from './vault.ts'
 // Pi's Photon, in a worker thread that exits when idle; started on the first
 // image, so importing this costs nothing.
 export { createNodePhotonImages } from '@earendil-works/pi-durable/images/node'

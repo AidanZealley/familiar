@@ -6,10 +6,12 @@ import { formatRelativeDay } from '../../../../lib/format'
 export type RunHead = {
   /** When the run's last reply was written, once the run has finished. */
   time?: number
+  /** The run's first item. */
+  first: string
   /** The run's last item, under which a DM shows the time. */
   last: string
-  /** What the run says, as markdown: empty if it's all tool calls. */
-  text: string
+  /** Whether it says anything, rather than only calling tools. */
+  says: boolean
 }
 
 type Turn = Extract<TranscriptItem, { type: 'reply' }>
@@ -26,17 +28,18 @@ export const replyRuns = (items: readonly TranscriptItem[]) => {
   const heads = new Map<string, RunHead>()
   let head: Turn | undefined
   let last: Turn | undefined
-  let texts: string[] = []
+  let says = false
   const close = () => {
     if (head && last) {
       heads.set(head.id, {
+        first: head.id,
         last: last.id,
-        text: texts.filter(Boolean).join('\n\n'),
+        says,
         ...(last.at !== undefined && { time: last.at }),
       })
     }
     head = last = undefined
-    texts = []
+    says = false
   }
   for (const item of items) {
     if (item.type !== 'reply') {
@@ -47,11 +50,11 @@ export const replyRuns = (items: readonly TranscriptItem[]) => {
       quiet(last) === quiet(item)
     ) {
       last = item
-      texts.push(item.text)
+      says ||= item.text !== ''
     } else {
       close()
       head = last = item
-      texts.push(item.text)
+      says = item.text !== ''
     }
   }
   close()

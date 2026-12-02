@@ -7,6 +7,7 @@ import {
   DesktopTowerIcon,
   ArrowClockwiseIcon,
   KeyIcon,
+  MicrophoneIcon,
   PaletteIcon,
   PlugIcon,
   SparkleIcon,
@@ -21,6 +22,7 @@ import { Badge } from '@/components/ui/badge'
 import { computerLimitQuery } from '@/lib/computers'
 import { useWorkspace } from '@/lib/familiar'
 import { availableQuery, updateFor, updateQuery } from '@/lib/updates'
+import { voiceQuery } from '@/lib/voice'
 import { AppearanceSettings } from './components/appearance-settings'
 import { ComputerLimit } from './components/computer-limit'
 import { ComputersOverview } from './components/computers-overview'
@@ -29,6 +31,7 @@ import { ModelDefaults } from './components/model-defaults'
 import { Providers } from './components/providers'
 import { RestartAction } from './components/restart-action'
 import { Updates } from './components/updates'
+import { VoiceSettings } from './components/voice-settings'
 import { YourProfile } from './components/your-profile'
 
 /** The one Settings: you and this device, then the workspace. */
@@ -44,6 +47,8 @@ export const AppSettings = () => {
     ...availableQuery,
     enabled: !!update?.installed,
   })
+  // Only where the daemon has voice.
+  const { data: voice } = useQuery(voiceQuery)
 
   return (
     <SettingsDialog
@@ -133,6 +138,26 @@ export const AppSettings = () => {
                 "Where Familiars' models come from. A provider's models are offered once it has a key and Familiar has restarted.",
               content: <Providers />,
             },
+            ...(voice
+              ? [
+                  {
+                    id: 'voice',
+                    label: 'Voice',
+                    icon: MicrophoneIcon,
+                    keywords:
+                      'dictation dictate microphone speech read aloud speaker openrouter lipservice',
+                    description:
+                      'Dictating into the composer, and replies read aloud.',
+                    content: (
+                      // Keyed by what's saved, so a change from elsewhere reseeds it.
+                      <VoiceSettings
+                        key={JSON.stringify(voice.setting)}
+                        voice={voice}
+                      />
+                    ),
+                  },
+                ]
+              : []),
             ...(maxComputers != null
               ? [
                   {

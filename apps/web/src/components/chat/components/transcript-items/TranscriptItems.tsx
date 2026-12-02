@@ -12,6 +12,7 @@ import type { TranscriptItemsProps } from './types'
 /** The transcript's items, with the newest turn anchored while it's in view. */
 export const TranscriptItems = memo(function TranscriptItems({
   items,
+  room,
   dm,
   turns,
 }: TranscriptItemsProps) {
@@ -70,6 +71,7 @@ export const TranscriptItems = memo(function TranscriptItems({
       )}
       <TranscriptItem
         item={item}
+        room={room}
         dm={dm}
         busy={item.type === 'reply' && busyFamiliars.has(item.familiar)}
         run={runs.get(item.id)}

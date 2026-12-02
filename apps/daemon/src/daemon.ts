@@ -22,7 +22,7 @@ import { openPush } from './push.ts'
 import { OWNER_ID, serveWorkspace } from './serve.ts'
 import { webPlugin } from './web/plugin.ts'
 import { installationUpdater } from './updates.ts'
-import { voiceService } from './voice.ts'
+import { fileVoiceSettings } from './voice-setting.ts'
 import { openDaemonWorkspace } from './workspace.ts'
 
 export async function serve() {
@@ -97,7 +97,7 @@ export async function serve() {
     computerLimit,
     computers,
     updater: installationUpdater(),
-    voice: voiceService(),
+    voice: fileVoiceSettings(dataPath('voice.json'), dataPath('vault.key')),
   })
 }
 

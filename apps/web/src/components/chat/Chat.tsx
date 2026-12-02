@@ -151,6 +151,7 @@ export const Chat = ({ room }: ChatProps) => {
               >
                 <TranscriptItems
                   items={transcript?.items ?? emptyTranscript}
+                  room={room.id}
                   dm={room.kind === 'dm'}
                   turns={room.turns}
                 />

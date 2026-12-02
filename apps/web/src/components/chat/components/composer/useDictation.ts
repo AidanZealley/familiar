@@ -19,10 +19,7 @@ const BITS_PER_SECOND = 32_000
  * its words arriving, has one signal; aborting it releases the microphone
  * and drops whatever is still to come. `onWords` is given what was said.
  */
-export const useDictation = (
-  names: readonly string[],
-  onWords: (words: string) => void,
-) => {
+export const useDictation = (onWords: (words: string) => void) => {
   const [dictation, setDictation] = useState<Dictation>({ status: 'idle' })
   const attempt = useRef<AbortController>(undefined)
   const recorder = useRef<MediaRecorder>(undefined)
@@ -38,7 +35,7 @@ export const useDictation = (
   const send = async (recording: Blob, signal: AbortSignal) => {
     setDictation({ status: 'transcribing' })
     try {
-      const words = await transcribe(recording, names, signal)
+      const words = await transcribe(recording, signal)
       if (signal.aborted) {
         return
       }

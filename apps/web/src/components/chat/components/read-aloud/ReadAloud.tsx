@@ -6,13 +6,13 @@ import { read, stopReading, useReading } from '@/lib/reading'
 import { voiceQuery } from '@/lib/voice'
 import type { ReadAloudProps } from './types'
 
-/** Reads a reply aloud, then stops it. Absent without a voice service. */
-export const ReadAloud = ({ id, text }: ReadAloudProps) => {
+/** Reads a reply aloud, then stops it. Absent until voice is set up. */
+export const ReadAloud = ({ id, src }: ReadAloudProps) => {
   const { data: voice } = useQuery(voiceQuery)
   const status = useReading((reading) =>
     reading.status !== 'idle' && reading.id === id ? reading.status : 'idle',
   )
-  if (!voice) {
+  if (!voice?.ready) {
     return null
   }
   const label = status === 'idle' ? 'Read aloud' : 'Stop reading'
@@ -24,7 +24,7 @@ export const ReadAloud = ({ id, text }: ReadAloudProps) => {
       className="-my-1 text-muted-foreground"
       aria-label={label}
       title={label}
-      onClick={() => (status === 'idle' ? void read(id, text) : stopReading())}
+      onClick={() => (status === 'idle' ? read(id, src) : stopReading())}
     >
       {status === 'idle' ? (
         <SpeakerHighIcon />

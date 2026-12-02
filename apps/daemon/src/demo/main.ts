@@ -8,7 +8,7 @@ import { resolvePaths } from '../paths.ts'
 import { openPush } from '../push.ts'
 import { serveWorkspace } from '../serve.ts'
 import { openDemo } from './demo.ts'
-import { voiceService } from '../voice.ts'
+import { environmentVoice, memoryVoiceSettings } from '../voice-setting.ts'
 import { demoTrouble } from './trouble.ts'
 
 // Keys and subscriptions last only until the demo restarts.
@@ -55,6 +55,6 @@ serveWorkspace(workspace, {
   computerLimit,
   computers,
   // Real, where the environment names a service.
-  voice: voiceService(),
+  voice: memoryVoiceSettings(environmentVoice()),
   middleware: demoTrouble(),
 })

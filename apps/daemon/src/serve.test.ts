@@ -26,6 +26,7 @@ import { WebSocket } from 'ws'
 import { settingsComputerLimit } from './computer-limit.ts'
 import { daemonApp, listen, OWNER_ID, type ServeOptions } from './serve.ts'
 import type { UpdateInfo } from './updates.ts'
+import { memoryVoiceSettings } from './voice-setting.ts'
 import { openDaemonWorkspace } from './workspace.ts'
 
 async function daemon(
@@ -493,42 +494,17 @@ test("a person's control lasts as long as their socket", async () => {
   expect(await takeOver().closed).toEqual([4000, refusal.reason])
 })
 
-test('voice requests carry the token, and say what went wrong', async () => {
-  let answer = () => Response.json({ text: 'Hello' })
-  const fetch = vi.fn(async (_url: URL, init: RequestInit) => {
-    expect(new Headers(init.headers).get('authorization')).toBe('Bearer secret')
-    return answer()
-  })
-  const { app } = await daemon({
-    voice: {
-      url: 'http://127.0.0.1:4330',
-      token: 'secret',
-      fetch: fetch as unknown as typeof globalThis.fetch,
-    },
-  })
-  const transcribe = (headers: Record<string, string> = { host: local }) => {
-    const body = new FormData()
-    body.set('file', new File(['audio'], 'a.webm'))
-    return app.request('/api/voice/transcriptions', {
-      method: 'POST',
-      headers,
-      body,
-    })
-  }
-
-  expect((await transcribe({ host: 'evil.example' })).status).toBe(401)
-  expect(fetch).not.toHaveBeenCalled()
-
-  expect(await (await transcribe()).json()).toEqual({ text: 'Hello' })
-
-  answer = () => Response.json({ error: { message: 'Why' } }, { status: 400 })
-  const refused = await transcribe()
-  expect(refused.status).toBe(400)
-  expect(await refused.json()).toEqual({ error: 'Why' })
-
-  // Its own token is wrong: not the browser's to sign in again for.
-  answer = () => Response.json({}, { status: 401 })
-  expect((await transcribe()).status).toBe(502)
+test('voice is the owner’s alone', async () => {
+  const { app } = await daemon({ voice: memoryVoiceSettings() })
+  expect(
+    (await app.request('/api/voice', { headers: { host: 'evil.example' } }))
+      .status,
+  ).toBe(401)
+  expect(
+    await (
+      await app.request('/api/voice', { headers: { host: local } })
+    ).json(),
+  ).toMatchObject({ setting: { kind: 'off' }, ready: false })
 })
 
 test('voice is absent without a service', async () => {

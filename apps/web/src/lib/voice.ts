@@ -1,31 +1,63 @@
+import { entryOf } from '@familiar-ai/client'
 import { queryOptions } from '@tanstack/react-query'
 import { check } from './http'
 
-/** Whether the daemon has a voice service. It's set when the daemon starts. */
+/** Where speech goes, as the daemon shows it: never a key or token. */
+export type VoiceSetting =
+  | { kind: 'off' }
+  | { kind: 'openrouter' }
+  | { kind: 'server'; url: string; hasToken: boolean }
+
+export type VoiceState = {
+  setting: VoiceSetting
+  /** Set by the daemon's environment, so it can't be changed here. */
+  fixed: boolean
+  /** Whether dictating and reading aloud work, as far as Familiar can tell. */
+  ready: boolean
+  /** Why not, when they don't. */
+  problem?: string
+}
+
+/** What saving sends: a token left out is kept, and `null` removes it. */
+export type VoiceChange =
+  | { kind: 'off' }
+  | { kind: 'openrouter' }
+  | { kind: 'server'; url: string; token?: string | null }
+
+/** The voice setting, or null where the daemon has none, such as a demo's. */
 export const voiceQuery = queryOptions({
   queryKey: ['voice'],
   queryFn: async () => {
     const response = await fetch('/api/voice')
     if (response.status === 404) {
-      return false
+      return null
     }
     await check(response)
-    return true
+    return (await response.json()) as VoiceState
   },
-  staleTime: Infinity,
 })
 
-/** The words in a recording. `names` are favoured over words they sound like. */
-export async function transcribe(
-  recording: Blob,
-  names: readonly string[],
-  signal: AbortSignal,
-) {
+export async function saveVoice(change: VoiceChange) {
+  const response = await fetch('/api/voice', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(change),
+  })
+  await check(response)
+  return (await response.json()) as VoiceState
+}
+
+/** Says something, then hears it: what was heard, or why it failed. */
+export async function testVoice() {
+  const response = await fetch('/api/voice/test', { method: 'POST' })
+  await check(response)
+  return ((await response.json()) as { heard: string }).heard
+}
+
+/** The words in a recording. The daemon favours the Familiars' names. */
+export async function transcribe(recording: Blob, signal: AbortSignal) {
   const body = new FormData()
   body.set('file', recording, 'recording')
-  for (const name of names) {
-    body.append('keyterm', name.slice(0, 50))
-  }
   const response = await fetch('/api/voice/transcriptions', {
     method: 'POST',
     body,
@@ -35,23 +67,9 @@ export async function transcribe(
   return ((await response.json()) as { text: string }).text.trim()
 }
 
-/** The voice service's limit on one reading. */
-const MAX_CHARACTERS = 15_000
-
-/** `text` as audio, whole. */
-export async function speak(text: string, signal: AbortSignal) {
-  if (!text) {
-    throw new Error("There's nothing to read aloud.")
-  }
-  if (text.length > MAX_CHARACTERS) {
-    throw new Error("That's too long to read aloud.")
-  }
-  const response = await fetch('/api/voice/speech', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ input: text }),
-    signal,
-  })
-  await check(response)
-  return response.blob()
-}
+/** Where a run of replies, items `first` to `last`, is read aloud. */
+export const speechUrl = (room: number, first: string, last: string) =>
+  `/api/voice/rooms/${room}/speech?${new URLSearchParams({
+    from: String(entryOf(first)),
+    to: String(entryOf(last)),
+  })}`

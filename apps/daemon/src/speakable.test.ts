@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { speakable } from './speakable'
+import { speakable } from './speakable.ts'
 
 test.each([
   [

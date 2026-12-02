@@ -13,7 +13,8 @@ import { avatarRoutes } from './avatars.ts'
 import { computerLimitRoutes, type ComputerLimit } from './computer-limit.ts'
 import { providerRoutes } from './providers.ts'
 import { updateRoutes, type Updater } from './updates.ts'
-import { voiceRoutes, type VoiceService } from './voice.ts'
+import { voiceRoutes } from './voice.ts'
+import type { VoiceSettings } from './voice-setting.ts'
 
 export type ServeOptions = {
   host: string
@@ -37,8 +38,8 @@ export type ServeOptions = {
   computers?: Pick<ComputerHost, 'summary'>
   /** Updating this installation, from the web UI's settings. */
   updater?: Updater
-  /** What turns speech to text and text to speech, for the web UI. */
-  voice?: VoiceService
+  /** Where speech goes, from the web UI's settings. */
+  voice?: VoiceSettings
   /** Runs before every route, such as the demo's rough network. */
   middleware?: MiddlewareHandler
 }
@@ -155,8 +156,17 @@ export function daemonApp(
     app.route('/api/update', updateRoutes(options.updater))
   }
   if (options.voice) {
+    app.use('/api/voice', ownersOnly)
     app.use('/api/voice/*', ownersOnly)
-    app.route('/api/voice', voiceRoutes(options.voice))
+    app.route(
+      '/api/voice',
+      voiceRoutes({
+        settings: options.voice,
+        ...(options.models && { models: options.models }),
+        workspace,
+        person: OWNER_ID,
+      }),
+    )
   }
   // Every Familiar's computer at once, which the plugin's routes, each
   // Familiar's own, can't give.

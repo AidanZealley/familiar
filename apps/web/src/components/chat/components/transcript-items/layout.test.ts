@@ -39,10 +39,10 @@ describe('replyRuns', () => {
       reply('next', 1, 50),
     ])
     expect([...runs]).toEqual([
-      ['tools', { last: 'answer', time: 20, text: 'Looking.\n\nFound it.' }],
-      ['quiet', { last: 'quiet', time: 30, text: '' }],
-      ['other', { last: 'other', time: 40, text: '' }],
-      ['next', { last: 'next', time: 50, text: '' }],
+      ['tools', { first: 'tools', last: 'answer', time: 20, says: true }],
+      ['quiet', { first: 'quiet', last: 'quiet', time: 30, says: false }],
+      ['other', { first: 'other', last: 'other', time: 40, says: false }],
+      ['next', { first: 'next', last: 'next', time: 50, says: false }],
     ])
   })
 })

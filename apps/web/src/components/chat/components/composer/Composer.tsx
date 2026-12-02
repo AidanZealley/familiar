@@ -71,10 +71,7 @@ export const Composer = ({ room, busy, drafting, input }: ComposerProps) => {
   }
   const { data: voice } = useQuery(voiceQuery)
   const touch = useIsTouch()
-  const { dictation, ...dictate } = useDictation(
-    familiars.map(({ name }) => name),
-    insert,
-  )
+  const { dictation, ...dictate } = useDictation(insert)
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -200,7 +197,7 @@ export const Composer = ({ room, busy, drafting, input }: ComposerProps) => {
           hasAttachments={attachments.length > 0}
           sendable={sendable}
           dictate={
-            voice
+            voice?.ready
               ? {
                   status: dictation.status,
                   onStart: dictate.start,
