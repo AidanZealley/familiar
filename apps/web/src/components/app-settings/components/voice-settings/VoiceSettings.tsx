@@ -1,3 +1,4 @@
+import { cn } from 'cn'
 import { LockSimpleIcon } from '@phosphor-icons/react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -104,6 +105,7 @@ export const VoiceSettings = ({ voice }: VoiceSettingsProps) => {
   const hasToken = setting.server.hasToken
   // In the saved service's card, while it's chosen and on.
   const testHere = (service: VoiceService) =>
+    draft.on &&
     setting.on &&
     draft.service === service &&
     setting.service === service && (
@@ -143,76 +145,78 @@ export const VoiceSettings = ({ voice }: VoiceSettingsProps) => {
           />
         </Field>
 
-        {draft.on && (
-          <section className="flex flex-col gap-2">
-            <h3 id={`${id}-service`} className="text-xs font-medium">
-              Service
-            </h3>
-            <RadioGroup
-              aria-labelledby={`${id}-service`}
-              value={draft.service}
-              onValueChange={(service) =>
-                edit({ service: service as VoiceService })
+        {/* Faded while voice is off, keeping what each service has. */}
+        <section
+          className={cn(
+            'flex flex-col gap-2 transition-opacity',
+            !draft.on && 'opacity-50',
+          )}
+        >
+          <h3 id={`${id}-service`} className="text-xs font-medium">
+            Service
+          </h3>
+          <RadioGroup
+            aria-labelledby={`${id}-service`}
+            value={draft.service}
+            onValueChange={(service) =>
+              edit({ service: service as VoiceService })
+            }
+            disabled={fixed || !draft.on}
+            className="gap-1.5"
+          >
+            <ChoiceCard
+              value="openrouter"
+              title={
+                <>
+                  OpenRouter
+                  {openrouterKey !== undefined && (
+                    <Badge
+                      variant={openrouterKey ? 'secondary' : 'destructive'}
+                    >
+                      {openrouterKey ? 'Key set' : 'No key'}
+                    </Badge>
+                  )}
+                </>
               }
-              disabled={fixed}
-              className="gap-1.5"
+              description={
+                openrouterKey === false ? (
+                  <>
+                    xAI&rsquo;s voice. Add an OpenRouter key in {providersLink}{' '}
+                    to use it.
+                  </>
+                ) : (
+                  <>
+                    xAI&rsquo;s voice, with the OpenRouter key in{' '}
+                    {providersLink}.
+                  </>
+                )
+              }
             >
-              <ChoiceCard
-                value="openrouter"
-                title={
-                  <>
-                    OpenRouter
-                    {openrouterKey !== undefined && (
-                      <Badge
-                        variant={openrouterKey ? 'secondary' : 'destructive'}
-                      >
-                        {openrouterKey ? 'Key set' : 'No key'}
-                      </Badge>
-                    )}
-                  </>
-                }
-                description={
-                  openrouterKey === false ? (
-                    <>
-                      xAI&rsquo;s voice. Add an OpenRouter key in{' '}
-                      {providersLink} to use it.
-                    </>
-                  ) : (
-                    <>
-                      xAI&rsquo;s voice, with the OpenRouter key in{' '}
-                      {providersLink}.
-                    </>
-                  )
-                }
-              >
-                {testHere('openrouter')}
-              </ChoiceCard>
-              <ChoiceCard
-                value="server"
-                title="Your own service"
-                description="Anything with OpenAI’s audio API, such as lipservice or Speaches."
-              >
-                {draft.service === 'server' && (
-                  <>
-                    <ServerFields
-                      id={id}
-                      url={draft.url}
-                      token={draft.token}
-                      tokenSaved={hasToken && !draft.removeToken}
-                      disabled={fixed}
-                      onUrl={(url) => edit({ url })}
-                      onToken={(token) => edit({ token, removeToken: false })}
-                      onRemoveToken={() =>
-                        edit({ token: '', removeToken: true })
-                      }
-                    />
-                    {testHere('server')}
-                  </>
-                )}
-              </ChoiceCard>
-            </RadioGroup>
-          </section>
-        )}
+              {testHere('openrouter')}
+            </ChoiceCard>
+            <ChoiceCard
+              value="server"
+              title="Your own service"
+              description="Anything with OpenAI’s audio API, such as lipservice or Speaches."
+            >
+              {draft.service === 'server' && (
+                <>
+                  <ServerFields
+                    id={id}
+                    url={draft.url}
+                    token={draft.token}
+                    tokenSaved={hasToken && !draft.removeToken}
+                    disabled={fixed || !draft.on}
+                    onUrl={(url) => edit({ url })}
+                    onToken={(token) => edit({ token, removeToken: false })}
+                    onRemoveToken={() => edit({ token: '', removeToken: true })}
+                  />
+                  {testHere('server')}
+                </>
+              )}
+            </ChoiceCard>
+          </RadioGroup>
+        </section>
 
         <FieldError>{save.error?.message}</FieldError>
         <SettingsFooter
