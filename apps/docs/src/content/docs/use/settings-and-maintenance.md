@@ -45,14 +45,14 @@ Familiar reaches OpenAI's models through your ChatGPT sign-in. To use Anthropic,
 
 ### Voice
 
-**Settings › Voice** adds a microphone to the composer, which types what you say, and a speaker beside each reply, which reads it aloud. Choose where speech goes:
+**Settings › Voice** adds a microphone to the composer, which types what you say. Choose where speech goes:
 
 - **OpenRouter** uses the OpenRouter key in **Settings › Providers**, with xAI's speech models.
 - **Your own service** is anything with OpenAI's audio API, such as lipservice or Speaches, at its address, with a token if it asks for one.
 
 **Test** says a sentence and listens to it, so you hear about a wrong key or address before you need it. Your Familiars' names are sent with each recording so they're spelled right.
 
-Recordings, and the replies you choose to hear, go to that service and its providers; Familiar keeps neither. The microphone needs the web app's HTTPS address, or the computer Familiar runs on. `FAMILIAR_VOICE_URL`, with `FAMILIAR_VOICE_TOKEN`, sets your own service from the environment instead, as a development daemon might.
+Recordings go to that service and its providers; Familiar keeps none. The microphone needs the web app's HTTPS address, or the computer Familiar runs on. `FAMILIAR_VOICE_URL`, with `FAMILIAR_VOICE_TOKEN`, sets your own service from the environment instead, as a development daemon might.
 
 ## Your data
 

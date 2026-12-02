@@ -1,4 +1,3 @@
-import { entryOf } from '@familiar-ai/client'
 import { queryOptions } from '@tanstack/react-query'
 import { check } from './http'
 
@@ -19,7 +18,7 @@ export type VoiceState = {
   setting: VoiceSetting
   /** Set by the daemon's environment, so it can't be changed here. */
   fixed: boolean
-  /** Whether dictating and reading aloud work, as far as Familiar can tell. */
+  /** Whether dictating works, as far as Familiar can tell. */
   ready: boolean
   /** Why not, when they don't. */
   problem?: string
@@ -77,10 +76,3 @@ export async function transcribe(recording: Blob, signal: AbortSignal) {
   await check(response)
   return ((await response.json()) as { text: string }).text.trim()
 }
-
-/** Where a run of replies, items `first` to `last`, is read aloud. */
-export const speechUrl = (room: number, first: string, last: string) =>
-  `/api/voice/rooms/${room}/speech?${new URLSearchParams({
-    from: String(entryOf(first)),
-    to: String(entryOf(last)),
-  })}`

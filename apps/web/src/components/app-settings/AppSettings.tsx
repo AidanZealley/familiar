@@ -145,9 +145,8 @@ export const AppSettings = () => {
                     label: 'Voice',
                     icon: MicrophoneIcon,
                     keywords:
-                      'dictation dictate microphone speech read aloud speaker openrouter lipservice',
-                    description:
-                      'Dictating into the composer, and replies read aloud.',
+                      'dictation dictate microphone speech openrouter lipservice',
+                    description: 'Dictating into the composer.',
                     content: (
                       // Keyed by what's saved, so a change from elsewhere reseeds it.
                       <VoiceSettings

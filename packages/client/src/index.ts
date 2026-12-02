@@ -15,7 +15,7 @@ export {
   UploadError,
   type UploadOptions,
 } from './uploads.ts'
-export { entryOf, toRoomTranscript } from './transcript.ts'
+export { toRoomTranscript } from './transcript.ts'
 export type {
   ToolCall,
   Transcript,

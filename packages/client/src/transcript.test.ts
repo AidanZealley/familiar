@@ -7,7 +7,6 @@ import {
   MESSAGE_KIND,
   NOTE_KIND,
   REPLY_KIND,
-  entryOf,
   toRoomTranscript,
 } from './transcript.ts'
 
@@ -79,7 +78,6 @@ test('maps stored room mention spans to the assistant message that contains them
   })
 
   const { items } = toRoomTranscript(viewOf(reply))
-  expect(items.map(({ id }) => entryOf(id))).toEqual([1, 1, 1])
   expect(items[0]).not.toHaveProperty('mentions')
   expect(items.at(-1)).toMatchObject({
     text: 'Here it is\n' + token,
