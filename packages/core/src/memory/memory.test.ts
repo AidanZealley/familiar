@@ -352,6 +352,35 @@ test("recall shows what's on the days a message names apart from other matches",
     })
   exchange('x1', '2026-03-02 09:00', 'I fixed the flat on my mountain bike.', 2)
   exchange('x3', '2026-03-07 09:00', 'Took the road bike in for a service.', 4)
+  exchange('x5', '2026-03-07 10:00', 'Then lunch with Grace.', 6)
+  // An older fact that still holds is no answer for those days.
+  index.setMemory({
+    subjects: [
+      {
+        id: 's1',
+        kind: 'person',
+        name: 'Me',
+        line: '',
+        changed: 0,
+        profiled: 0,
+      },
+    ],
+    next: { subject: 2, note: 2 },
+    months: [],
+  })
+  index.setPage('s1', {
+    profile: '',
+    notes: [
+      {
+        id: 'n1',
+        text: 'Owns a mountain bike and fixes it themselves.',
+        since: '2026-02-01',
+        quote: 'mountain bike',
+        source: 1 as EntryId,
+        saidBy: { id: 'me', name: 'me' },
+      },
+    ],
+  })
   // Out of view, as after a compaction.
   const view = { ...index, viewStart: () => 10 as EntryId } as MemoryView
   const note = recallNote(
@@ -361,8 +390,14 @@ test("recall shows what's on the days a message names apart from other matches",
     { rooms: {} },
     TEST_ZONE,
   )!
-  const [onDays, others] = note.split('Other matches:')
-  expect(onDays).toContain('On or near the days the message names (2026-03-07)')
-  expect(onDays).toContain('road bike')
-  expect(others).toContain('mountain bike')
+  const [matching, rest] = note.split('Also said on those days:')
+  const [also, others] = rest!.split('Other matches:')
+  expect(matching).toContain(
+    'On or near the days the message names (2026-03-07), matching it:',
+  )
+  expect(matching).toContain('road bike')
+  expect(matching).not.toContain('mountain bike')
+  expect(also).toContain('lunch with Grace')
+  expect(others).toContain('I fixed the flat on my mountain bike')
+  expect(others).toContain('Owns a mountain bike')
 })

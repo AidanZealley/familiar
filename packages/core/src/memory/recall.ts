@@ -179,8 +179,11 @@ const daysIn = ({ start, end }: DateRange) =>
  * last June for next June, only costs ranking. When those days are few,
  * everything said on them comes next, matching or not, since "what did I
  * do last Saturday" rarely shares a word with the answer. The note shows
- * what's on those days apart from the rest, so the model can't take a
- * better-known match from another day for it.
+ * them in that order, as three groups: what matches the message on those
+ * days, what else was said on them, and the rest. Days contain a lot, so the
+ * few that match come apart from what merely happened then; and a note
+ * counts as on those days only if it was made then, since an older fact
+ * that still holds is no answer to "what did I do last weekend".
  */
 export function recallNote(
   view: MemoryView,
@@ -197,7 +200,13 @@ export function recallNote(
   const seen = new Set<string>()
   const unseen = (hits: Hit[]) =>
     hits.filter((hit) => !seen.has(idOf(hit)) && seen.add(idOf(hit)))
-  const onDays = new Set<Hit>()
+  /** Where each hit on the days goes in the note; the rest are other matches. */
+  const onDays = new Map<Hit, 'matching' | 'also'>()
+  const madeOnDays = (hit: Hit) =>
+    hit.kind === 'exchange' ||
+    ranges.some(
+      ({ start, end }) => start <= hit.note.since && hit.note.since <= end,
+    )
   const ranked = (options: SearchOptions) => {
     const dated = unseen(
       ranges.length ? view.search(query, { ...options, ranges }) : [],
@@ -208,8 +217,11 @@ export function recallNote(
         ? view.search('', { ...options, ranges })
         : [],
     )
-    for (const hit of [...dated, ...window]) {
-      onDays.add(hit)
+    for (const hit of dated.filter(madeOnDays)) {
+      onDays.set(hit, 'matching')
+    }
+    for (const hit of window) {
+      onDays.set(hit, 'also')
     }
     return {
       hits: [...dated, ...window, ...unseen(view.search(query, options))],
@@ -238,16 +250,35 @@ export function recallNote(
     return null
   }
   const heading = `${RECALL_HEADING}: ${shown(kept.length, total)}, oldest first; use them only if relevant.`
-  const on = kept.filter(({ hit }) => onDays.has(hit))
-  if (!on.length) {
+  const group = (place: 'matching' | 'also' | undefined) =>
+    inTimeOrder(
+      kept.filter(({ hit }) => onDays.get(hit) === place),
+      timeZone,
+    )
+  const matching = group('matching')
+  const also = group('also')
+  if (!matching.length && !also.length) {
     return `${heading}\n${inTimeOrder(kept, timeZone).join('\n')}`
   }
-  const rest = kept.filter(({ hit }) => !onDays.has(hit))
+  const days = ranges.map(dayRange).join(', ')
+  const rest = group(undefined)
   return [
     heading,
-    `On or near the days the message names (${ranges.map(dayRange).join(', ')}):`,
-    ...inTimeOrder(on, timeZone),
-    ...(rest.length ? ['Other matches:', ...inTimeOrder(rest, timeZone)] : []),
+    ...(matching.length
+      ? [
+          `On or near the days the message names (${days}), matching it:`,
+          ...matching,
+        ]
+      : []),
+    ...(also.length
+      ? [
+          matching.length
+            ? 'Also said on those days:'
+            : `Said on or near the days the message names (${days}):`,
+          ...also,
+        ]
+      : []),
+    ...(rest.length ? ['Other matches:', ...rest] : []),
   ].join('\n')
 }
 
