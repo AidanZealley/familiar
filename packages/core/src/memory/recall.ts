@@ -178,7 +178,9 @@ const daysIn = ({ start, end }: DateRange) =>
  * message names comes first, then the rest: a date read wrongly, such as
  * last June for next June, only costs ranking. When those days are few,
  * everything said on them comes next, matching or not, since "what did I
- * do last Saturday" rarely shares a word with the answer.
+ * do last Saturday" rarely shares a word with the answer. The note shows
+ * what's on those days apart from the rest, so the model can't take a
+ * better-known match from another day for it.
  */
 export function recallNote(
   view: MemoryView,
@@ -195,6 +197,7 @@ export function recallNote(
   const seen = new Set<string>()
   const unseen = (hits: Hit[]) =>
     hits.filter((hit) => !seen.has(idOf(hit)) && seen.add(idOf(hit)))
+  const onDays = new Set<Hit>()
   const ranked = (options: SearchOptions) => {
     const dated = unseen(
       ranges.length ? view.search(query, { ...options, ranges }) : [],
@@ -205,6 +208,9 @@ export function recallNote(
         ? view.search('', { ...options, ranges })
         : [],
     )
+    for (const hit of [...dated, ...window]) {
+      onDays.add(hit)
+    }
     return {
       hits: [...dated, ...window, ...unseen(view.search(query, options))],
       window,
@@ -228,10 +234,26 @@ export function recallNote(
     ),
   ]
   const total = notes.hits.length + exchanges.hits.length
-  return kept.length
-    ? `${RECALL_HEADING}: ${shown(kept.length, total)}, oldest first; use them only if relevant.\n${inTimeOrder(kept, timeZone).join('\n')}`
-    : null
+  if (!kept.length) {
+    return null
+  }
+  const heading = `${RECALL_HEADING}: ${shown(kept.length, total)}, oldest first; use them only if relevant.`
+  const on = kept.filter(({ hit }) => onDays.has(hit))
+  if (!on.length) {
+    return `${heading}\n${inTimeOrder(kept, timeZone).join('\n')}`
+  }
+  const rest = kept.filter(({ hit }) => !onDays.has(hit))
+  return [
+    heading,
+    `On or near the days the message names (${ranges.map(dayRange).join(', ')}):`,
+    ...inTimeOrder(on, timeZone),
+    ...(rest.length ? ['Other matches:', ...inTimeOrder(rest, timeZone)] : []),
+  ].join('\n')
 }
+
+/** `2023-03-18`, or `2023-03-18 to 2023-03-19`. */
+const dayRange = ({ start, end }: DateRange) =>
+  start === end ? start : `${start} to ${end}`
 
 /** How many of the matches are shown, so a partial list is never taken for all of them. */
 const shown = (kept: number, total: number) =>

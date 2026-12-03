@@ -11,8 +11,8 @@ import { applyFiling, type FileArgs } from './filing/apply.ts'
 import type { BatchMessage } from './filing/batch.ts'
 import type { JournalState, MemoryState, PageState } from './store.ts'
 import { datesIn } from './dates.ts'
-import { createMemoryIndex } from './view.ts'
-import { recallIn, withoutRecall } from './recall.ts'
+import { createMemoryIndex, type MemoryView } from './view.ts'
+import { recallIn, recallNote, withoutRecall } from './recall.ts'
 import { onlyFamiliar, storageWith, withHarness } from './testing.ts'
 import { keyOf, Memory, Pages } from './store.ts'
 import { textOf } from '../conversation/message.ts'
@@ -338,4 +338,31 @@ test('days counted back from today become the days they name, give or take', () 
   expect(days('yesterday')).toEqual(['2023-03-08..2023-03-08'])
   expect(days('last month')).toEqual(['2023-02-01..2023-02-28'])
   expect(days('I may go in a few days')).toEqual([])
+})
+
+test("recall shows what's on the days a message names apart from other matches", () => {
+  const index = createMemoryIndex(TEST_ZONE)
+  const exchange = (id: string, when: string, input: string, last: number) =>
+    index.addExchange({
+      id,
+      at: timeAt(when),
+      text: input,
+      input,
+      last: last as EntryId,
+    })
+  exchange('x1', '2026-03-02 09:00', 'I fixed the flat on my mountain bike.', 2)
+  exchange('x3', '2026-03-07 09:00', 'Took the road bike in for a service.', 4)
+  // Out of view, as after a compaction.
+  const view = { ...index, viewStart: () => 10 as EntryId } as MemoryView
+  const note = recallNote(
+    view,
+    'Which bike did I fix last Saturday?',
+    timeAt('2026-03-10 09:00'),
+    { rooms: {} },
+    TEST_ZONE,
+  )!
+  const [onDays, others] = note.split('Other matches:')
+  expect(onDays).toContain('On or near the days the message names (2026-03-07)')
+  expect(onDays).toContain('road bike')
+  expect(others).toContain('mountain bike')
 })
