@@ -1,6 +1,6 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
   ensureDataset,
@@ -39,6 +39,9 @@ const { values } = parseArgs({
     reask: { type: 'string' },
     rejudge: { type: 'string' },
     fresh: { type: 'boolean', default: false },
+    // Only the set's questions listed in this file, by ID: a cheap rerun of
+    // the ones that matter, such as the failures.
+    questions: { type: 'string' },
   },
 })
 const whole = (name: string, text: string) => {
@@ -71,7 +74,16 @@ try {
 }
 
 const entries = await readDataset(await ensureDataset(undefined, console.log))
-const ids = idsOf(set, readSets(entries), entries)
+const inSet = idsOf(set, readSets(entries), entries)
+const listed = values.questions
+  ? readFileSync(values.questions, 'utf8').split(/\s+/).filter(Boolean)
+  : undefined
+const outside = listed?.filter((id) => !inSet.includes(id)) ?? []
+if (outside.length) {
+  console.error(`Not in the ${set} set: ${outside.join(', ')}.`)
+  process.exit(1)
+}
+const ids = listed ? inSet.filter((id) => listed.includes(id)) : inSet
 const byId = new Map(entries.map((entry) => [entry.question_id, entry]))
 
 const runDirectory = (name: string) => join(evalDirectory(), 'longmem', name)
@@ -175,15 +187,21 @@ try {
       `  ${'total'.padEnd(8)}${count(summary.tokens.total.total).padStart(14)}; this command used ${count(outcome.used)} in ${((Date.now() - started) / 60_000).toFixed(1)} min.`,
     )
     console.log(
-      `\nSaved ${saveResult('longmem', {
-        set,
-        haystack,
-        models: access.names,
-        contextBudget: CONTEXT_BUDGET,
-        code: codeHash(),
-        summary,
-        outcomes: records,
-      })}`,
+      `\nSaved ${saveResult(
+        values.questions
+          ? `longmem-${basename(values.questions, extname(values.questions))}`
+          : 'longmem',
+        {
+          set,
+          ...(values.questions && { questions: ids.length }),
+          haystack,
+          models: access.names,
+          contextBudget: CONTEXT_BUDGET,
+          code: codeHash(),
+          summary,
+          outcomes: records,
+        },
+      )}`,
     )
   }
 } catch (error) {
