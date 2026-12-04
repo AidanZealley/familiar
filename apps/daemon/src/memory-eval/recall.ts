@@ -22,6 +22,9 @@ const DAY = 24 * HOUR
 export const PADDING_YEARS = [0, 1, 5, 10] as const
 const EXCHANGES_PER_DAY = 10
 
+/** An exchange's text when the person said it all. */
+const said = (text: string) => ({ text, input: text })
+
 /** One exchange per scenario day that has text, as the person said it. */
 export const scenarioExchanges = (scenario: Scenario): Exchange[] =>
   scenario.days
@@ -30,6 +33,7 @@ export const scenarioExchanges = (scenario: Scenario): Exchange[] =>
       id: `x${index + 1}`,
       at: noonOf(day.date),
       text: day.text!,
+      input: day.text!,
       last: (index + 1) as EntryId,
     }))
 
@@ -124,8 +128,8 @@ export function fillerExchanges(
         id: `x${firstId + exchanges.length}`,
         at:
           start + day * DAY + index * Math.min(HOUR, Math.floor(DAY / perDay)),
-        text: pick(templates)(picks),
         last: (firstId + exchanges.length) as EntryId,
+        ...said(pick(templates)(picks)),
       })
     }
   }

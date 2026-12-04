@@ -10,8 +10,9 @@ import { fakeClock, testHost, TEST_ZONE, timeAt } from '../testing.ts'
 import { applyFiling, type FileArgs } from './filing/apply.ts'
 import type { BatchMessage } from './filing/batch.ts'
 import type { JournalState, MemoryState, PageState } from './store.ts'
-import { createMemoryIndex } from './view.ts'
-import { recallIn, withoutRecall } from './recall.ts'
+import { datesIn } from './dates.ts'
+import { createMemoryIndex, type MemoryView } from './view.ts'
+import { recallIn, recallNote, withoutRecall } from './recall.ts'
 import { onlyFamiliar, storageWith, withHarness } from './testing.ts'
 import { keyOf, Memory, Pages } from './store.ts'
 import { textOf } from '../conversation/message.ts'
@@ -209,12 +210,14 @@ test('search finds an exchange by its journal lines and their days, and a note b
     id: 'x1',
     at,
     text: 'Had a great time at the weekend.',
+    input: 'Had a great time at the weekend.',
     last: 2 as EntryId,
   })
   index.addExchange({
     id: 'x3',
     at,
     text: 'Lunch was fine.',
+    input: 'Lunch was fine.',
     last: 4 as EntryId,
   })
   index.setMonth('2026-03', {
@@ -316,4 +319,85 @@ test("a run's requests repeat its recall note on the input, so each extends the 
   expect(earlier.slice(0, -1).map(recallIn)).not.toContain(
     expect.stringContaining('Grace lives in Leeds.'),
   )
+})
+
+test('days counted back from today become the days they name, give or take', () => {
+  // A Thursday.
+  const today = '2023-03-09'
+  const days = (text: string) =>
+    datesIn(text, today).map(({ start, end }) => `${start}..${end}`)
+  expect(days('What did I buy 10 days ago?')).toEqual([
+    '2023-02-26..2023-02-28',
+  ])
+  expect(days('the event two weeks ago')).toEqual(['2023-02-20..2023-02-26'])
+  expect(days('jewelry last Saturday')).toEqual(['2023-03-04..2023-03-04'])
+  expect(days('the past weekend')).toEqual([
+    '2023-03-05..2023-03-05',
+    '2023-03-04..2023-03-04',
+  ])
+  expect(days('yesterday')).toEqual(['2023-03-08..2023-03-08'])
+  expect(days('last month')).toEqual(['2023-02-01..2023-02-28'])
+  expect(days('I may go in a few days')).toEqual([])
+})
+
+test("recall shows what's on the days a message names apart from other matches", () => {
+  const index = createMemoryIndex(TEST_ZONE)
+  const exchange = (id: string, when: string, input: string, last: number) =>
+    index.addExchange({
+      id,
+      at: timeAt(when),
+      text: input,
+      input,
+      last: last as EntryId,
+    })
+  exchange('x1', '2026-03-02 09:00', 'I fixed the flat on my mountain bike.', 2)
+  exchange('x3', '2026-03-07 09:00', 'Took the road bike in for a service.', 4)
+  exchange('x5', '2026-03-07 10:00', 'Then lunch with Grace.', 6)
+  // An older fact that still holds is no answer for those days.
+  index.setMemory({
+    subjects: [
+      {
+        id: 's1',
+        kind: 'person',
+        name: 'Me',
+        line: '',
+        changed: 0,
+        profiled: 0,
+      },
+    ],
+    next: { subject: 2, note: 2 },
+    months: [],
+  })
+  index.setPage('s1', {
+    profile: '',
+    notes: [
+      {
+        id: 'n1',
+        text: 'Owns a mountain bike and fixes it themselves.',
+        since: '2026-02-01',
+        quote: 'mountain bike',
+        source: 1 as EntryId,
+        saidBy: { id: 'me', name: 'me' },
+      },
+    ],
+  })
+  // Out of view, as after a compaction.
+  const view = { ...index, viewStart: () => 10 as EntryId } as MemoryView
+  const note = recallNote(
+    view,
+    'Which bike did I fix last Saturday?',
+    timeAt('2026-03-10 09:00'),
+    { rooms: {} },
+    TEST_ZONE,
+  )!
+  const [matching, rest] = note.split('Also said on those days:')
+  const [also, others] = rest!.split('Other matches:')
+  expect(matching).toContain(
+    'On or near the days the message names (2026-03-07), matching it:',
+  )
+  expect(matching).toContain('road bike')
+  expect(matching).not.toContain('mountain bike')
+  expect(also).toContain('lunch with Grace')
+  expect(others).toContain('I fixed the flat on my mountain bike')
+  expect(others).toContain('Owns a mountain bike')
 })
