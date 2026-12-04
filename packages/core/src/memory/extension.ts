@@ -1,4 +1,4 @@
-import type { Message } from '@earendil-works/pi-ai'
+import type { UserMessage } from '@earendil-works/pi-ai'
 import {
   defineExtension,
   GenerationTask,
@@ -8,6 +8,7 @@ import {
 } from '@earendil-works/pi-durable'
 import { textOf } from '../conversation/message.ts'
 import { familiarOf, type FamiliarId } from '../workspace/familiars.ts'
+import { withRecall } from './recall.ts'
 import { renderSection } from './section.ts'
 import { createMemoryTools } from './tools.ts'
 import type { ViewOf } from './view.ts'
@@ -53,16 +54,21 @@ export const createMemoryExtension = (options: MemoryExtensionOptions) =>
     ],
     hooks: [
       hook(GenerationTask, {
-        // Recalled evidence goes after everything else, for this request
-        // only, so the prompt and every earlier message stay byte for byte
-        // the same and the provider's prompt cache holds.
+        // Recalled evidence rides on the latest message, the input the run
+        // answers, for this run's requests only. Every request of the run
+        // then repeats it byte for byte up to its newest tool result, where
+        // a provider like OpenAI writes its one cache entry, so the next
+        // request reuses all of it. The transcript never holds the note.
         beforeRequest: async ({ messages }, api, context) => {
-          const latest = messages.findLast((message) => message.role === 'user')
+          const index = messages.findLastIndex(
+            (message) => message.role === 'user',
+          )
           const familiar = await familiarOf(api, api.conversationId, context)
           // Only the Familiar's chat: memory's own calls are never shown more.
-          if (!latest || familiar !== api.conversationId) {
+          if (index === -1 || familiar !== api.conversationId) {
             return
           }
+          const latest = messages[index] as UserMessage
           // Searched once per run and memoised, so a retried or follow-up
           // request shows exactly what the first one did.
           let recalled = await api.memo<{ note: string | null }>(
@@ -79,12 +85,9 @@ export const createMemoryExtension = (options: MemoryExtensionOptions) =>
           if (recalled.note === null) {
             return
           }
-          const note: Message = {
-            role: 'user',
-            content: recalled.note,
-            timestamp: messages.at(-1)!.timestamp,
+          return {
+            messages: messages.with(index, withRecall(latest, recalled.note)),
           }
-          return { messages: [...messages, note] }
         },
       }),
     ],

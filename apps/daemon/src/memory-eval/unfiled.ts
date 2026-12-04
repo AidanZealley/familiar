@@ -10,8 +10,9 @@ import type { Author, WorkspaceOptions } from '@familiar-ai/core'
 import { openDaemonWorkspace } from '../workspace.ts'
 import {
   nextNight,
-  RECALL_HEADING,
+  recallIn,
   replyTo,
+  withoutRecall,
   type FamiliarId,
   type FilingState,
 } from '@familiar-ai/core/diagnostics'
@@ -272,14 +273,12 @@ export async function runUnfiledEval(
     if (!request) {
       throw new Error(`No request for ${question.id}.`)
     }
-    const last = request.messages.at(-1)
-    const note =
-      last?.role === 'user' && textOf(last).startsWith(RECALL_HEADING)
-        ? textOf(last)
-        : null
+    const latest = request.messages.findLast(
+      (message) => message.role === 'user',
+    )
+    const note = latest ? recallIn(latest) : null
     const view = request.messages
-      .slice(0, note === null ? undefined : -1)
-      .map(textOf)
+      .map((message) => textOf(withoutRecall(message)))
       .join('\n')
       .toLowerCase()
     noteTokens.push(note === null ? 0 : estimateTextTokens(note))

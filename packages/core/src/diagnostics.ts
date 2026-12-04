@@ -37,5 +37,10 @@ export {
   Familiars,
   type FamiliarId,
 } from './workspace/familiars.ts'
-export { RECALL_HEADING, recallNote } from './memory/recall.ts'
+export {
+  RECALL_HEADING,
+  recallIn,
+  recallNote,
+  withoutRecall,
+} from './memory/recall.ts'
 export { replyTo } from './rooms/reply.ts'
