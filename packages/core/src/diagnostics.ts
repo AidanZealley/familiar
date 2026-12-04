@@ -38,6 +38,7 @@ export {
   type FamiliarId,
 } from './workspace/familiars.ts'
 export {
+  RECALL,
   RECALL_HEADING,
   recallIn,
   recallNote,

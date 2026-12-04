@@ -28,6 +28,7 @@ import {
   type Author,
 } from '../conversation/message.ts'
 import type { PostScheduled } from '../schedules/task.ts'
+import type { Recall } from '../memory/index.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import { watchActivity, type RoomActivity } from './activity.ts'
 import {
@@ -246,9 +247,11 @@ export function createRooms(
     files?: FileStore
     now: () => number
     images: ImagesApi
+    /** Each Familiar's automatic recall, delivered with its turns' inputs. */
+    recallFor: (familiar: FamiliarId) => Promise<Recall>
   },
 ) {
-  const turn = createTurnTask(harness, options.timeZone)
+  const turn = createTurnTask(harness, options.timeZone, options.recallFor)
   const answer = createAnswer(harness, turn, options.images)
 
   const postScheduled: PostScheduled = async (tx, room, entry, requestId) =>

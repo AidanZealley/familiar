@@ -3,13 +3,9 @@ import type {
   ConversationId,
   EntryId,
   EntryRecord,
-  GenerationCheckpoint,
-  TaskId,
-  Tx,
 } from '@earendil-works/pi-durable'
 import { FILE_LIMITS, type FileId, type FileRef } from '../files/types.ts'
 import { IMAGE_LIMITS, isImageId, type ImageId } from '../images/types.ts'
-import { entriesOf } from '../pi/entries.ts'
 
 /** The entry kind people's messages are stored as. */
 export const MESSAGE_KIND = 'familiar.message'
@@ -303,48 +299,6 @@ export const readMessage = (
         text: match[3],
       }
     : undefined
-}
-
-/**
- * The input a generation request answers, read from its entry so the words
- * are exactly as sent, without the room's context or the model copy's
- * header. Undefined outside a request, or for an input `saidBy` doesn't
- * read, such as memory's.
- */
-export async function answeredInput(tx: Tx, taskId: TaskId) {
-  const task = await tx.task(taskId)
-  const checkpoint = task?.state.checkpoint as GenerationCheckpoint | undefined
-
-  if (!task || checkpoint?.phase !== 'request') {
-    return undefined
-  }
-
-  // Where the request's view starts, once a compaction's summary says so.
-  let head: EntryId | undefined
-
-  // Newest first, from the last entry the request includes.
-  for await (const entry of entriesOf(tx, {
-    conversationId: task.conversationId,
-    maxEntryId: checkpoint.cutoff,
-  })) {
-    // A summary is stored after the entries it kept, but the model reads it
-    // first, and nothing before those.
-    if (entry.head) {
-      head ??= entry.head
-      continue
-    }
-
-    if (head !== undefined && entry.id < head) {
-      return undefined
-    }
-
-    if (entry.model?.some((message) => message.role === 'user')) {
-      const said = saidBy(entry)
-      return said?.role === 'assistant' ? undefined : said
-    }
-  }
-
-  return undefined
 }
 
 /**

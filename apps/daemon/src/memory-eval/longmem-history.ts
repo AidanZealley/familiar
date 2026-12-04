@@ -9,7 +9,11 @@ import {
 } from '@earendil-works/pi-durable'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import type { Author, FamiliarId } from '@familiar-ai/core'
-import { formatMessage, MESSAGE_KIND } from '@familiar-ai/core/diagnostics'
+import {
+  formatMessage,
+  MESSAGE_KIND,
+  RECALL,
+} from '@familiar-ai/core/diagnostics'
 import { createModels } from '@familiar-ai/core/models'
 import { fauxAssistantMessage } from '@familiar-ai/core/models/faux'
 import { scriptedModels } from '@familiar-ai/core/models/scripted'
@@ -26,18 +30,23 @@ import type { Question } from './longmem-data.ts'
 
 export const USER: Author = { id: 'user', name: 'User' }
 
-/** Tokens each request may send once a real chat is asked the question. */
-export const CONTEXT_BUDGET = 12_000
+/**
+ * Tokens of the end of the history the model still sees, as it would after
+ * compaction. Without a marker the first request would compact the whole
+ * haystack on the reply model.
+ */
+const KEEP_TOKENS = 4_000
+
+/**
+ * Tokens each request may send once a real chat is asked the question:
+ * three times what compaction keeps, as Pi keeps a third, and room for the
+ * question's recall note, which the transcript keeps with it.
+ */
+export const CONTEXT_BUDGET =
+  KEEP_TOKENS * 3 + RECALL.notes.tokens + RECALL.exchanges.tokens
 
 /** A user's messages in one session this far apart. */
 const TURN_GAP = 60 * 1000
-
-/**
- * Tokens of the end of the history the model still sees, as it would after
- * compaction. A third of the budget, as Pi keeps it. Without a marker the
- * first request would compact the whole haystack on the reply model.
- */
-const KEEP_TOKENS = CONTEXT_BUDGET / 3
 
 /** What compaction says: the history is in memory, not in this summary. */
 const SUMMARY =

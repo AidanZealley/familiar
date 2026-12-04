@@ -1,6 +1,5 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
-import type { Harness } from '@earendil-works/pi-durable'
-import { answeredInput } from '../conversation/message.ts'
+import type { Harness, Tx } from '@earendil-works/pi-durable'
 import { Rooms } from '../rooms/rooms.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import { memoryApi } from './api.ts'
@@ -30,6 +29,12 @@ export type MemoryOptions = FilingOptions & {
  * they are. Nothing runs before the Harness resumes, so it can open before
  * they're installed.
  */
+/**
+ * Automatic recall for one Familiar: the note of what its memory holds on
+ * `query`, or null, read in the commit `tx` before any of its writes.
+ */
+export type Recall = (tx: Tx, query: string) => Promise<string | null>
+
 export function createMemory(harness: Harness, options: MemoryOptions) {
   const context = BACKGROUND_CONTEXT
   // In this process for as long as the workspace runs, following its commits.
@@ -38,13 +43,18 @@ export function createMemory(harness: Harness, options: MemoryOptions) {
   const extension = createMemoryExtension({
     viewOf,
     timeZone: options.timeZone,
-    recall: async (familiar, model, request) => {
+  })
+
+  return {
+    extensions: [extension, filing.extension],
+    /**
+     * `familiar`'s automatic recall, once its memory has loaded. Call it
+     * outside a commit; the recall it gives reads in one.
+     */
+    recallFor: async (familiar: FamiliarId): Promise<Recall> => {
       const view = viewOf(familiar)
       await view.ready()
-      return harness.commit(async (tx) => {
-        // The input's own words, as sent, so the model copy's header and the
-        // room's context, which the next turn may show again, match nothing.
-        const query = (await answeredInput(tx, request))?.text ?? model
+      return async (tx, query) => {
         await view.catchUp(tx)
         return recallNote(
           view,
@@ -53,12 +63,8 @@ export function createMemory(harness: Harness, options: MemoryOptions) {
           await tx.doc(Rooms),
           options.timeZone,
         )
-      }, context)
+      }
     },
-  })
-
-  return {
-    extensions: [extension, filing.extension],
     /** Starts `familiar`'s filing and returns its memory. */
     open: async (familiar: FamiliarId) => {
       await harness.commit(async (tx) => {

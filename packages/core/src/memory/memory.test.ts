@@ -271,7 +271,7 @@ test('search finds an exchange by its journal lines and their days, and a note b
   expect(ids('where does Grace live')).toEqual(['n1'])
 })
 
-test("a run's requests repeat its recall note on the input, so each extends the last, and the transcript never keeps it", async () => {
+test('recall is delivered with its message and kept, so every request extends the last, from turn to turn', async () => {
   const storage = await storageWith(['Grace', "aidan's sister"])
   await withHarness(storage, (harness) =>
     harness.commit(async (tx) => {
@@ -302,23 +302,20 @@ test("a run's requests repeat its recall note on the input, so each extends the 
   })
 
   await host.say('Where does Grace live?')
-  const [first, second] = requests
-  const input = first.messages.at(-1)!
+  const input = requests[0]!.messages.at(-1)!
   expect(recallIn(input)).toContain('Grace lives in Leeds.')
   expect(textOf(withoutRecall(input))).toContain('Where does Grace live?')
-  // Byte for byte, so a provider's cache entry at the first's end serves the second.
-  expect(JSON.stringify(second.messages.slice(0, first.messages.length))).toBe(
-    JSON.stringify(first.messages),
-  )
-  expect(second.messages.length).toBeGreaterThan(first.messages.length)
 
   await host.say('Thanks.')
-  const earlier = requests
-    .at(-1)!
-    .messages.filter((message) => message.role === 'user')
-  expect(earlier.slice(0, -1).map(recallIn)).not.toContain(
-    expect.stringContaining('Grace lives in Leeds.'),
-  )
+  // Byte for byte, so a provider's cache entry at each one's end serves the next.
+  for (const [earlier, later] of requests
+    .slice(1)
+    .map((r, i) => [requests[i]!, r])) {
+    expect(
+      JSON.stringify(later!.messages.slice(0, earlier!.messages.length)),
+    ).toBe(JSON.stringify(earlier!.messages))
+  }
+  expect(requests).toHaveLength(3)
 })
 
 test('days counted back from today become the days they name, give or take', () => {

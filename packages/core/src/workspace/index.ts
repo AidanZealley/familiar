@@ -463,8 +463,15 @@ export async function openWorkspace(
       options.images,
       options.now ?? Date.now,
     )
+    const memory = createMemory(harness, {
+      now: options.now ?? Date.now,
+      memoryModelOf: settings.memoryOf,
+      timeZone: options.timeZone,
+    })
+
     const rooms = createRooms(harness, {
       images,
+      recallFor: memory.recallFor,
       allowTools: options.allowRoomTools,
       files: options.files,
       timeZone: options.timeZone,
@@ -481,12 +488,6 @@ export async function openWorkspace(
       registry: () => registry.snapshot(),
       notify: options.notify,
       now: options.now,
-    })
-
-    const memory = createMemory(harness, {
-      now: options.now ?? Date.now,
-      memoryModelOf: settings.memoryOf,
-      timeZone: options.timeZone,
     })
 
     const plugins = createPlugins({
