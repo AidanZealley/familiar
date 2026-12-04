@@ -21,6 +21,7 @@ import {
   type ScheduledData,
 } from '../conversation/message.ts'
 import { imageReference } from '../images/extension.ts'
+import type { Recall } from '../memory/index.ts'
 import type { ImageRef } from '../images/types.ts'
 import { scheduledInput } from '../schedules/task.ts'
 import { Familiars, type FamiliarId } from '../workspace/familiars.ts'
@@ -62,6 +63,12 @@ type TurnStep =
       /** A message's images, which its chat entry only counts. */
       images?: ImageRef[]
       mentionHint?: string
+      /**
+       * What the Familiar's memory recalled for it, delivered as its last
+       * part. The transcript keeps it, so each request extends the last and
+       * the provider's prompt cache holds from turn to turn.
+       */
+      recalled?: string
     }
   /** Waits for the chat to settle it, then notes it if it went unanswered. */
   | { phase: 'answer'; name: string; submission: SubmissionId }
@@ -97,14 +104,15 @@ const inputRequest = ({ room, cause, familiar, retries }: TurnInput) =>
 
 /**
  * The room entry `cause` as its turn's input, with `where` it came from and
- * what it was shown first. `names` gives Familiars' names now.
+ * what it was shown first, and the words memory recalls for. `names` gives
+ * Familiars' names now.
  */
 type PrepareInput = (
   cause: EntryRecord,
   where: Required<InRoom>,
   names: (familiar: FamiliarId) => string,
   timeZone: string,
-) => { input: string; entry: ChatInput; images?: ImageRef[] }
+) => { input: string; entry: ChatInput; query: string; images?: ImageRef[] }
 
 const deliveryHandlers = new Map<string, PrepareInput>([
   [
@@ -114,6 +122,7 @@ const deliveryHandlers = new Map<string, PrepareInput>([
         cause.data as RoomScheduledData
       return {
         input: scheduledInput(cause.data as RoomScheduledData, timeZone),
+        query: prompt,
         entry: {
           kind: SCHEDULED_KIND,
           data: {
@@ -135,6 +144,7 @@ const deliveryHandlers = new Map<string, PrepareInput>([
       const text = replyText(reply)
       return {
         input: formatRelay(name, text),
+        query: text,
         entry: {
           kind: RELAY_KIND,
           data: { familiar: reply.familiar, name, text, ...where },
@@ -149,6 +159,7 @@ const deliveryHandlers = new Map<string, PrepareInput>([
         cause.data as RoomMessageData
       return {
         input: formatMessage({ author, note, text: withFiles(text, files) }),
+        query: text,
         entry: {
           kind: MESSAGE_KIND,
           data: {
@@ -189,7 +200,11 @@ function dmPerson(room: Room, cause: EntryRecord) {
     : undefined
 }
 
-export function createTurnTask(harness: Harness, timeZone: string) {
+export function createTurnTask(
+  harness: Harness,
+  timeZone: string,
+  recallFor: (familiar: FamiliarId) => Promise<Recall>,
+) {
   /**
    * Ends a turn whose input `settled`, in the commit `tx`: an answered one
    * with its answer, as the run's end posts its reply; one that went
@@ -292,8 +307,9 @@ export function createTurnTask(harness: Harness, timeZone: string) {
     version: 2,
     initial: () => ({ phase: 'prepare' }),
     phases: {
-      prepare: (task, runtime, context) =>
-        runtime.commit(async (tx) => {
+      prepare: async (task, runtime, context) => {
+        const recall = await recallFor(task.input.familiar)
+        return runtime.commit(async (tx) => {
           const { room, familiar, cause, addressed } = task.input
           const record = (await tx.doc(Rooms)).rooms[room]
           const entry = await tx.entry(cause)
@@ -327,6 +343,13 @@ export function createTurnTask(harness: Harness, timeZone: string) {
             replying.map((other) => familiars[other].name),
           )
           const name = familiars[familiar].name
+          const { query, ...delivered } = chatInput(
+            entry,
+            { room, entry: cause, context: shown, addressed },
+            (id) => familiars[id]?.name ?? 'another assistant',
+            timeZone,
+          )
+          const recalled = await recall(tx, query)
           return {
             status: 'running',
             checkpoint: {
@@ -335,19 +358,16 @@ export function createTurnTask(harness: Harness, timeZone: string) {
               ...(tokens.length && {
                 mentionHint: `To address another Familiar in your reply, use its exact mention: ${tokens.join(', ')}.`,
               }),
-              ...chatInput(
-                entry,
-                { room, entry: cause, context: shown, addressed },
-                (id) => familiars[id]?.name ?? 'another assistant',
-                timeZone,
-              ),
+              ...delivered,
+              ...(recalled !== null && { recalled }),
             },
           }
-        }, context),
+        }, context)
+      },
 
       deliver: async (task, runtime, context) => {
         const { familiar } = task.input
-        const { name, input, entry, images, mentionHint } =
+        const { name, input, entry, images, mentionHint, recalled } =
           task.state.checkpoint
         const chat = await runtime.conversation(familiar, context)
         if (!chat) {
@@ -370,6 +390,7 @@ export function createTurnTask(harness: Harness, timeZone: string) {
               { type: 'text', text: input },
               // By reference: the images extension swaps in their bytes.
               ...(images ?? []).map(imageReference),
+              ...(recalled ? [{ type: 'text' as const, text: recalled }] : []),
             ],
             requestId: inputRequest(task.input),
             entry: entry as InputEntry,

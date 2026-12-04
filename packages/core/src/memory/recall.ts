@@ -1,4 +1,4 @@
-import type { Message, TextContent, UserMessage } from '@earendil-works/pi-ai'
+import type { Message, TextContent } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import type { RoomRegistry } from '../rooms/rooms.ts'
 import { localDay, localMinute } from '../time.ts'
@@ -9,29 +9,15 @@ import type { Hit, MemoryView, SearchOptions } from './view.ts'
 
 /**
  * What search finds, as the model is shown it: evidence with its date, who
- * said it and where, in time order. Automatic recall adds it to the latest
- * message; the `recall` tool returns it.
+ * said it and where, in time order. Automatic recall delivers it with each
+ * room message, as the input's last part; the `recall` tool returns it.
  */
 
-/** How automatic recall's note, the latest message's last part, starts. */
-export const RECALL_HEADING = 'Recalled from memory for the latest message'
+/** How automatic recall's note, its input's last part, starts. */
+export const RECALL_HEADING = 'Recalled from memory for this message'
 
 const isRecall = (part: { type: string }) =>
   part.type === 'text' && (part as TextContent).text.startsWith(RECALL_HEADING)
-
-/**
- * The user message `message` with recall's `note` as its own last part,
- * after the person's words.
- */
-export const withRecall = (message: UserMessage, note: string): Message => ({
-  ...message,
-  content: [
-    ...(typeof message.content === 'string'
-      ? [{ type: 'text' as const, text: message.content }]
-      : message.content),
-    { type: 'text', text: note },
-  ],
-})
 
 /** The recall note `message` carries, or null. */
 export const recallIn = (message: Message) =>
@@ -40,7 +26,7 @@ export const recallIn = (message: Message) =>
       null)
     : null
 
-/** `message` as the transcript holds it, without a recall note. */
+/** `message` without its recall note. */
 export const withoutRecall = (message: Message): Message =>
   recallIn(message) === null
     ? message
@@ -172,7 +158,7 @@ const daysIn = ({ start, end }: DateRange) =>
   (Date.parse(end) - Date.parse(start)) / (24 * 60 * 60 * 1000) + 1
 
 /**
- * Automatic recall's note for the latest message, or null when nothing
+ * Automatic recall's note for a message, or null when nothing
  * matched: the best notes, and the best exchanges compaction took out of the
  * model's view, each within its own budget. What falls on the days the
  * message names comes first, then the rest: a date read wrongly, such as
