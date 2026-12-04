@@ -1,4 +1,4 @@
-import type { Message } from '@earendil-works/pi-ai'
+import type { Message, ToolCall } from '@earendil-works/pi-ai'
 import {
   MessageError,
   RoomError,
@@ -16,14 +16,18 @@ import { speakable } from './speakable.ts'
  * Spoken turns with a Familiar, mounted at `/voice/turns`, for voice devices
  * such as Home Assistant's: a person's words go to their DM with the
  * Familiar, and its reply comes back as text to read aloud while it's
- * written. Nothing is kept here: the DM holds the exchange, and a request
+ * written, a sentence at a time, with a line for each tool it uses. Nothing is kept here: the DM holds the exchange, and a request
  * only reads it after posting, so a caller that hangs up loses only the
  * speech. The reply still lands in the DM.
  */
 
-/** One line of a turn's NDJSON response. */
+/**
+ * One line of a turn's NDJSON response: a sentence to say, a tool the
+ * Familiar is calling after what it has said so far, or how the turn ended.
+ */
 export type VoiceLine =
   | { type: 'say'; text: string }
+  | { type: 'tool'; id: string; name: string }
   | { type: 'done'; outcome: 'answered' | 'failed' | 'stopped' | 'question' }
 
 export type VoiceTurnOptions = {
@@ -38,7 +42,8 @@ const LOCATION_LENGTH = 100
 /** What a Familiar is told with spoken words, from where they were said. */
 export const spokenNote = (location?: string) =>
   `Spoken aloud to a voice device${location ? ` in ${location}` : ''}. ` +
-  'Your reply will be read aloud, so keep it brief and plain.'
+  'Your reply will be read aloud, so keep it brief and plain. ' +
+  'Before using a tool, say in a few words what you are doing.'
 
 export function voiceTurnRoutes({ workspace, person }: VoiceTurnOptions) {
   return new Hono().post(
@@ -125,9 +130,9 @@ function reading(
     encoder.encode(`${JSON.stringify(value)}\n`)
   return new ReadableStream<Uint8Array>({
     async start(controller) {
-      const say = (text: string) =>
-        controller.enqueue(line({ type: 'say', text }))
-      const speech = createSpeech(say)
+      const send = (value: VoiceLine) => controller.enqueue(line(value))
+      const say = (text: string) => send({ type: 'say', text })
+      const speech = createSpeech(send)
 
       // How the turn ended, said aloud; the done line's outcome.
       const end = (
@@ -144,9 +149,9 @@ function reading(
         // A Familiar that stayed quiet says nothing.
         if (ending === undefined || ending.outcome === 'answered') {
           speech.finish(
-            (ending?.messages ?? [])
-              .filter((message) => message.role === 'assistant')
-              .map(wordsOf),
+            (ending?.messages ?? []).filter(
+              (message) => message.role === 'assistant',
+            ),
           )
           return 'answered'
         }
@@ -177,8 +182,7 @@ function reading(
         if (turn.questions?.length) {
           ask()
         }
-        const message = turn.generation?.message as Message | undefined
-        speech.hear(turn.round, message ? wordsOf(message) : '')
+        speech.hear(turn.round, turn.generation?.message as Message | undefined)
       }
 
       let ending: Ending
@@ -211,46 +215,84 @@ const wordsOf = (message: Message) =>
         .flatMap((part) => (part.type === 'text' ? [part.text] : []))
         .join('\n')
 
+/** A message's tool calls, as far as they're written. */
+const callsOf = (message: Message) =>
+  typeof message.content === 'string'
+    ? []
+    : message.content.filter(
+        (part): part is ToolCall => part.type === 'toolCall',
+      )
+
 /**
  * What's been read aloud of a reply, round by round. Each of a run's tool
  * rounds writes its own message, and only the current one is live, so a
- * round's paragraphs are read as each is finished, its last once a later
- * round starts or the reply arrives. `spoken` counts what's been read of
- * each round, so nothing is read twice and rounds are read in order.
+ * round's sentences are read as each is finished, and its last once it
+ * calls a tool, a later round starts or the reply arrives. A round's tool
+ * calls follow its words. `spoken` counts what's been read of each round
+ * and `called` the calls sent, so nothing is sent twice and rounds go in
+ * order.
  */
-export function createSpeech(say: (text: string) => void) {
+export function createSpeech(send: (line: VoiceLine) => void) {
   const spoken: number[] = []
-  const heard: string[] = []
-  const read = (round: number, blocks: string[]) => {
-    for (const block of blocks.slice(spoken[round] ?? 0)) {
-      const words = speakable(block).trim()
-      if (words) {
-        say(words)
+  const called = new Set<string>()
+  const heard: (Message | undefined)[] = []
+  const read = (round: number, message: Message | undefined, all: boolean) => {
+    const calls = message ? callsOf(message) : []
+    // Words come before a message's tool calls, so a call ends them.
+    const said = sentences(
+      message ? wordsOf(message) : '',
+      all || calls.length > 0,
+    )
+    for (const text of said.slice(spoken[round] ?? 0)) {
+      send({ type: 'say', text })
+    }
+    spoken[round] = Math.max(spoken[round] ?? 0, said.length)
+    for (const { id, name } of calls) {
+      // A call is named once it streams, so it is whole by its round's end.
+      if (id && name && !called.has(id)) {
+        called.add(id)
+        send({ type: 'tool', id, name })
       }
     }
-    spoken[round] = Math.max(spoken[round] ?? 0, blocks.length)
   }
   return {
-    /** The live text of `round` so far. Earlier rounds are finished. */
-    hear(round: number, text: string) {
+    /** The live message of `round` so far. Earlier rounds are finished. */
+    hear(round: number, message: Message | undefined) {
       for (let earlier = 0; earlier < round; earlier++) {
-        read(earlier, paragraphs(heard[earlier] ?? '', true))
+        read(earlier, heard[earlier], true)
       }
-      heard[round] = text
-      read(round, paragraphs(text, false))
+      heard[round] = message
+      read(round, message, false)
     },
-    /** Each round's final text, in order, once the reply is posted. */
-    finish(rounds: readonly string[]) {
-      rounds.forEach((text, round) => read(round, paragraphs(text, true)))
+    /** Each round's final message, in order, once the reply is posted. */
+    finish(rounds: readonly Message[]) {
+      rounds.forEach((message, round) => read(round, message, true))
     },
   }
 }
 
+const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' })
+
 /**
- * `markdown`'s paragraphs: blocks a blank line ends, outside code blocks.
- * The last is left out unless `all`, as more may yet be written to it.
+ * `markdown`'s sentences as they're read aloud. The last is left out unless
+ * `all`, as more may yet be written to it. Marks a partial paragraph hasn't
+ * closed yet are dropped rather than read.
  */
-export function paragraphs(markdown: string, all: boolean) {
+export function sentences(markdown: string, all: boolean) {
+  const said: string[] = []
+  const blocks = paragraphs(markdown)
+  blocks.forEach((block, index) => {
+    const live = !all && index === blocks.length - 1
+    const words = [...segmenter.segment(speakable(block))]
+      .map(({ segment }) => segment.replace(/[*`]/g, '').trim())
+      .filter(Boolean)
+    said.push(...(live ? words.slice(0, -1) : words))
+  })
+  return said
+}
+
+/** `markdown`'s paragraphs: blocks a blank line ends, outside code blocks. */
+function paragraphs(markdown: string) {
   const blocks: string[] = []
   let block: string[] = []
   let fence: string | undefined
@@ -267,7 +309,7 @@ export function paragraphs(markdown: string, all: boolean) {
     }
     block.push(line)
   }
-  if (all && block.length) {
+  if (block.length) {
     blocks.push(block.join('\n'))
   }
   return blocks

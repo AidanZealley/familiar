@@ -1,3 +1,4 @@
+import type { Message } from '@earendil-works/pi-ai'
 import { MemoryStorage } from '@earendil-works/pi-durable'
 import { fauxAssistantMessage } from '@earendil-works/pi-ai/providers/faux'
 import {
@@ -10,7 +11,7 @@ import { scriptedModels } from '@familiar-ai/core/models/scripted'
 import { expect, onTestFinished, test } from 'vitest'
 import {
   createSpeech,
-  paragraphs,
+  sentences,
   spokenNote,
   voiceTurnRoutes,
   type VoiceLine,
@@ -32,38 +33,52 @@ const lines = async (response: Response) =>
     .filter(Boolean)
     .map((line) => JSON.parse(line) as VoiceLine)
 
-test('paragraphs end at blank lines outside code blocks, the last only once it is all there', () => {
-  const text = 'One.\n\nTwo\nlines.\n\n```\na\n\nb\n```\n\nThree'
-  expect(paragraphs(text, false)).toEqual([
+test('sentences end at stops and blank lines, outside code blocks, the last only once it is all there', () => {
+  const text = 'One. Two\nlines.\n\n```\na\n\nb\n```\n\nThree **bo'
+  expect(sentences(text, false)).toEqual(['One.', 'Two lines.', 'Code block.'])
+  expect(sentences(text, true)).toEqual([
     'One.',
-    'Two\nlines.',
-    '```\na\n\nb\n```',
-  ])
-  expect(paragraphs(text, true)).toEqual([
-    'One.',
-    'Two\nlines.',
-    '```\na\n\nb\n```',
-    'Three',
+    'Two lines.',
+    'Code block.',
+    'Three bo.',
   ])
 })
 
-test('speech reads each paragraph once, round by round and in order, as it is finished', () => {
-  const said: string[] = []
-  const speech = createSpeech((text) => said.push(text))
-  speech.hear(0, 'Let me **check**.')
-  expect(said).toEqual([])
-  // A later round finishes the earlier one.
-  speech.hear(1, "It's 19 degrees.\n\nThe heat")
-  expect(said).toEqual(['Let me check.', "It's 19 degrees."])
-  speech.finish([
-    'Let me **check**.',
-    "It's 19 degrees.\n\nThe heating is on.\n\n```\ncode\n```",
+/** An assistant message with `text`, then a call to each of `tools`. */
+const said = (text: string, ...tools: string[]) =>
+  ({
+    role: 'assistant',
+    content: [
+      { type: 'text', text },
+      ...tools.map((name) => ({
+        type: 'toolCall',
+        id: `call-${name}`,
+        name,
+        arguments: {},
+      })),
+    ],
+  }) as unknown as Message
+
+test('speech reads each sentence once, round by round and in order, with its tool calls after its words', () => {
+  const lines: VoiceLine[] = []
+  const speech = createSpeech((line) => lines.push(line))
+  speech.hear(0, said('Let me **check** the'))
+  expect(lines).toEqual([])
+  // A tool call ends its round's words.
+  speech.hear(0, said('Let me **check** the heating.', 'HassGet'))
+  expect(lines).toEqual([
+    { type: 'say', text: 'Let me check the heating.' },
+    { type: 'tool', id: 'call-HassGet', name: 'HassGet' },
   ])
-  expect(said).toEqual([
-    'Let me check.',
-    "It's 19 degrees.",
-    'The heating is on.',
-    'Code block.',
+  speech.hear(1, said("It's 19 degrees. The heat"))
+  speech.finish([
+    said('Let me **check** the heating.', 'HassGet'),
+    said("It's 19 degrees. The heating is on.\n\n```\ncode\n```"),
+  ])
+  expect(lines.slice(2)).toEqual([
+    { type: 'say', text: "It's 19 degrees." },
+    { type: 'say', text: 'The heating is on.' },
+    { type: 'say', text: 'Code block.' },
   ])
 })
 
@@ -198,7 +213,7 @@ function reader(response: Response) {
   }
 }
 
-test('speaks each finished paragraph while the Familiar is still writing, then the rest from its reply', async () => {
+test('speaks each finished sentence while the Familiar is still writing, then the rest from its reply', async () => {
   const { app, running, reply } = playedRoom()
   const next = reader(
     await app.request('/', turn({ familiar: 1, text: 'Hi', requestId: 'a' })),
@@ -207,7 +222,7 @@ test('speaks each finished paragraph while the Familiar is still writing, then t
   await running(0, 'Let me check.')
   await running(1, 'Done: the bedroom')
   expect(await next()).toEqual({ type: 'say', text: 'Let me check.' })
-  await running(1, 'Done: the bedroom is winding down.\n\nSleep')
+  await running(1, 'Done: the bedroom is winding down. Sleep')
   expect(await next()).toEqual({
     type: 'say',
     text: 'Done: the bedroom is winding down.',
@@ -223,7 +238,7 @@ test('speaks each finished paragraph while the Familiar is still writing, then t
         content: [
           {
             type: 'text',
-            text: 'Done: the bedroom is winding down.\n\nSleep well.',
+            text: 'Done: the bedroom is winding down. Sleep well.',
           },
         ],
       },
