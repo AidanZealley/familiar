@@ -14,7 +14,7 @@ import {
 } from '@familiar-ai/core'
 import {
   nextNight,
-  RECALL_HEADING,
+  recallIn,
   replyTo,
   textOf,
 } from '@familiar-ai/core/diagnostics'
@@ -93,7 +93,7 @@ const sectionOf = (messages: Message[]) =>
   )
 
 /**
- * What memory put in front of the model: automatic recall's note after the
+ * What memory put in front of the model: automatic recall's note on the
  * message, whole, and the notes among the `recall` tool's results. A search
  * the model chose also finds past conversations, which are the record, not
  * something memory kept, so only its notes count.
@@ -102,11 +102,9 @@ const recalledIn = (requests: readonly TranscriptContext[]) => {
   const notes = new Set<string>()
   for (const { messages } of requests) {
     for (const message of messages) {
-      if (
-        message.role === 'user' &&
-        textOf(message).startsWith(RECALL_HEADING)
-      ) {
-        notes.add(textOf(message))
+      const note = recallIn(message)
+      if (note !== null) {
+        notes.add(note)
       }
       if (message.role === 'toolResult' && message.toolName === 'recall') {
         for (const line of textOf(message).split('\n')) {

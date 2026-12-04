@@ -11,6 +11,11 @@ import { applyFiling, type FileArgs } from './filing/apply.ts'
 import type { BatchMessage } from './filing/batch.ts'
 import type { JournalState, MemoryState, PageState } from './store.ts'
 import { createMemoryIndex } from './view.ts'
+import { recallIn, withoutRecall } from './recall.ts'
+import { onlyFamiliar, storageWith, withHarness } from './testing.ts'
+import { keyOf, Memory, Pages } from './store.ts'
+import { textOf } from '../conversation/message.ts'
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 
 const said = (context: TranscriptContext) => JSON.stringify(context.messages)
 
@@ -261,4 +266,54 @@ test('search finds an exchange by its journal lines and their days, and a note b
     [],
   )
   expect(ids('where does Grace live')).toEqual(['n1'])
+})
+
+test("a run's requests repeat its recall note on the input, so each extends the last, and the transcript never keeps it", async () => {
+  const storage = await storageWith(['Grace', "aidan's sister"])
+  await withHarness(storage, (harness) =>
+    harness.commit(async (tx) => {
+      const familiar = await onlyFamiliar(tx)
+      const [grace] = (await tx.doc(Memory, String(familiar), null)).subjects
+      ;(await tx.doc(Pages, keyOf(familiar, grace.id), null)).notes.push({
+        id: 'n1',
+        text: 'Grace lives in Leeds.',
+        since: '2026-03-01',
+        quote: 'Grace just moved to Leeds',
+        source: 1 as EntryId,
+        saidBy: { id: 'aidan', name: 'aidan' },
+      })
+    }, BACKGROUND_CONTEXT),
+  )
+  const requests: TranscriptContext[] = []
+  const host = await testHost({
+    storage,
+    models: scriptedModels((request) => {
+      requests.push(request.context)
+      // A tool loop: the input's first request calls a tool, the next answers.
+      return request.type === 'message' && request.text.includes('Grace')
+        ? fauxAssistantMessage([fauxToolCall('current_time', {})], {
+            stopReason: 'toolUse',
+          })
+        : fauxAssistantMessage('Noted.')
+    }),
+  })
+
+  await host.say('Where does Grace live?')
+  const [first, second] = requests
+  const input = first.messages.at(-1)!
+  expect(recallIn(input)).toContain('Grace lives in Leeds.')
+  expect(textOf(withoutRecall(input))).toContain('Where does Grace live?')
+  // Byte for byte, so a provider's cache entry at the first's end serves the second.
+  expect(JSON.stringify(second.messages.slice(0, first.messages.length))).toBe(
+    JSON.stringify(first.messages),
+  )
+  expect(second.messages.length).toBeGreaterThan(first.messages.length)
+
+  await host.say('Thanks.')
+  const earlier = requests
+    .at(-1)!
+    .messages.filter((message) => message.role === 'user')
+  expect(earlier.slice(0, -1).map(recallIn)).not.toContain(
+    expect.stringContaining('Grace lives in Leeds.'),
+  )
 })

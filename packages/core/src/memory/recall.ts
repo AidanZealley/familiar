@@ -1,3 +1,4 @@
+import type { Message, TextContent, UserMessage } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import type { RoomRegistry } from '../rooms/rooms.ts'
 import { localDay, localMinute } from '../time.ts'
@@ -8,12 +9,47 @@ import type { Hit, MemoryView } from './view.ts'
 
 /**
  * What search finds, as the model is shown it: evidence with its date, who
- * said it and where, in time order. Automatic recall appends it after the
- * latest message; the `recall` tool returns it.
+ * said it and where, in time order. Automatic recall adds it to the latest
+ * message; the `recall` tool returns it.
  */
 
-/** How automatic recall's note, which follows the latest message, starts. */
+/** How automatic recall's note, the latest message's last part, starts. */
 export const RECALL_HEADING = 'Recalled from memory for the latest message'
+
+const isRecall = (part: { type: string }) =>
+  part.type === 'text' && (part as TextContent).text.startsWith(RECALL_HEADING)
+
+/**
+ * The user message `message` with recall's `note` as its own last part,
+ * after the person's words.
+ */
+export const withRecall = (message: UserMessage, note: string): Message => ({
+  ...message,
+  content: [
+    ...(typeof message.content === 'string'
+      ? [{ type: 'text' as const, text: message.content }]
+      : message.content),
+    { type: 'text', text: note },
+  ],
+})
+
+/** The recall note `message` carries, or null. */
+export const recallIn = (message: Message) =>
+  message.role === 'user' && Array.isArray(message.content)
+    ? ((message.content.find(isRecall) as TextContent | undefined)?.text ??
+      null)
+    : null
+
+/** `message` as the transcript holds it, without a recall note. */
+export const withoutRecall = (message: Message): Message =>
+  recallIn(message) === null
+    ? message
+    : ({
+        ...message,
+        content: (message.content as { type: string }[]).filter(
+          (part) => !isRecall(part),
+        ),
+      } as Message)
 
 /**
  * How much evidence each shows, best first: automatic recall, and the

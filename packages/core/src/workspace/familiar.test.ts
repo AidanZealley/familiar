@@ -8,7 +8,7 @@ import { MemoryStorage } from '@earendil-works/pi-durable'
 import { expect, test, vi } from 'vitest'
 import { defaultPersona, defineTool, schema } from '../index.ts'
 import { scriptedModels, type ScriptedRequest } from '../models/scripted.ts'
-import { RECALL_HEADING } from '../memory/recall.ts'
+import { withoutRecall } from '../memory/recall.ts'
 import { TEST_ZONE, testHost, type TestHostOptions } from '../testing.ts'
 
 // One Familiar in a workspace, end to end through its DM.
@@ -36,19 +36,12 @@ async function setup(options: SetupOptions = {}) {
 }
 
 /**
- * Estimate the full prompt without recall added after the latest message.
+ * Estimate the full prompt without recall added to the latest message.
  * Pi's compaction thresholds can reuse reported usage instead.
  */
 const tokensOf = (context: TranscriptContext) =>
   context.messages
-    .filter(
-      (message) =>
-        !(
-          message.role === 'user' &&
-          typeof message.content === 'string' &&
-          message.content.startsWith(RECALL_HEADING)
-        ),
-    )
+    .map(withoutRecall)
     .reduce((total, message) => total + estimateMessageTokens(message), 0)
 
 /**

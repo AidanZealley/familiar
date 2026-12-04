@@ -12,7 +12,7 @@ import {
   type RoomMessage,
   type WorkspaceOptions,
 } from './index.ts'
-import { RECALL_HEADING } from './memory/recall.ts'
+import { withoutRecall } from './memory/recall.ts'
 import { replyTo } from './rooms/reply.ts'
 import { parseMinute } from './time.ts'
 
@@ -203,9 +203,10 @@ export type TestHost = Awaited<ReturnType<typeof testHost>>
 export const testFamiliar = async (options: TestHostOptions = {}) =>
   (await testHost(options)).familiar()
 
-/** The input a request answers: its last user message, before any recall note. */
+/** The input a request answers: its last user message, without any recall note. */
 export const inputOf = (context: TranscriptContext) =>
   context.messages
+    .map(withoutRecall)
     .map((message) =>
       message.role !== 'user'
         ? ''
@@ -215,7 +216,7 @@ export const inputOf = (context: TranscriptContext) =>
               .map((part) => (part.type === 'text' ? part.text : ''))
               .join(''),
     )
-    .findLast((text) => text && !text.startsWith(RECALL_HEADING)) ?? ''
+    .findLast((text) => text) ?? ''
 
 /** The tools a request offers, as its system messages add and remove them. */
 export const offeredTools = (context: TranscriptContext) => {

@@ -15,6 +15,7 @@ import {
   textOf,
   type MessageData,
 } from '../conversation/message.ts'
+import { withoutRecall } from '../memory/recall.ts'
 import { introducedAs } from '../persona.ts'
 import { readRelay } from '../rooms/log.ts'
 import { SCHEDULED_PREFIX } from '../schedules/task.ts'
@@ -52,10 +53,12 @@ export type ScriptedRequest = {
  * The input itself: a room's input carries what the Familiar was shown from
  * the room first, as an earlier part (see rooms/turn.ts), so it's the last.
  */
-const inputText = (message: Message) =>
-  typeof message.content === 'string'
-    ? message.content
-    : (message.content.findLast((part) => part.type === 'text')?.text ?? '')
+const inputText = (message: Message) => {
+  const { content } = withoutRecall(message)
+  return typeof content === 'string'
+    ? content
+    : (content.findLast((part) => part.type === 'text')?.text ?? '')
+}
 
 /** Memory's call a request is, from the one tool memory's conversation offers. */
 function memoryCall({ messages }: TranscriptContext) {
