@@ -278,7 +278,7 @@ test('running Familiars appear together without adding items to the transcript',
     { type: 'message', id: 'entry:1' },
     { type: 'message', id: 'entry:2' },
   ])
-  expect(replying).toEqual([{ familiar: 5 }, { familiar: 6 }])
+  expect(replying).toEqual([{ familiar: 5, text: 'Partial' }, { familiar: 6 }])
   expect(busy).toBe(true)
 
   const pickedUp = toRoomTranscript(view, {
@@ -310,7 +310,10 @@ test('live tool output, questions and model retries stay with the replying Famil
       questions: [question],
       generation: {
         attempt: 0,
-        message: assistant([{ ...clock, arguments: { zone: 'UTC' } }]),
+        message: assistant([
+          text("I'll check the time."),
+          { ...clock, arguments: { zone: 'UTC' } },
+        ]),
       },
       tools: [{ callId: 'c1', name: 'clock', status: 'done', output: '12:00' }],
     },
@@ -325,6 +328,7 @@ test('live tool output, questions and model retries stay with the replying Famil
   expect(replying).toEqual([
     {
       familiar: 3,
+      text: "I'll check the time.",
       questions: [question],
       tools: [
         {

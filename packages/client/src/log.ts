@@ -9,6 +9,7 @@ import type { RoomActivity, StreamEvent } from '@familiar-ai/core/http'
 import type { StoreApi } from 'zustand/vanilla'
 import type { FetchHistory } from './commands.ts'
 import {
+  assistantText,
   toRoomTranscript,
   type Transcript,
   type TranscriptGap,
@@ -38,6 +39,12 @@ export const createLog = (
   const transcript = new ConversationTranscript(history)
   // Pi's newest view of the transcript, the same object while nothing changes.
   let merged: TranscriptView | undefined
+  // Pi clears its generation when the tools start. Keep the first round's
+  // text visible until the room posts the finished reply.
+  let acknowledgments = new Map<
+    number,
+    { cause: RoomActivity[string]['cause']; text: string }
+  >()
 
   /** The transcript for `view` and `turns`, derived only when either changes. */
   const show = (view: TranscriptView | undefined, turns = get().turns) => {
@@ -47,7 +54,12 @@ export const createLog = (
       turns,
       transcript: unchanged
         ? get().transcript
-        : view && toRoomTranscript(view, turns ?? {}),
+        : view &&
+          toRoomTranscript(
+            view,
+            turns ?? {},
+            (familiar) => acknowledgments.get(familiar)?.text,
+          ),
     }
   }
 
@@ -56,11 +68,28 @@ export const createLog = (
     ...show(view && transcript.merge(view)),
   })
 
+  const updateTurns = (turns: LogState['turns']) => {
+    const previous = acknowledgments
+    acknowledgments = new Map()
+    for (const turn of Object.values(turns ?? {})) {
+      if (turn.status !== 'running') continue
+      const prior = previous.get(turn.familiar)
+      const text =
+        turn.round === 0
+          ? assistantText(turn.generation?.message)
+          : prior?.cause === turn.cause
+            ? prior?.text
+            : undefined
+      if (text) acknowledgments.set(turn.familiar, { cause: turn.cause, text })
+    }
+    return show(merged, turns)
+  }
+
   return {
     receive,
     apply: (ops: Extract<StreamEvent, { event: 'ops' }>['data']) =>
       receive(applyImmutable(get().view, ops)),
-    turns: (turns: LogState['turns']) => show(merged, turns),
+    turns: updateTurns,
     /** Where a new watch continues the transcript: Pi's `resume` window. */
     resume: () => transcript.resume,
     // Pi shares concurrent loads of the same page, so callers needn't guard.

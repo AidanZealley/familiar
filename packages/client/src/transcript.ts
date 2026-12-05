@@ -146,6 +146,7 @@ export type Retrying = { at: number; error: string }
 
 export type ReplyingFamiliar = {
   familiar: number
+  text?: string
   /** Pending tool approvals and server questions, oldest first. */
   questions?: Question[]
   retrying?: Retrying
@@ -169,6 +170,7 @@ export type Transcript = {
 export function toRoomTranscript(
   view: TranscriptView,
   turns: RoomActivity = {},
+  acknowledgment?: (familiar: number) => string | undefined,
 ): Transcript {
   const rows = view.items
   const entries = rows.flatMap((row) =>
@@ -186,9 +188,17 @@ export function toRoomTranscript(
       continue
     }
     const retrying = turn.generation?.retry
-    const tools = liveTools(turn.generation?.message, turn.tools)
+    const message = turn.generation?.message
+    const text = [
+      turn.round > 0 && acknowledgment?.(turn.familiar),
+      assistantText(message),
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+    const tools = liveTools(message, turn.tools)
     replying.push({
       familiar: turn.familiar,
+      ...(text && { text }),
       ...(turn.questions?.length && { questions: turn.questions }),
       ...(retrying && { retrying }),
       ...(tools.length && { tools }),
@@ -419,21 +429,23 @@ function liveTools(message?: AssistantMessage, slots?: readonly ToolSlot[]) {
   return [...calls.values()]
 }
 
+export const assistantText = (message?: AssistantMessage) =>
+  (message?.content ?? [])
+    .flatMap((block) => (block.type === 'text' ? [block.text] : []))
+    .join('\n')
+
 function toReply(
   id: string,
   familiar: number,
   message: AssistantMessage,
   calls: Map<string, ToolCall>,
 ): ReplyItem {
-  const textBlocks: string[] = []
   let thinking = ''
   const toolCalls: ToolCall[] = []
   for (const block of message.content) {
-    if (block.type === 'text') {
-      textBlocks.push(block.text)
-    } else if (block.type === 'thinking') {
+    if (block.type === 'thinking') {
       thinking += block.thinking
-    } else {
+    } else if (block.type === 'toolCall') {
       const call: ToolCall = {
         id: block.id,
         name: block.name,
@@ -449,7 +461,7 @@ function toReply(
     type: 'reply',
     id,
     familiar,
-    text: textBlocks.join('\n'),
+    text: assistantText(message),
     thinking,
     toolCalls,
     at: message.timestamp,
