@@ -72,7 +72,9 @@ export const createLog = (
     const previous = acknowledgments
     acknowledgments = new Map()
     for (const turn of Object.values(turns ?? {})) {
-      if (turn.status !== 'running') continue
+      if (turn.status !== 'running') {
+        continue
+      }
       const prior = previous.get(turn.familiar)
       const text =
         turn.round === 0
@@ -80,7 +82,9 @@ export const createLog = (
           : prior?.cause === turn.cause
             ? prior?.text
             : undefined
-      if (text) acknowledgments.set(turn.familiar, { cause: turn.cause, text })
+      if (text) {
+        acknowledgments.set(turn.familiar, { cause: turn.cause, text })
+      }
     }
     return show(merged, turns)
   }
