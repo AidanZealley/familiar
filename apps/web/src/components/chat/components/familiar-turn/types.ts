@@ -11,5 +11,7 @@ export type FamiliarTurnProps = {
   showIdentity?: boolean
   /** When the turn finished, if shown on this item. */
   at?: number
+  /** What the turn says, read aloud from beside its time. */
+  spoken?: string
   children: ReactNode
 }

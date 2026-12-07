@@ -1,4 +1,5 @@
 import { queryOptions } from '@tanstack/react-query'
+import { queryClient } from './familiar'
 import { check } from './http'
 
 /** Where speech goes, as the daemon shows it: never a key or token. */
@@ -75,4 +76,78 @@ export async function transcribe(recording: Blob, signal: AbortSignal) {
   })
   await check(response)
   return ((await response.json()) as { text: string }).text.trim()
+}
+
+/** A voice the speech service offers. */
+export type Voice = { id: string; name: string }
+
+/**
+ * What choosing a Familiar's voice needs, in one: whether this daemon has
+ * voice at all, whether it's on, why it isn't working, or the service's
+ * voices (none where it can't list them) and each Familiar's choice, by ID.
+ */
+export type VoiceChoices =
+  | { kind: 'unavailable' }
+  | { kind: 'off' }
+  | { kind: 'broken'; problem?: string }
+  | { kind: 'ready'; voices: Voice[]; chosen: Record<string, string> }
+
+const json = async <T>(path: string) => {
+  const response = await fetch(path)
+  await check(response)
+  return (await response.json()) as T
+}
+
+/** Under `voiceQuery`'s key, so changing the setting refreshes it. */
+export const voiceChoicesQuery = queryOptions({
+  queryKey: ['voice', 'choices'],
+  queryFn: async (): Promise<VoiceChoices> => {
+    const state = await queryClient.fetchQuery(voiceQuery)
+    if (!state) {
+      return { kind: 'unavailable' }
+    }
+    if (!state.setting.on) {
+      return { kind: 'off' }
+    }
+    if (!state.ready) {
+      return { kind: 'broken', problem: state.problem }
+    }
+    const [voices, chosen] = await Promise.all([
+      json<Voice[]>('/api/voice/voices'),
+      json<Record<string, string>>('/api/voice/familiars'),
+    ])
+    return { kind: 'ready', voices, chosen }
+  },
+})
+
+export async function saveFamiliarVoice(
+  familiar: number,
+  voice: string | null,
+) {
+  const response = await fetch(`/api/voice/familiars/${familiar}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ voice }),
+  })
+  await check(response)
+}
+
+/**
+ * Words to say: as a Familiar, in its voice, or in a voice to try it, or
+ * else in the service's default.
+ */
+export type SpeechRequest = { text: string } & (
+  { familiar: number } | { voice?: string }
+)
+
+/** `request` as MP3. */
+export async function speech(request: SpeechRequest, signal: AbortSignal) {
+  const response = await fetch('/api/voice/speech', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+    signal,
+  })
+  await check(response)
+  return response.blob()
 }

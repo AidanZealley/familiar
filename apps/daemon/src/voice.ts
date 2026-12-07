@@ -3,10 +3,13 @@ import type { Workspace } from '@familiar-ai/core'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { validator } from 'hono/validator'
+import { z } from 'zod'
+import type { FamiliarVoices } from './familiar-voices.ts'
 import { VoiceSetting, type VoiceSettings } from './voice-setting.ts'
 
 export type VoiceOptions = {
   settings: VoiceSettings
+  voices: FamiliarVoices
   /** Where the OpenRouter key is saved, with its models'. */
   models?: Pick<Models, 'getAuth'>
   workspace: Pick<Workspace, 'familiars'>
@@ -16,11 +19,33 @@ export type VoiceOptions = {
 
 const OPENROUTER = {
   base: 'https://openrouter.ai/api/v1/',
-  // xAI's, as lipservice uses: quick to start speaking, and keyterms work.
+  // xAI's: quick to start speaking, and keyterms work.
   transcription: 'x-ai/grok-stt-2.0',
   speech: 'x-ai/grok-voice-tts-1.0',
   voice: 'eve',
 }
+
+/** xAI's voices, which OpenRouter offers no list of. */
+const XAI_VOICES =
+  'altair ara atlas aurora carina castor celeste cosmo eve helios helix iris kepler leo liora lumen luna lux naksh orion perseus rex rigel sal sirius ursa zagan zenith'
+    .split(' ')
+    .map((id) => ({ id, name: id[0]!.toUpperCase() + id.slice(1) }))
+
+/** A voice a service offers. */
+export type Voice = { id: string; name: string }
+
+/**
+ * A service's `GET /audio/voices`: optional in the contract, so one without
+ * it offers no voices to choose from.
+ */
+const ServiceVoices = z.array(
+  z.object({ id: z.string().min(1), name: z.string().optional() }),
+)
+
+/** The longest text spoken at once: what services such as xAI's take. */
+const MAX_SPEECH = 15_000
+/** The longest voice ID kept. */
+const MAX_VOICE = 200
 
 /** A recording's limit is the services' own, 25 MB, with room for its form. */
 const MAX_RECORDING = 25 * 1024 * 1024 + 64 * 1024
@@ -53,6 +78,7 @@ class VoiceError extends Error {
  */
 export function voiceRoutes({
   settings,
+  voices,
   models,
   workspace,
   ...options
@@ -110,7 +136,7 @@ export function voiceRoutes({
     try {
       response = await request(new URL(path, target.base), {
         ...init,
-        method: 'POST',
+        method: init.method ?? 'POST',
         headers: { ...target.headers, ...init.headers },
       })
     } catch (error) {
@@ -176,8 +202,16 @@ export function voiceRoutes({
       ),
     ].slice(0, MAX_KEYTERMS)
 
-  /** `text` as MP3, streamed as it's made. */
-  const speak = async (target: Target, text: string, signal: AbortSignal) => {
+  /**
+   * `text` as MP3, streamed as it's made, in `voice` or else the service's
+   * default.
+   */
+  const speak = async (
+    target: Target,
+    text: string,
+    signal: AbortSignal,
+    voice?: string,
+  ) => {
     const response = await call(target, 'audio/speech', {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -185,6 +219,7 @@ export function voiceRoutes({
           model: target.models.speech,
           voice: target.models.voice,
         }),
+        ...(voice && { voice }),
         input: text,
         response_format: 'mp3',
       }),
@@ -194,6 +229,40 @@ export function voiceRoutes({
       throw new VoiceError(502, `${target.name} sent no audio.`)
     }
     return response.body
+  }
+
+  /** The voices the service offers, or none where it can't list them. */
+  const voiceList = async (
+    target: Target,
+    signal: AbortSignal,
+  ): Promise<Voice[]> => {
+    if (target.models) {
+      return XAI_VOICES
+    }
+    let response: Response
+    try {
+      response = await call(target, 'audio/voices', { method: 'GET', signal })
+    } catch (error) {
+      if (error instanceof VoiceError && error.status === 400) {
+        return []
+      }
+      throw error
+    }
+    const listed = ServiceVoices.safeParse(
+      await response.json().catch(() => {}),
+    )
+    if (!listed.success) {
+      throw new VoiceError(502, `${target.name} sent an unreadable voice list.`)
+    }
+    return listed.data.map(({ id, name }) => ({ id, name: name ?? id }))
+  }
+
+  /** The Familiar `id` names, as a number, if there's one. */
+  const familiarOf = async (id: unknown) => {
+    const familiar = Number(id)
+    return (await workspace.familiars.list()).some((f) => f.id === familiar)
+      ? familiar
+      : undefined
   }
 
   /** What the settings page shows: never the token itself. */
@@ -257,6 +326,91 @@ export function voiceRoutes({
           }
           settings.set(c.req.valid('json'))
           return c.json(await state())
+        },
+      )
+      .get('/voices', async (c) =>
+        c.json(await voiceList(await targetOf(), c.req.raw.signal)),
+      )
+      .get('/familiars', (c) => c.json(voices.all()))
+      .put(
+        '/familiars/:id',
+        validator('json', (body, c) => {
+          const { voice } = (body ?? {}) as { voice?: unknown }
+          if (
+            voice !== null &&
+            (typeof voice !== 'string' ||
+              !voice.trim() ||
+              voice.length > MAX_VOICE)
+          ) {
+            return c.json(
+              { error: `voice must be a voice's ID, or null for the default` },
+              400,
+            )
+          }
+          return { voice: voice?.trim() ?? null }
+        }),
+        async (c) => {
+          const familiar = await familiarOf(c.req.param('id'))
+          if (familiar === undefined) {
+            return c.json({ error: 'No such Familiar.' }, 404)
+          }
+          const { voice } = c.req.valid('json')
+          voices.set(familiar, voice)
+          return c.json({ voice })
+        },
+      )
+      // Speaks as a Familiar, in its voice, or in a voice to try it.
+      .post(
+        '/speech',
+        validator('json', (body, c) => {
+          const { text, familiar, voice } = (body ?? {}) as Record<
+            string,
+            unknown
+          >
+          if (
+            typeof text !== 'string' ||
+            !text.trim() ||
+            text.length > MAX_SPEECH
+          ) {
+            return c.json(
+              { error: `text must be at most ${MAX_SPEECH} characters` },
+              400,
+            )
+          }
+          if (familiar !== undefined && voice !== undefined) {
+            return c.json(
+              { error: 'Send a familiar or a voice, not both.' },
+              400,
+            )
+          }
+          if (familiar !== undefined && !Number.isSafeInteger(familiar)) {
+            return c.json({ error: 'familiar must be a Familiar’s ID' }, 400)
+          }
+          if (
+            voice !== undefined &&
+            (typeof voice !== 'string' || !voice || voice.length > MAX_VOICE)
+          ) {
+            return c.json({ error: `voice must be a voice's ID` }, 400)
+          }
+          return {
+            text,
+            familiar: familiar as number | undefined,
+            voice: voice as string | undefined,
+          }
+        }),
+        async (c) => {
+          const { text, familiar, voice } = c.req.valid('json')
+          const target = await targetOf()
+          const audio = await speak(
+            target,
+            text,
+            c.req.raw.signal,
+            voice ??
+              (familiar === undefined ? undefined : voices.get(familiar)),
+          )
+          return new Response(audio, {
+            headers: { 'content-type': 'audio/mpeg' },
+          })
         },
       )
       // Says something, then hears it: both directions, end to end.

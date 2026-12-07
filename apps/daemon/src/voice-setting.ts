@@ -13,7 +13,7 @@ const Server = z.object({
  * details, kept while another is chosen or voice is off, so switching back
  * needs nothing entered again. OpenRouter needs none: it uses the key saved
  * for its models. The owner's own service is anything with OpenAI's audio
- * API, such as lipservice.
+ * API.
  */
 export const VoiceSetting = z.object({
   on: z.boolean(),

@@ -1,6 +1,9 @@
+import { useQuery } from '@tanstack/react-query'
 import { HourglassSpinner } from '@/components/hourglass-spinner'
 import { PixelAvatar } from '@/components/pixel-avatar'
+import { SpeakButton } from '@/components/speak-button'
 import { formatTime } from '@/lib/format'
+import { voiceQuery } from '@/lib/voice'
 import { asId, useFamiliarSummary } from '@/lib/workspace'
 import { FamiliarLink } from '@/components/familiar-link'
 import type { FamiliarTurnProps } from './types'
@@ -18,16 +21,29 @@ export const FamiliarTurn = ({
   busy,
   showIdentity,
   at,
+  spoken,
   children,
 }: FamiliarTurnProps) => {
   const summary = useFamiliarSummary(familiar)
+  // Read aloud in the Familiar's voice, where voice works.
+  const { data: voice } = useQuery(voiceQuery)
   const time = at !== undefined && (
-    <time
-      dateTime={new Date(at).toISOString()}
-      className="font-heading text-[0.7rem] text-muted-foreground tabular-nums"
-    >
-      {formatTime(at)}
-    </time>
+    <span className="flex items-center gap-1">
+      <time
+        dateTime={new Date(at).toISOString()}
+        className="font-heading text-[0.7rem] text-muted-foreground tabular-nums"
+      >
+        {formatTime(at)}
+      </time>
+      {voice?.ready && spoken && (
+        <SpeakButton
+          sayingKey={`${familiar}:${at}`}
+          request={{ text: spoken, familiar }}
+          label="Read aloud"
+          className="-my-1.5 text-muted-foreground"
+        />
+      )}
+    </span>
   )
 
   if (dm) {
@@ -61,7 +77,7 @@ export const FamiliarTurn = ({
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         {showIdentity && (
-          <p className="flex items-baseline gap-2 font-heading text-xs">
+          <p className="flex items-center gap-2 font-heading text-xs">
             <FamiliarLink id={familiar} then={then} />
             {time}
           </p>

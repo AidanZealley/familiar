@@ -67,6 +67,7 @@ export const TranscriptItem = ({
           dm={dm}
           showIdentity={run !== undefined}
           at={dm ? end?.time : run?.time}
+          spoken={(dm ? end : run)?.text}
         >
           <Reply reply={item} />
         </FamiliarTurn>

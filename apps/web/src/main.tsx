@@ -8,6 +8,7 @@ import { PaneLoader } from './components/pane-loader'
 import { RouteError } from './components/route-error'
 import { portraitImagesQuery } from './lib/avatars'
 import { queryClient } from './lib/familiar'
+import { voiceChoicesQuery } from './lib/voice'
 import { routeTree } from './routeTree.gen'
 
 const router = createRouter({
@@ -26,6 +27,8 @@ declare module '@tanstack/react-router' {
 
 // Alongside the workspace's stream, so portraits are there when it's ready.
 void queryClient.prefetchQuery(portraitImagesQuery)
+// So a Familiar's profile shows its voice straight away.
+void queryClient.prefetchQuery(voiceChoicesQuery)
 
 // Only for notifications; the app never needs it to load.
 if ('serviceWorker' in navigator) {

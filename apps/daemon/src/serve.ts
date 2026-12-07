@@ -16,6 +16,7 @@ import { updateRoutes, type Updater } from './updates.ts'
 import { voiceRoutes } from './voice.ts'
 import { voiceTurnRoutes } from './voice-turns.ts'
 import type { VoiceSettings } from './voice-setting.ts'
+import { familiarVoices, type FamiliarVoices } from './familiar-voices.ts'
 
 export type ServeOptions = {
   host: string
@@ -41,6 +42,8 @@ export type ServeOptions = {
   updater?: Updater
   /** Where speech goes, from the web UI's settings. */
   voice?: VoiceSettings
+  /** Each Familiar's voice; in memory without it, as in the demo. */
+  voices?: FamiliarVoices
   /** Runs before every route, such as the demo's rough network. */
   middleware?: MiddlewareHandler
 }
@@ -127,6 +130,7 @@ export function daemonApp(
     | 'computers'
     | 'updater'
     | 'voice'
+    | 'voices'
     | 'middleware'
   >,
 ) {
@@ -163,6 +167,7 @@ export function daemonApp(
       '/api/voice',
       voiceRoutes({
         settings: options.voice,
+        voices: options.voices ?? familiarVoices(),
         ...(options.models && { models: options.models }),
         workspace,
       }),

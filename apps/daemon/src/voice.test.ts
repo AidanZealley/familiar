@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import { voiceRoutes, type VoiceOptions } from './voice.ts'
+import { familiarVoices } from './familiar-voices.ts'
 import { memoryVoiceSettings, type VoiceSetting } from './voice-setting.ts'
 
 const openrouter: VoiceSetting = {
@@ -22,20 +23,25 @@ function setup(
     Promise.resolve(answer(url, init)),
   )
   const settings = memoryVoiceSettings(setting)
+  const voices = familiarVoices()
   const app = voiceRoutes({
     settings,
+    voices,
     models: {
       getAuth: async () => (key ? { auth: { apiKey: key } } : undefined),
     } as unknown as VoiceOptions['models'],
     workspace: {
       familiars: {
-        list: async () => [{ name: 'Bramble' }, { name: 'Bramble' }],
+        list: async () => [
+          { id: 1, name: 'Bramble' },
+          { id: 2, name: 'Bramble' },
+        ],
       },
     } as unknown as VoiceOptions['workspace'],
     fetch: fetch as unknown as typeof globalThis.fetch,
   })
   const answerWith = (next: Answer) => (answer = next)
-  return { app, fetch, settings, answerWith }
+  return { app, fetch, settings, voices, answerWith }
 }
 
 const recording = () => {
@@ -118,7 +124,7 @@ test('each service keeps its details while another is chosen or voice is off', a
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     })
-  const lipservice = { url: 'http://127.0.0.1:4330', token: 'secret' }
+  const server = { url: 'http://127.0.0.1:4330', token: 'secret' }
 
   // Off, then OpenRouter, then back: the address and token are still there.
   await put({ on: false, service: 'server' })
@@ -126,14 +132,14 @@ test('each service keeps its details while another is chosen or voice is off', a
   expect(settings.get().setting).toEqual({
     on: true,
     service: 'openrouter',
-    server: lipservice,
+    server: server,
   })
   const back = await put({ on: true, service: 'server' })
   expect(await back.json()).toMatchObject({
     setting: {
       on: true,
       service: 'server',
-      server: { url: lipservice.url, hasToken: true },
+      server: { url: server.url, hasToken: true },
     },
     ready: true,
   })
@@ -170,4 +176,53 @@ test('the test speaks, then hears what it said', async () => {
   const response = await app.request('/test', { method: 'POST' })
   expect(await response.json()).toEqual({ heard: 'This is a voice test.' })
   expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+const speech = (body: object) => ({
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
+test('a Familiar speaks in its own voice, and a voice can be tried', async () => {
+  const { app, fetch } = setup()
+  const put = await app.request('/familiars/1', {
+    ...speech({ voice: 'luna' }),
+    method: 'PUT',
+  })
+  expect(await put.json()).toEqual({ voice: 'luna' })
+
+  const spoken = await app.request(
+    '/speech',
+    speech({ text: 'Hi', familiar: 1 }),
+  )
+  expect(spoken.headers.get('content-type')).toBe('audio/mpeg')
+  expect(await spoken.text()).toBe('audio')
+  expect(JSON.parse(sent(fetch).init.body as string)).toEqual({
+    input: 'Hi',
+    voice: 'luna',
+    response_format: 'mp3',
+  })
+
+  // One without a voice, and a sample, as the service gets them.
+  await app.request('/speech', speech({ text: 'Hi', familiar: 2 }))
+  expect(JSON.parse(sent(fetch, 1).init.body as string)).not.toHaveProperty(
+    'voice',
+  )
+  await app.request('/speech', speech({ text: 'Hi', voice: 'rex' }))
+  expect(JSON.parse(sent(fetch, 2).init.body as string).voice).toBe('rex')
+})
+
+test('voices come from the service, or none where it lists none', async () => {
+  const { app, fetch, answerWith } = setup()
+  answerWith(() => Response.json([{ id: 'luna', name: 'Luna' }, { id: 'x' }]))
+  expect(await (await app.request('/voices')).json()).toEqual([
+    { id: 'luna', name: 'Luna' },
+    { id: 'x', name: 'x' },
+  ])
+  expect(sent(fetch).url).toBe('http://127.0.0.1:4330/v1/audio/voices')
+  expect(sent(fetch).init.method).toBe('GET')
+
+  answerWith(() => new Response('Not Found', { status: 404 }))
+  expect(await (await app.request('/voices')).json()).toEqual([])
 })
