@@ -11,21 +11,25 @@ import {
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
 import { speakable } from './speakable.ts'
+import type { Addressee } from './voice-addressee.ts'
 
 /**
  * Spoken turns with a Familiar, mounted at `/voice/turns`, for voice devices
  * such as Home Assistant's: a person's words go to their DM with the
- * Familiar, and its reply comes back as text to read aloud while it's
+ * Familiar they're for, the one they name or else the device's own, and its
+ * reply comes back as text to read aloud while it's
  * written, a sentence at a time, with a line for each tool it uses. Nothing is kept here: the DM holds the exchange, and a request
  * only reads it after posting, so a caller that hangs up loses only the
  * speech. The reply still lands in the DM.
  */
 
 /**
- * One line of a turn's NDJSON response: a sentence to say, a tool the
- * Familiar is calling after what it has said so far, or how the turn ended.
+ * One line of a turn's NDJSON response: which Familiar is answering, first,
+ * then a sentence to say, a tool the Familiar is calling after what it has
+ * said so far, or how the turn ended.
  */
 export type VoiceLine =
+  | { type: 'familiar'; id: number; name: string }
   | { type: 'say'; text: string }
   | { type: 'tool'; id: string; name: string }
   | { type: 'done'; outcome: 'answered' | 'failed' | 'stopped' | 'question' }
@@ -34,6 +38,8 @@ export type VoiceTurnOptions = {
   workspace: Pick<Workspace, 'familiars' | 'rooms'>
   /** Who speaks: the owner, whose DMs the turns go to. */
   person: Author
+  /** Which Familiar words are for; without it, the device's own answers. */
+  addressee?: Addressee
 }
 
 /** The longest `location` a device may name. */
@@ -45,7 +51,11 @@ export const spokenNote = (location?: string) =>
   'Your reply will be read aloud, so keep it brief and plain. ' +
   'Before using a tool, say in a few words what you are doing.'
 
-export function voiceTurnRoutes({ workspace, person }: VoiceTurnOptions) {
+export function voiceTurnRoutes({
+  workspace,
+  person,
+  addressee,
+}: VoiceTurnOptions) {
   return new Hono().post(
     '/',
     validator('json', (body, c) => {
@@ -79,12 +89,14 @@ export function voiceTurnRoutes({ workspace, person }: VoiceTurnOptions) {
     }),
     async (c) => {
       const { familiar, text, requestId, location } = c.req.valid('json')
-      const found = (await workspace.familiars.list()).find(
-        ({ id }) => id === familiar,
-      )
-      if (!found) {
+      const familiars = await workspace.familiars.list()
+      if (!familiars.some(({ id }) => id === familiar)) {
         return c.json({ error: 'No such Familiar.' }, 404)
       }
+      const chosen = addressee
+        ? await addressee(text, familiars, familiar)
+        : familiar
+      const found = familiars.find(({ id }) => id === chosen)!
       const dm = await workspace.rooms.dm(found.id, person.id)
       const room = (await workspace.rooms.get(dm, person.id))!
       let entry: Awaited<ReturnType<RoomApi['post']>>
@@ -132,6 +144,7 @@ function reading(
     async start(controller) {
       const send = (value: VoiceLine) => controller.enqueue(line(value))
       const say = (text: string) => send({ type: 'say', text })
+      send({ type: 'familiar', id: familiar, name })
       const speech = createSpeech(send)
 
       // How the turn ended, said aloud; the done line's outcome.
