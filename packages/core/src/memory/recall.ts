@@ -268,6 +268,92 @@ export function recallNote(
   ].join('\n')
 }
 
+/** How the note's group lines above start; every other line is part of an item. */
+const GROUP =
+  /^(?:On or near the days|Said on or near the days|Also said on those days:|Other matches:)/
+
+/** How an item's first line starts: its exchange or note ID. */
+const ITEM = /^[xn]\d+, /
+
+/**
+ * A note as its heading and lines: group lines, and items, each its first
+ * line with the lines that follow it, such as its journal lines.
+ */
+function linesOf(note: string) {
+  const [heading, ...rest] = note.split('\n')
+  const lines: { group?: string; item?: string }[] = []
+  for (const line of rest) {
+    const last = lines.at(-1)
+    if (GROUP.test(line)) {
+      lines.push({ group: line })
+    } else if (ITEM.test(line) || last?.item === undefined) {
+      lines.push({ item: line })
+    } else {
+      last.item += `\n${line}`
+    }
+  }
+  return { heading: heading!, lines }
+}
+
+/**
+ * `messages`, as a request sends them, with each recall note's items that
+ * an earlier note in them already shows word for word left out, or
+ * undefined if none are. A note left with nothing disappears. Each note is
+ * stored whole; this runs for every request, after any compaction, so an
+ * item is left out only while the note showing it is in the request. A
+ * note's result depends only on the notes before it, so each request still
+ * extends the last byte for byte.
+ */
+export function withoutRepeats(messages: readonly Message[]) {
+  const shown = new Set<string>()
+  let changed = false
+  const result = messages.map((message) => {
+    const note = recallIn(message)
+    if (note === null) {
+      return message
+    }
+    const { heading, lines } = linesOf(note)
+    const kept = lines.filter(
+      ({ item }) => item === undefined || !shown.has(item),
+    )
+    const repeats = lines.length - kept.length
+    for (const { item } of lines) {
+      if (item !== undefined) {
+        shown.add(item)
+      }
+    }
+    if (!repeats) {
+      return message
+    }
+    changed = true
+    // A group line stays only with an item under it.
+    const text = kept
+      .filter(
+        ({ group }, i) =>
+          group === undefined || kept[i + 1]?.item !== undefined,
+      )
+      .map(({ group, item }) => group ?? item)
+    if (!text.length) {
+      return withoutRecall(message)
+    }
+    return {
+      ...message,
+      content: (message.content as { type: string }[]).map((part) =>
+        isRecall(part)
+          ? {
+              type: 'text',
+              text: [
+                `${heading} ${repeats} of them ${repeats === 1 ? 'is' : 'are'} already in earlier recall notes above, so not repeated here.`,
+                ...text,
+              ].join('\n'),
+            }
+          : part,
+      ),
+    } as Message
+  })
+  return changed ? result : undefined
+}
+
 /** `2023-03-18`, or `2023-03-18 to 2023-03-19`. */
 const dayRange = ({ start, end }: DateRange) =>
   start === end ? start : `${start} to ${end}`
