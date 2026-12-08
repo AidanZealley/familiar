@@ -63,7 +63,7 @@ export const ToolList = ({ connection }: ToolListProps) => {
       )}
       {connection.kind === 'mcp' && (
         <p className="text-xs text-muted-foreground">
-          Familiar finds these with tool search and calls them as{' '}
+          Familiar calls these as{' '}
           <span className="font-mono">
             mcp__{connection.name}__<em>tool</em>
           </span>

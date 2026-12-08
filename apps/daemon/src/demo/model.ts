@@ -18,7 +18,7 @@ import { compact } from './scenarios/compaction.ts'
 import { computer } from './scenarios/computer.ts'
 import { key } from './scenarios/connections.ts'
 import { login } from './scenarios/login.ts'
-import { mcp } from './scenarios/mcp.ts'
+import { mcp, script } from './scenarios/mcp.ts'
 import { memory } from './scenarios/memory.ts'
 import { remind, scheduledReply } from './scenarios/schedules.ts'
 import type { Scenario } from './scenarios/scenario.ts'
@@ -29,6 +29,7 @@ const scenarios = {
   remind,
   key,
   mcp,
+  script,
   ask,
   slow,
   compact,

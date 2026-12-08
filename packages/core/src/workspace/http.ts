@@ -342,6 +342,10 @@ export function familiarRoutes(workspace: Workspace) {
             return c.body(null, 204)
           }),
       )
+      // Estimated tokens its tools add to every request.
+      .get('/:familiar/tool-tokens', can('capabilities.get'), async (c) =>
+        c.json({ tokens: await familiarOf(c).toolTokens() }, 200),
+      )
       // Answers a question it's waiting on: approve or decline a call, or
       // fill in a server's form.
       .post(

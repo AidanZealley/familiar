@@ -151,3 +151,12 @@ export const formatBytes = (bytes: number) => {
     maximumFractionDigits: 1,
   }).format(bytes / 1024 ** power)
 }
+
+const compactFormat = new Intl.NumberFormat(undefined, {
+  notation: 'compact',
+  maximumFractionDigits: 1,
+})
+
+/** An estimated token count, as a sentence says it: `about 20K tokens`. */
+export const formatTokens = (tokens: number) =>
+  `about ${compactFormat.format(tokens)} tokens`

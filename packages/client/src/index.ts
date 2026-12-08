@@ -5,7 +5,7 @@ export type { FamiliarState, FamiliarStore } from './familiar.ts'
 export { createRoomStore } from './room.ts'
 export type { RoomState, RoomStore } from './room.ts'
 export type { Store, StoreOptions } from './mirror.ts'
-export { createRequestId } from './commands.ts'
+export { AUTO_CODE_TOKENS, createRequestId } from './commands.ts'
 export type { FamiliarChange, RoomChange, RoomSetup } from './commands.ts'
 export type { Connection } from './events.ts'
 export { composeMessage, type Picked } from './mentions.ts'
@@ -17,6 +17,7 @@ export {
 } from './uploads.ts'
 export { toRoomTranscript } from './transcript.ts'
 export type {
+  NestedCall,
   ToolCall,
   Transcript,
   TranscriptItem,

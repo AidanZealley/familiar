@@ -93,7 +93,7 @@ Commands return promises that reject with the server's error. They aren't retrie
 | Group          | Commands                                                       |
 | -------------- | -------------------------------------------------------------- |
 | `model`        | `options()`, `set(ref)`, `setThinkingLevel(level)`             |
-| `capabilities` | `get()`, `set(change)`                                         |
+| `capabilities` | `get()`, `set(change)`, `tokens()`                             |
 | `memory`       | `section()`, `page(subject)`, `journal(month)`, `forget(note)` |
 | `schedules`    | `cancel(id)`, `pause(id)`, `resume(id)`                        |
 

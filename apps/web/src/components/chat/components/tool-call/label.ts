@@ -20,11 +20,18 @@ export const toolName = (name: string) => {
 }
 
 /**
- * How a tool call's row reads at each status. `tool_search` is how a
- * Familiar finds an MCP server's tools before using one, so it reads as
- * that step rather than as a tool of its own.
+ * How a tool call's row reads at each status. `codemode` runs a script that
+ * calls tools, which show under it. `tool_search`, in older chats, is how a
+ * Familiar found an MCP server's tools, so it reads as that step.
  */
 export const toolLabel = (name: string, status: Status) => {
+  if (name === 'codemode') {
+    return {
+      running: 'Running a script…',
+      done: 'Ran a script',
+      error: 'Script failed',
+    }[status]
+  }
   if (name === 'tool_search') {
     return {
       running: 'Looking for tools…',

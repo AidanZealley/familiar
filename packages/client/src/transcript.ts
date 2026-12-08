@@ -8,8 +8,13 @@ import type {
 import type {
   TranscriptView,
   EntryRecord,
+  NestedToolSlot,
   ToolSlot,
 } from '@earendil-works/pi-durable'
+import type {
+  CODEMODE_TOOL_NAME as PiCodemodeToolName,
+  CodemodeToolDetails,
+} from '@earendil-works/pi-durable/codemode'
 import type {
   Author,
   HANDOFF_KIND as CoreHandoffKind,
@@ -36,6 +41,9 @@ const SCHEDULED_KIND: typeof CoreScheduledKind = 'familiar.scheduled'
 export const HANDOFF_KIND: typeof CoreHandoffKind = 'familiar.handoff'
 export const NOTE_KIND: typeof CoreNoteKind = 'familiar.note'
 
+// Pi's code mode tool, typed against it without loading its runtime.
+const CODEMODE_TOOL_NAME: typeof PiCodemodeToolName = 'codemode'
+
 export type ToolCall = {
   id: string
   name: string
@@ -45,6 +53,19 @@ export type ToolCall = {
   output: string
   /** Persisted tool data. Hosts narrow it before rendering. */
   details?: unknown
+  /**
+   * The tool calls it made, such as a `codemode` script's, in order: live
+   * while it runs, then from its result.
+   */
+  calls?: NestedCall[]
+}
+
+/** A call another tool made while it ran. `error` is its error text, cut short. */
+export type NestedCall = {
+  id: string
+  name: string
+  status: 'running' | 'done' | 'error' | 'cancelled'
+  error?: string
 }
 
 export type TranscriptGap = Extract<
@@ -195,7 +216,7 @@ export function toRoomTranscript(
     ]
       .filter(Boolean)
       .join('\n\n')
-    const tools = liveTools(message, turn.tools)
+    const tools = liveTools(message, turn.tools, turn.nestedTools)
     replying.push({
       familiar: turn.familiar,
       ...(text && { text }),
@@ -402,7 +423,11 @@ function failureText(failure: ReplyData['failure']) {
 }
 
 /** Match Pi's live tool slots to the current model's call arguments, when available. */
-function liveTools(message?: AssistantMessage, slots?: readonly ToolSlot[]) {
+function liveTools(
+  message?: AssistantMessage,
+  slots?: readonly ToolSlot[],
+  nested?: readonly NestedToolSlot[],
+) {
   const calls = new Map<string, ToolCall>()
   for (const block of message?.content ?? []) {
     if (block.type === 'toolCall') {
@@ -417,6 +442,16 @@ function liveTools(message?: AssistantMessage, slots?: readonly ToolSlot[]) {
     }
   }
   for (const slot of slots ?? []) {
+    const made =
+      scriptCalls(slot.name, slot.details) ??
+      nested
+        ?.filter(({ parentCallId }) => parentCallId === slot.callId)
+        .map(({ callId, name, summary }) => ({
+          id: callId,
+          name,
+          status: summary ? (summary.isError ? 'error' : 'done') : 'running',
+          ...(summary?.error && { error: summary.error }),
+        }))
     calls.set(slot.callId, {
       id: slot.callId,
       name: slot.name,
@@ -424,9 +459,30 @@ function liveTools(message?: AssistantMessage, slots?: readonly ToolSlot[]) {
       status: slot.status === 'done' ? 'done' : 'running',
       output: slot.output ?? '',
       details: slot.details,
+      ...(made?.length && { calls: made }),
     })
   }
   return [...calls.values()]
+}
+
+/** The calls a finished `codemode` script made, from its result's details. */
+function scriptCalls(name: string, details: unknown): NestedCall[] | undefined {
+  if (
+    name !== CODEMODE_TOOL_NAME ||
+    typeof details !== 'object' ||
+    details === null ||
+    !Array.isArray((details as CodemodeToolDetails).calls)
+  ) {
+    return undefined
+  }
+  return (details as CodemodeToolDetails).calls.map(
+    ({ id, name, status, error }) => ({
+      id: String(id),
+      name,
+      status: status === 'ok' ? 'done' : status,
+      ...(error && { error }),
+    }),
+  )
 }
 
 export const assistantText = (message?: AssistantMessage) =>
@@ -477,6 +533,10 @@ function settle(calls: Map<string, ToolCall>, result: ToolResultMessage) {
     call.status = result.isError ? 'error' : 'done'
     call.output = textOf(result.content)
     call.details = result.details
+    const made = scriptCalls(call.name, result.details)
+    if (made?.length) {
+      call.calls = made
+    }
   }
 }
 
