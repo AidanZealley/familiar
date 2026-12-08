@@ -119,33 +119,44 @@ export const defaultRoutes = (workspace: Workspace) =>
         {
           ...(await workspace.modelDefaults()),
           options: workspace.modelOptions(),
+          decisionOptions: workspace.decisionOptions(),
         },
         200,
       ),
     )
-    // Each model given replaces that job's default.
+    // Each model given replaces that job's default; a null decision is none.
     .put(
       '/models',
       can('defaults.set'),
       validator('json', (body, c) => {
         if (
-          !models(body, ['chat', 'memory']) ||
+          !models(body, ['chat', 'memory', 'decision']) ||
           body.chat === null ||
           body.memory === null
         ) {
           return c.json(
-            { error: 'chat and memory must each be a provider and modelId' },
+            {
+              error:
+                'chat, memory and decision must each be a provider and modelId',
+            },
             400,
           )
         }
-        return body as { chat?: WireSetting; memory?: WireSetting }
+        return body as {
+          chat?: WireSetting
+          memory?: WireSetting
+          decision?: ModelRef | null
+        }
       }),
       (c) =>
         identity(c, async () => {
-          const { chat, memory } = c.req.valid('json')
+          const { chat, memory, decision } = c.req.valid('json')
           await workspace.setModelDefaults({
             ...(chat && { chat: pickSetting(chat) }),
             ...(memory && { memory: pickSetting(memory) }),
+            ...(decision !== undefined && {
+              decision: decision && pick(decision),
+            }),
           })
           return c.body(null, 204)
         }),

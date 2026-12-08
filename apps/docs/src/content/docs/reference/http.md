@@ -41,12 +41,12 @@ Operations `familiars.*`, `model.*`, `capabilities.*` and `questions.answer`, as
 
 **Workspace defaults**, operations `defaults.get` and `defaults.set`:
 
-| Route                        | Body                 | Answers                         |
-| ---------------------------- | -------------------- | ------------------------------- |
-| `GET /defaults/models`       |                      | 200 `{ chat, memory, options }` |
-| `PUT /defaults/models`       | `{ chat?, memory? }` | 204                             |
-| `GET /defaults/capabilities` |                      | 200 `{ plugins, mcp }`          |
-| `PUT /defaults/capabilities` | `{ plugins?, mcp? }` | 204                             |
+| Route                        | Body                            | Answers                                                    |
+| ---------------------------- | ------------------------------- | ---------------------------------------------------------- |
+| `GET /defaults/models`       |                                 | 200 `{ chat, memory, decision, options, decisionOptions }` |
+| `PUT /defaults/models`       | `{ chat?, memory?, decision? }` | 204                                                        |
+| `GET /defaults/capabilities` |                                 | 200 `{ plugins, mcp }`                                     |
+| `PUT /defaults/capabilities` | `{ plugins?, mcp? }`            | 204                                                        |
 
 Each default model is `{ provider, modelId, thinkingLevel? }`.
 

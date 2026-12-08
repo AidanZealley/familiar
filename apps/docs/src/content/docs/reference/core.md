@@ -71,16 +71,17 @@ Familiar stores no permissions; a tool, or the API behind it, checks the author.
 
 **Familiars**
 
-| Member                                                    | Meaning                                                                                      |
-| --------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `familiars.list()`, `familiars.watch()`                   | `FamiliarSummary[]`: each `id`, `name`, and any `persona` and `avatar`                       |
-| `familiars.create(identity)`                              | `{ name, persona?, avatar?, chatModel?, memoryModel?, capabilities? }`. Returns the Familiar |
-| `familiars.update(id, change)`                            | Change any of those but `capabilities`; `null` returns one to the default                    |
-| `familiars.get(id)`                                       | Its `WorkspaceFamiliar`, or `undefined`                                                      |
-| `familiars.remove(id)`                                    | Remove it and stop its work                                                                  |
-| `modelOptions()`                                          | Every model a Familiar may run on                                                            |
-| `modelDefaults()`, `setModelDefaults({ chat?, memory? })` | The default chat and memory models, each with its `thinkingLevel`                            |
-| `defaultCapabilities()`, `setDefaultCapabilities(change)` | The plugins and MCP connections new Familiars use                                            |
+| Member                                                               | Meaning                                                                                                     |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `familiars.list()`, `familiars.watch()`                              | `FamiliarSummary[]`: each `id`, `name`, and any `persona` and `avatar`                                      |
+| `familiars.create(identity)`                                         | `{ name, persona?, avatar?, chatModel?, memoryModel?, capabilities? }`. Returns the Familiar                |
+| `familiars.update(id, change)`                                       | Change any of those but `capabilities`; `null` returns one to the default                                   |
+| `familiars.get(id)`                                                  | Its `WorkspaceFamiliar`, or `undefined`                                                                     |
+| `familiars.remove(id)`                                               | Remove it and stop its work                                                                                 |
+| `modelOptions()`                                                     | Every model a Familiar may run on                                                                           |
+| `modelDefaults()`, `setModelDefaults({ chat?, memory?, decision? })` | The default chat and memory models, each with its `thinkingLevel`, and the decision model (`null` for none) |
+| `decisionOptions()`, `decide(context, timeout)`                      | The classifier models on offer, and answers from the chosen one, or `undefined`                             |
+| `defaultCapabilities()`, `setDefaultCapabilities(change)`            | The plugins and MCP connections new Familiars use                                                           |
 
 - A Familiar's prompt opens with `You are {name}.`, then its `persona`, or `defaultPersona` without one. Its name also titles its notifications.
 - An `avatar` is a string of up to 64 characters that your UI interprets; core never reads it.

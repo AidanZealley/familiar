@@ -21,6 +21,7 @@ export const ModelSelect = ({
   options,
   value,
   fallback,
+  none,
   onChange,
   disabled,
 }: ModelSelectProps) => {
@@ -28,7 +29,9 @@ export const ModelSelect = ({
     model && options.find((option) => keyOf(option.model) === keyOf(model))
   const current = named(value)
   const fallbackOption = named(fallback)
-  const defaultLabel = fallbackOption && `Default (${fallbackOption.name})`
+  const defaultLabel = fallbackOption
+    ? `Default (${fallbackOption.name})`
+    : none
 
   return (
     // Its own box: the field stretches its children, and the menu adds

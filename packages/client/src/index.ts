@@ -48,6 +48,7 @@ export type {
   Mention,
   ModelDefaults,
   ModelDefaultsChange,
+  DecisionOption,
   ModelOption,
   ModelSetting,
   Note,

@@ -19,6 +19,7 @@ import type {
   Mention,
   ModelDefaults,
   ModelDefaultsChange,
+  DecisionOption,
   ModelOption,
   ModelSetting,
   ToolSettings,
@@ -186,9 +187,16 @@ export const workspaceCommands = (api: Api) => ({
    * models every Familiar runs on unless it chooses its own.
    */
   defaults: {
-    /** The default models, and every model a Familiar may choose from. */
-    models: (): Promise<ModelDefaults & { options: ModelOption[] }> =>
-      read(api.defaults.models.$get()),
+    /**
+     * The default models, every model a Familiar may choose from, and the
+     * decision models the workspace may choose.
+     */
+    models: (): Promise<
+      ModelDefaults & {
+        options: ModelOption[]
+        decisionOptions: DecisionOption[]
+      }
+    > => read(api.defaults.models.$get()),
     /** Each model given replaces that job's default. */
     setModels: (change: ModelDefaultsChange) =>
       succeed(api.defaults.models.$put({ json: change })),

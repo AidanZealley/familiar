@@ -59,6 +59,7 @@ export type {
   FamiliarSummary,
   ModelDefaults,
   ModelDefaultsChange,
+  DecisionOption,
 } from '../workspace/index.ts'
 export type { ModelOption, ModelSetting } from '../conversation/models.ts'
 export type { AgentState } from '@earendil-works/pi-durable'

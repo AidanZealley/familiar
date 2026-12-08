@@ -14,6 +14,7 @@ import {
   type ModelOption,
   type ModelSetting,
 } from '../conversation/models.ts'
+import type { DecisionChoices } from './decisions.ts'
 import {
   familiarDoc,
   Familiars,
@@ -39,16 +40,24 @@ import {
  * them.
  */
 
-/** The model and level for each job, as the workspace defaults them. */
+/**
+ * The model and level for each job, as the workspace defaults them, and
+ * the decision model, null for none (see decisions.ts).
+ */
 export type ModelDefaults = {
   chat: Required<ModelSetting>
   memory: Required<ModelSetting>
+  decision: ModelRef | null
 }
 
-/** A change to the defaults: each job given replaces that job's. */
+/**
+ * A change to the defaults: each job given replaces that job's. A
+ * `decision` of null chooses none.
+ */
 export type ModelDefaultsChange = {
   chat?: ModelSetting
   memory?: ModelSetting
+  decision?: ModelRef | null
 }
 
 /** The defaults the owner chose; a job left out follows the host's. */
@@ -122,6 +131,7 @@ export async function replaceModels(
 export function createModelSettings(
   options: readonly ModelOption[],
   host: { chat: ModelRef; memory: ModelRef },
+  decisions: DecisionChoices,
 ) {
   /**
    * `chosen` as a choice on offer, at its level as the module comment
@@ -209,7 +219,11 @@ export function createModelSettings(
       chosen: Readonly<ModelDefaultsChange> | undefined,
     ): ModelDefaults => {
       const { chat, memory } = defaultsOf(chosen ?? {})
-      return { chat: setting(chat), memory: setting(memory) }
+      return {
+        chat: setting(chat),
+        memory: setting(memory),
+        decision: decisions.modelOf(chosen?.decision),
+      }
     },
     /** What `record`'s memory runs on: its own choice, else the default. */
     memoryOf: async (tx: Tx, record: FamiliarRecord) => {
@@ -228,6 +242,9 @@ export function createModelSettings(
         if (value) {
           chosen[job] = check(value)
         }
+      }
+      if (change.decision !== undefined) {
+        chosen.decision = decisions.check(change.decision)
       }
       const registry = await tx.doc(Familiars)
       await applyChatModels(

@@ -64,11 +64,15 @@ type TurnStep =
       images?: ImageRef[]
       mentionHint?: string
       /**
-       * What the Familiar's memory recalled for it, delivered as its last
-       * part. The transcript keeps it, so each request extends the last and
-       * the provider's prompt cache holds from turn to turn.
+       * The words memory recalls for. Recall runs as the input is delivered,
+       * outside `prepare`'s commit, as it may wait on the decision model.
+       * Its note is the input's last part; the transcript keeps it, so each
+       * request extends the last and the provider's prompt cache holds from
+       * turn to turn. A rerun recalls again, but a chat places an input
+       * once, by its request ID. Turns prepared before recall moved here
+       * lack it, and go without.
        */
-      recalled?: string
+      query?: string
     }
   /** Waits for the chat to settle it, then notes it if it went unanswered. */
   | { phase: 'answer'; name: string; submission: SubmissionId }
@@ -307,9 +311,8 @@ export function createTurnTask(
     version: 2,
     initial: () => ({ phase: 'prepare' }),
     phases: {
-      prepare: async (task, runtime, context) => {
-        const recall = await recallFor(task.input.familiar)
-        return runtime.commit(async (tx) => {
+      prepare: async (task, runtime, context) =>
+        runtime.commit(async (tx) => {
           const { room, familiar, cause, addressed } = task.input
           const record = (await tx.doc(Rooms)).rooms[room]
           const entry = await tx.entry(cause)
@@ -343,13 +346,12 @@ export function createTurnTask(
             replying.map((other) => familiars[other].name),
           )
           const name = familiars[familiar].name
-          const { query, ...delivered } = chatInput(
+          const delivered = chatInput(
             entry,
             { room, entry: cause, context: shown, addressed },
             (id) => familiars[id]?.name ?? 'another assistant',
             timeZone,
           )
-          const recalled = await recall(tx, query)
           return {
             status: 'running',
             checkpoint: {
@@ -359,16 +361,16 @@ export function createTurnTask(
                 mentionHint: `To address another Familiar in your reply, use its exact mention: ${tokens.join(', ')}.`,
               }),
               ...delivered,
-              ...(recalled !== null && { recalled }),
             },
           }
-        }, context)
-      },
+        }, context),
 
       deliver: async (task, runtime, context) => {
         const { familiar } = task.input
-        const { name, input, entry, images, mentionHint, recalled } =
+        const { name, input, entry, images, mentionHint, query } =
           task.state.checkpoint
+        const recall = query === undefined ? null : await recallFor(familiar)
+        const recalled = recall && (await recall(query!, context))
         const chat = await runtime.conversation(familiar, context)
         if (!chat) {
           throw new Error(`No chat for Familiar ${familiar}.`)

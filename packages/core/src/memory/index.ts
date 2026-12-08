@@ -1,12 +1,14 @@
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
-import type { Harness, Tx } from '@earendil-works/pi-durable'
+import { BACKGROUND_CONTEXT, type Context } from '@earendil-works/chord/context'
+import type { Harness } from '@earendil-works/pi-durable'
 import { Rooms } from '../rooms/rooms.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import { memoryApi } from './api.ts'
 import { createMemoryExtension } from './extension.ts'
 import { createFiling, type FilingOptions } from './filing/task.ts'
-import { recallNote } from './recall.ts'
+import type { Decide } from '../workspace/decisions.ts'
+import { noteOf, recallHits } from './recall.ts'
 import { Memory } from './store.ts'
+import { keptExchanges } from './trim.ts'
 import { memoryViews } from './view.ts'
 
 export { MemoryError, type MemoryApi } from './api.ts'
@@ -22,6 +24,8 @@ export type {
 export type MemoryOptions = FilingOptions & {
   /** Familiar's clock. */
   now: () => number
+  /** Leaves out what automatic recall finds that won't help (see trim.ts). */
+  decide: Decide
 }
 
 /**
@@ -31,9 +35,10 @@ export type MemoryOptions = FilingOptions & {
  */
 /**
  * Automatic recall for one Familiar: the note of what its memory holds on
- * `query`, or null, read in the commit `tx` before any of its writes.
+ * `query`, or null. Call it outside a commit: it reads in its own, then
+ * may wait on the decision model.
  */
-export type Recall = (tx: Tx, query: string) => Promise<string | null>
+export type Recall = (query: string, context: Context) => Promise<string | null>
 
 export function createMemory(harness: Harness, options: MemoryOptions) {
   const context = BACKGROUND_CONTEXT
@@ -47,22 +52,21 @@ export function createMemory(harness: Harness, options: MemoryOptions) {
 
   return {
     extensions: [extension, filing.extension],
-    /**
-     * `familiar`'s automatic recall, once its memory has loaded. Call it
-     * outside a commit; the recall it gives reads in one.
-     */
+    /** `familiar`'s automatic recall, once its memory has loaded. */
     recallFor: async (familiar: FamiliarId): Promise<Recall> => {
       const view = viewOf(familiar)
       await view.ready()
-      return async (tx, query) => {
-        await view.catchUp(tx)
-        return recallNote(
-          view,
-          query,
-          options.now(),
-          await tx.doc(Rooms),
-          options.timeZone,
-        )
+      return async (query, context) => {
+        const now = options.now()
+        const found = await harness.commit(async (tx) => {
+          await view.catchUp(tx)
+          return recallHits(view, query, now, options.timeZone)
+        }, context)
+        const [keep, rooms] = await Promise.all([
+          keptExchanges(options.decide, found, now, options.timeZone),
+          harness.snapshot(Rooms, context),
+        ])
+        return noteOf(found, rooms ?? { rooms: {} }, options.timeZone, keep)
       }
     },
     /** Starts `familiar`'s filing and returns its memory. */
