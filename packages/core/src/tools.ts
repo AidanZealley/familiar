@@ -16,13 +16,11 @@ import type { PluginFetch, ToolAnnotations } from './connections/index.ts'
 import {
   HANDOFF_KIND,
   MESSAGE_KIND,
-  MCP_COMPLETION_KIND,
   RELAY_KIND,
   SCHEDULED_KIND,
   type Author,
   type InRoom,
   type MessageData,
-  type McpCompletionData,
   type ScheduledData,
 } from './conversation/message.ts'
 import type { Form, FormContent } from './questions/form.ts'
@@ -167,9 +165,6 @@ export async function toolAuthor(
   if (input?.kind === RELAY_KIND || input?.kind === HANDOFF_KIND) {
     return startedBy(tx, (input.data as InRoom).entry)
   }
-  if (input?.kind === MCP_COMPLETION_KIND) {
-    return (input.data as McpCompletionData).author
-  }
   return input?.kind === MESSAGE_KIND
     ? (input.data as MessageData).author
     : input?.kind === SCHEDULED_KIND
@@ -225,7 +220,6 @@ export async function callInput(
   })) {
     if (
       entry.kind === MESSAGE_KIND ||
-      entry.kind === MCP_COMPLETION_KIND ||
       entry.kind === SCHEDULED_KIND ||
       entry.kind === RELAY_KIND ||
       entry.kind === HANDOFF_KIND

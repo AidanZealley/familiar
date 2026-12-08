@@ -54,18 +54,6 @@ A tool result has `output` for the model and optional `details`, JSON a UI can r
 
 The owner adds MCP servers at runtime through `workspace.mcp` or the `/mcp` routes, and turns each on per Familiar. HTTP servers connect through `mcpFetch`, which may reach private networks because the owner chose the endpoint. Local commands need an `mcpStdio` factory and run with your host's privileges; without one they show as failed. Restrict protocols, destinations and commands in those two.
 
-To let a slow MCP tool report back later instead of holding up the reply, run it in the background:
-
-```ts
-await workspace.connections.updateToolSettings(
-  { kind: 'mcp', name: 'topsail' },
-  'watch_print',
-  { runInBackground: true },
-)
-```
-
-The Familiar replies while the call runs, then reports the result in the original room. **Ask first** approval still happens before the call starts.
-
 ## Data that belongs to your host
 
 Keep your app's records in your app. Familiar's storage holds rooms, each Familiar's context, memory and schedules, and plugin secrets. Give tools your data through a plugin that calls your API, and check the author there.
