@@ -48,7 +48,7 @@ A workspace holds Familiars and the rooms people talk to them in. Each Familiar 
 | `images`              |          | `{ processor, maxPixels? }`. Without it, uploads are refused as `unavailable`. See [Images](#images)     |
 | `files`               |          | A `FileStore`. Without it, uploads are refused as `unavailable`. See [Files](#files)                     |
 | `codemodeSandbox`     |          | A JavaScript runner. With it, chats also get Code Mode                                                   |
-| `contextBudget`       |          | Tokens per request before older context is compacted. Default 64,000                                     |
+| `contextBudget`       |          | Tokens per request before older context is compacted. Default 128,000                                    |
 | `notify`              |          | Delivers scheduled replies and plugins' notifications. See [Notifications](#notifications)               |
 | `maxSchedules`        |          | Schedules each Familiar keeps at once. Default 50                                                        |
 | `people`              |          | `Author[]`: what people are called at first. Used on the first open only                                 |
