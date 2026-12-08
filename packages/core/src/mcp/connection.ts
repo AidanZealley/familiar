@@ -28,12 +28,18 @@ import { idleDeadline, type IdleDeadline } from './deadline.ts'
 import { httpTransport } from './http-transport.ts'
 import type { McpServer, McpStdioFactory, McpStatus } from './servers.ts'
 import { defineTool } from '../tools.ts'
-import {
-  admitBackgroundMcp,
-  type McpInvocation,
-  type createBackgroundMcp,
-} from './background.ts'
 import { toolResult } from './tool-result.ts'
+
+/** One model call of a server tool. */
+type McpInvocation = {
+  /** The server's own name for the tool. */
+  name: string
+  args: JsonObject
+  familiar: FamiliarId
+  callId: string
+  /** The tool's name as the model sees it. */
+  tool: string
+}
 
 const TIMEOUT_MS = 15_000
 /** How long a local server has to answer the protocol probe (see below). */
@@ -65,8 +71,6 @@ export function openConnection(
     questions?: Pick<QuestionsApi, 'ask'>
     /** The server forgot its session; the owner of connections replaces this one. */
     expired(): void
-    background: ReturnType<typeof createBackgroundMcp>
-    edit<T>(run: () => Promise<T>): Promise<T>
   },
 ) {
   const extensionName = mcpExtensionName(server.name)
@@ -136,19 +140,13 @@ export function openConnection(
     callId: string
     tool: string
     deadline: IdleDeadline
-    background: boolean
   }[] = []
 
   const { questions } = options
   if (questions) {
     client.setRequestHandler('elicitation/create', async (request, ctx) => {
       const call = calls.at(-1)
-      if (
-        !call ||
-        request.params.mode === 'url' ||
-        // Legacy MCP cannot reliably identify which overlapping call asked.
-        calls.some((active) => active.background)
-      ) {
+      if (!call || request.params.mode === 'url') {
         return { action: 'decline' }
       }
       const waiting = [...calls]
@@ -186,11 +184,7 @@ export function openConnection(
     })
   }
 
-  const invoke = async (
-    input: McpInvocation,
-    context: Context,
-    background: boolean,
-  ) => {
+  const invoke = async (input: McpInvocation, context: Context) => {
     signal.throwIfAborted()
     const callSignal = context.abortSignal
       ? AbortSignal.any([context.abortSignal, signal])
@@ -201,7 +195,6 @@ export function openConnection(
       callId: input.callId,
       tool: input.tool,
       deadline,
-      background,
     }
     calls.push(call)
     try {
@@ -262,28 +255,17 @@ export function openConnection(
             deferred: true,
             replay: 'unsafe',
             ...(tool.annotations && { annotations: tool.annotations }),
-            execute: async (args, api, context) => {
-              const invocation: McpInvocation = {
-                server: server.name,
-                name: tool.name,
-                tool: name,
-                args: args as JsonObject,
-                familiar: api.conversationId,
-                callId: api.callId,
-              }
-              const receipt = await admitBackgroundMcp(
-                options.background,
-                invocation,
-                api,
+            execute: (args, api, context) =>
+              invoke(
+                {
+                  name: tool.name,
+                  args: args as JsonObject,
+                  familiar: api.conversationId,
+                  callId: api.callId,
+                  tool: name,
+                },
                 context,
-                (commit) =>
-                  options.edit(() => {
-                    signal.throwIfAborted()
-                    return commit()
-                  }),
-              )
-              return receipt ?? invoke(invocation, context, false)
-            },
+              ),
           })
         }),
       ],
@@ -369,7 +351,6 @@ export function openConnection(
 
   return {
     server,
-    invoke,
     info: () => structuredClone(info),
     close: async () => {
       closing.abort()

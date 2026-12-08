@@ -147,7 +147,7 @@ Each `RoomApi` has:
 | `connections.list()`                                         | Plugin and MCP connections, their tools, and whether each secret is set |
 | `connections.setSecret(connection, name, value)`             | Store a secret. `connection` is `{ kind, name }`                        |
 | `connections.deleteSecret(connection, name)`                 | Remove a secret                                                         |
-| `connections.updateToolSettings(connection, tool, change)`   | `{ enabled?, askBeforeRunning?, runInBackground? }`                     |
+| `connections.updateToolSettings(connection, tool, change)`   | `{ enabled?, askBeforeRunning? }`                                       |
 | `mcp.add(server)`, `mcp.remove(name)`, `mcp.reconnect(name)` | Owner-configured MCP servers. `add` throws `McpConfigError`             |
 | `images.upload(bytes)`, `images.get(id)`                     | See [Images](#images)                                                   |
 | `files.upload(name, bytes)`                                  | See [Files](#files)                                                     |

@@ -42,9 +42,3 @@ An MCP server can also ask you something itself while a tool runs, such as "Star
 Use **Enabled** to turn a tool off temporarily. It keeps its **Ask first** setting while disabled. For a tool whose server already asks for approval, you can uncheck **Ask first** to rely on the server's question.
 
 To give Familiar tools of your own, written in TypeScript, see [Extend your Familiar](/familiar/use/extend/).
-
-### Running an MCP tool in the background
-
-In **Connections**, open an MCP server, expand a tool and check **Run in background** for slow calls that can report back later, such as watching a print. The Familiar replies meanwhile, then reports the result in the original room. **Ask first** still applies. Keep a tool in the foreground if the reply needs its result.
-
-While a background call runs, Familiar declines that server's questions. A restart interrupts an MCP request without sending it again.

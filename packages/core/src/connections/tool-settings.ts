@@ -8,7 +8,6 @@ export type { ToolAnnotations } from '@modelcontextprotocol/client'
 export type ToolSettings = {
   enabled: boolean
   askBeforeRunning: boolean
-  runInBackground: boolean
 }
 
 type Overrides = Record<string, Record<string, Partial<ToolSettings>>>
@@ -50,8 +49,6 @@ export function toolSettingsOf(
   const chosen = tools && Object.hasOwn(tools, tool) ? tools[tool] : undefined
   return {
     enabled: chosen?.enabled ?? true,
-    runInBackground:
-      connection.kind === 'mcp' && chosen?.runInBackground === true,
     askBeforeRunning:
       chosen?.askBeforeRunning ?? annotations?.destructiveHint === true,
   }

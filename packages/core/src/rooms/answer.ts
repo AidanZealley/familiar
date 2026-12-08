@@ -8,11 +8,7 @@ import {
   type EntryRecord,
   type Harness,
 } from '@earendil-works/pi-durable'
-import {
-  MCP_COMPLETION_KIND,
-  type InRoom,
-  type McpCompletionData,
-} from '../conversation/message.ts'
+import type { InRoom } from '../conversation/message.ts'
 import {
   claimImages,
   IMAGE_LIMITS,
@@ -30,7 +26,7 @@ import {
   replyText,
   type ReplyData,
 } from './log.ts'
-import { membersOf, Rooms, seenBy } from './rooms.ts'
+import { membersOf, Rooms } from './rooms.ts'
 import type { TurnTask } from './turn.ts'
 
 /**
@@ -83,35 +79,28 @@ export function createAnswer(
         const { first, answer, last } = task.input
         const chat = runtime.conversationId
         // The entries of a run that's ended don't change.
-        const { input, completion, messages } = await harness.commit(
-          async (tx) => {
-            // The run's one input, and what it said and did. A boundary can
-            // place writes before the input.
-            let input: InRoom | undefined
-            let completion: McpCompletionData | undefined
-            const messages: Message[] = []
-            for await (const entry of entriesOf(tx, {
-              conversationId: chat,
-              minEntryId: first as EntryId,
-              maxEntryId: last as EntryId,
-              order: 'ascending',
-            })) {
-              if (!input && isInput(entry)) {
-                input = (entry.data ?? {}) as InRoom
-                if (entry.kind === MCP_COMPLETION_KIND) {
-                  completion = input as McpCompletionData
-                }
-              } else if (
-                entry.kind === 'pi.assistant' ||
-                entry.kind === 'pi.tool-result'
-              ) {
-                messages.push(...(entry.model ?? []))
-              }
+        const { input, messages } = await harness.commit(async (tx) => {
+          // The run's one input, and what it said and did. A boundary can
+          // place writes before the input.
+          let input: InRoom | undefined
+          const messages: Message[] = []
+          for await (const entry of entriesOf(tx, {
+            conversationId: chat,
+            minEntryId: first as EntryId,
+            maxEntryId: last as EntryId,
+            order: 'ascending',
+          })) {
+            if (!input && isInput(entry)) {
+              input = (entry.data ?? {}) as InRoom
+            } else if (
+              entry.kind === 'pi.assistant' ||
+              entry.kind === 'pi.tool-result'
+            ) {
+              messages.push(...(entry.model ?? []))
             }
-            return { input, completion, messages }
-          },
-          context,
-        )
+          }
+          return { input, messages }
+        }, context)
         const { room, entry: cause } = input ?? {}
         const shown = room === undefined ? [] : await upload(messages)
 
@@ -128,11 +117,7 @@ export function createAnswer(
             familiar === undefined ||
             familiar !== chat ||
             !record ||
-            cause === undefined ||
-            (completion &&
-              ((record.kind === 'room' && record.archived) ||
-                !membersOf(record).includes(familiar) ||
-                !seenBy(record, completion.author?.id)))
+            cause === undefined
           ) {
             return done
           }

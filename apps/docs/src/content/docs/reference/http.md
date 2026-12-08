@@ -160,7 +160,7 @@ Every route answers 404 when the host passes no `push`. Familiar validates the s
 
 - `:kind` is `plugin` or `mcp`. A missing connection or server answers 404.
 - Secret values must be visible ASCII. No route returns one.
-- Tool settings are `{ enabled, askBeforeRunning, runInBackground }`; send any of them.
+- Tool settings are `{ enabled, askBeforeRunning }`; send either.
 - `POST /mcp` answers 400 for a malformed server and 404 for a name already taken. Any other server is saved; one that can't connect shows as `failed` in `GET /connections`.
 
 ```ts
