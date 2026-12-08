@@ -49,6 +49,11 @@ export type TurnActivity = {
       generation?: LiveState['generation']
       /** The current round's tool calls. */
       tools?: LiveState['tools']
+      /**
+       * Calls the running tools make, such as a `codemode` script's, each
+       * under its parent's `callId`.
+       */
+      nestedTools?: LiveState['nestedTools']
       /** What its Familiar is waiting for the person to answer, oldest first. */
       questions?: Question[]
     }
@@ -90,6 +95,7 @@ export function activityOf(
         round: run!.turns,
         ...(live!.generation && { generation: live!.generation }),
         ...(live!.tools && { tools: live!.tools }),
+        ...(live!.nestedTools && { nestedTools: live!.nestedTools }),
         ...(asking.length > 0 && { questions: asking }),
       }
       continue

@@ -1,4 +1,5 @@
 import type { Message } from '@earendil-works/pi-ai'
+import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import { MemoryStorage } from '@earendil-works/pi-durable'
 import { fauxAssistantMessage } from '@earendil-works/pi-ai/providers/faux'
 import {
@@ -100,6 +101,7 @@ test('a spoken turn goes to the DM of the Familiar it names, with where it was s
     }),
     chatModel: { provider: 'faux', modelId: 'faux-1' },
     timeZone: 'UTC',
+    codemodeSandbox: new CodemodeSandbox(),
   })
   onTestFinished(() => workspace.dismiss())
   const glados = await workspace.familiars.create({ name: 'GLaDOS' })

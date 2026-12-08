@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
+import { createInlineCodemodeSandbox } from '@earendil-works/pi-codemode/cloudflare'
 import { DurableWorkspace, WorkspaceTerminated } from '@familiar-ai/cloudflare'
 import { createCloudflarePhotonImages } from '@familiar-ai/cloudflare/images'
 import { createHttpApi } from '@familiar-ai/core/http'
@@ -23,6 +24,8 @@ export class Bot extends DurableObject<Env> {
         processor: createCloudflarePhotonImages(),
         maxPixels: 16_000_000,
       },
+      // Code mode's scripts run on the object's own thread too.
+      codemodeSandbox: createInlineCodemodeSandbox(),
       // A real host delivers these, such as by Web Push or email.
       notify: async (notification) => console.log(notification),
     }),

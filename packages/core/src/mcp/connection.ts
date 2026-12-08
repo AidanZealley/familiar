@@ -7,8 +7,8 @@ import type {
   Extension,
   JsonObject,
   Registry,
+  ToolExecutionResult,
 } from '@earendil-works/pi-durable'
-import { createToolSearchTool } from '@earendil-works/pi-durable/tool-search'
 import {
   Client,
   SdkHttpError,
@@ -22,12 +22,19 @@ import type {
   PluginFetch,
   SecretStore,
 } from '../connections/index.ts'
+import { settingsOf, type ToolOverrides } from '../connections/tool-settings.ts'
 import { parseForm, type QuestionsApi } from '../questions/index.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import { idleDeadline, type IdleDeadline } from './deadline.ts'
 import { httpTransport } from './http-transport.ts'
-import type { McpServer, McpStdioFactory, McpStatus } from './servers.ts'
-import { defineTool } from '../tools.ts'
+import {
+  AUTO_CODE_TOKENS,
+  type McpMode,
+  type McpServer,
+  type McpStdioFactory,
+  type McpStatus,
+} from './servers.ts'
+import { declarationTokens, defineTool } from '../tools.ts'
 import { toolResult } from './tool-result.ts'
 
 /** One model call of a server tool. */
@@ -55,6 +62,105 @@ const CALL_MAX_MS = 24 * 60 * 60_000
 /** The extension a server's tools are installed as, once for every Familiar. */
 export const mcpExtensionName = (server: string) => `familiar.mcp.${server}`
 
+/** What the model calls a server's tool. */
+export const mcpToolName = (server: string, tool: string) =>
+  `mcp__${server}__${tool}`
+
+/** The owner's choices for a server, from the documents that keep them. */
+export type McpChoices = {
+  mode?: McpMode
+  settings: ToolOverrides
+}
+
+/** The owner's mode, or code mode for a server heavier than `AUTO_CODE_TOKENS`. */
+export const effectiveModeOf = (
+  mode: McpMode | undefined,
+  weight: number,
+): McpMode => mode ?? (weight > AUTO_CODE_TOKENS ? 'code' : 'eager')
+
+/**
+ * A server's extension, a function of its tools and the owner's choices
+ * only: turned-off tools are left out, and the rest are plain tools (eager)
+ * or callable only from scripts under the server's namespace (code). Also
+ * returns what decided the mode.
+ */
+export function mcpExtension(
+  server: string,
+  tools: readonly Tool[],
+  choices: McpChoices,
+  call: (
+    invocation: McpInvocation,
+    context: Context,
+  ) => Promise<ToolExecutionResult>,
+  instructions?: string,
+) {
+  const declared = tools
+    .filter(
+      (tool) =>
+        settingsOf(choices.settings, tool.name, tool.annotations).enabled,
+    )
+    .map((tool) => {
+      const name = mcpToolName(server, tool.name)
+      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(name)) {
+        throw new Error(`Unsupported MCP tool name: ${name}`)
+      }
+      return {
+        own: tool.name,
+        name,
+        description: withHints(tool.description ?? tool.name, tool.annotations),
+        parameters: tool.inputSchema,
+        annotations: tool.annotations,
+      }
+    })
+  const weight = declarationTokens(declared)
+  const effectiveMode = effectiveModeOf(choices.mode, weight)
+  const code = effectiveMode === 'code'
+  const extension: Extension = {
+    name: mcpExtensionName(server),
+    ...(code && {
+      namespace: {
+        name: server,
+        description: namespaceLine(server, declared, instructions),
+        ...(instructions?.trim() && { instructions: instructions.trim() }),
+      },
+    }),
+    tools: declared.map(({ own, annotations, ...tool }) =>
+      defineTool({
+        ...tool,
+        ...(code && { callers: ['tools'] as const }),
+        replay: 'unsafe',
+        ...(annotations && { annotations }),
+        execute: (args, api, context) =>
+          call(
+            {
+              name: own,
+              args: args as JsonObject,
+              familiar: api.conversationId,
+              callId: api.callId,
+              tool: tool.name,
+            },
+            context,
+          ),
+      }),
+    ),
+  }
+  return { extension, weight, effectiveMode }
+}
+
+/**
+ * A code-mode server's line in the `codemode` section: what its server says
+ * it's for, if anything, then the prefix and every tool's own name.
+ */
+function namespaceLine(
+  server: string,
+  tools: readonly { own: string }[],
+  instructions: string | undefined,
+) {
+  const purpose = instructions?.trim().split('\n')[0]?.trim()
+  const names = `Tools tools.${mcpToolName(server, '<name>')}: ${tools.map(({ own }) => own).join(', ')}`
+  return purpose ? `${purpose} ${names}` : names
+}
+
 /**
  * One server's connection: its client, its status and its tools in the
  * registry, until closed. A closed connection changes nothing, whatever is
@@ -62,6 +168,7 @@ export const mcpExtensionName = (server: string) => `familiar.mcp.${server}`
  */
 export function openConnection(
   server: McpServer,
+  initial: McpChoices,
   registry: Registry,
   options: {
     fetch?: PluginFetch
@@ -76,17 +183,19 @@ export function openConnection(
   const extensionName = mcpExtensionName(server.name)
   const closing = new AbortController()
   const { signal } = closing
-  let info: Extract<ListedConnection, { kind: 'mcp' }> = {
-    ...server,
-    kind: 'mcp',
-    title: server.name,
-    secrets: [],
-    tools: [],
-    status: { type: 'connecting' },
-  }
-  const update = (status: McpStatus, tools = info.tools) => {
+  // What the connection knows: its status and the server's tools, written
+  // only here, and the owner's choices, written only by `configure`. The
+  // registry's extension and `info()` are derived from them.
+  let status: McpStatus = { type: 'connecting' }
+  let tools: Tool[] = []
+  let choices = initial
+  let instructions: string | undefined
+  // The turned-on tools' weight, as last installed.
+  let weight = 0
+  const update = (next: McpStatus, listed = tools) => {
     if (!signal.aborted) {
-      info = { ...info, status, tools }
+      status = next
+      tools = listed
     }
   }
   const failed = (error: unknown) =>
@@ -116,16 +225,12 @@ export function openConnection(
       },
       listChanged: {
         tools: {
-          onChanged: (error, tools) => {
+          onChanged: (error, changed) => {
             if (error) {
               failed(error)
               return
             }
-            try {
-              install(tools ?? [])
-            } catch (error) {
-              failed(error)
-            }
+            install(changed ?? [])
           },
         },
       },
@@ -232,56 +337,24 @@ export function openConnection(
     }
   }
 
-  // The server's tools as deferred Pi tools, found through tool_search,
-  // which every server's extension carries. Pi offers one tool per name, so
-  // a Familiar has tool search exactly when it uses an MCP connection.
-  const install = (tools: Tool[]) => {
-    const extension: Extension = {
-      name: extensionName,
-      tools: [
-        createToolSearchTool(),
-        ...tools.map((tool) => {
-          const name = `mcp__${server.name}__${tool.name}`
-          if (!/^[a-zA-Z0-9_-]{1,64}$/.test(name)) {
-            throw new Error(`Unsupported MCP tool name: ${name}`)
-          }
-          return defineTool({
-            name,
-            description: withHints(
-              tool.description ?? tool.name,
-              tool.annotations,
-            ),
-            parameters: tool.inputSchema,
-            deferred: true,
-            replay: 'unsafe',
-            ...(tool.annotations && { annotations: tool.annotations }),
-            execute: (args, api, context) =>
-              invoke(
-                {
-                  name: tool.name,
-                  args: args as JsonObject,
-                  familiar: api.conversationId,
-                  callId: api.callId,
-                  tool: name,
-                },
-                context,
-              ),
-          })
-        }),
-      ],
-    }
-    if (!signal.aborted) {
-      registry.install(extension)
-      update(
-        { type: 'connected' },
-        tools.map((tool) => ({
-          name: tool.name,
-          ...(tool.description !== undefined && {
-            description: tool.description,
-          }),
-          ...(tool.annotations && { annotations: tool.annotations }),
-        })),
+  // The registry's view of this server, derived from its tools and
+  // `choices` alone, so it's derived again whenever either changes.
+  const install = (next = tools) => {
+    try {
+      const installed = mcpExtension(
+        server.name,
+        next,
+        choices,
+        invoke,
+        instructions,
       )
+      if (!signal.aborted) {
+        registry.install(installed.extension)
+        weight = installed.weight
+        update({ type: 'connected' }, next)
+      }
+    } catch (error) {
+      failed(error)
     }
   }
 
@@ -329,12 +402,13 @@ export function openConnection(
       signal.throwIfAborted()
       const transport = transportFor(config)
       await client.connect(transport, { timeout: TIMEOUT_MS, signal })
-      const { tools } = await client.listTools(undefined, {
+      const listed = await client.listTools(undefined, {
         timeout: TIMEOUT_MS,
         signal,
       })
+      instructions = client.getInstructions()
       connected = transport
-      install(tools)
+      install(listed.tools)
       // Only an established client reports closing; a failed start may
       // finish closing later.
       client.onclose = () => {
@@ -351,7 +425,33 @@ export function openConnection(
 
   return {
     server,
-    info: () => structuredClone(info),
+    info: (): Extract<ListedConnection, { kind: 'mcp' }> => {
+      const { mode: _, ...saved } = server
+      return structuredClone({
+        ...saved,
+        kind: 'mcp',
+        title: server.name,
+        secrets: [],
+        status,
+        tools: tools.map((tool) => ({
+          name: tool.name,
+          ...(tool.description !== undefined && {
+            description: tool.description,
+          }),
+          ...(tool.annotations && { annotations: tool.annotations }),
+        })),
+        ...(choices.mode && { mode: choices.mode }),
+        effectiveMode: effectiveModeOf(choices.mode, weight),
+        weight,
+      })
+    },
+    /** The owner changed this server's mode or tool settings. */
+    configure: (next: McpChoices) => {
+      choices = next
+      if (status.type === 'connected') {
+        install()
+      }
+    },
     close: async () => {
       closing.abort()
       registry.uninstall({ name: extensionName })
@@ -364,7 +464,8 @@ export function openConnection(
         }
       }
       await client.close()
-      info = { ...info, status: { type: 'disconnected' }, tools: [] }
+      status = { type: 'disconnected' }
+      tools = []
     },
   }
 }

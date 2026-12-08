@@ -3,13 +3,14 @@
 Runs one Familiar workspace in one SQLite-backed Cloudflare Durable Object. It owns storage, alarms and recovery after eviction. The [Cloudflare Worker example](../../examples/cloudflare-worker/README.md) hosts it with a scripted model. See [Host on Cloudflare](https://aidanzealley.github.io/familiar/build/cloudflare/) (publishes once GitHub Pages deployment is enabled).
 
 ```sh
-npm install @familiar-ai/core @familiar-ai/cloudflare
+npm install @familiar-ai/core @familiar-ai/cloudflare @earendil-works/pi-codemode
 ```
 
 Use this package only in Workers. Inside your Durable Object, construct the adapter and forward its alarm:
 
 ```ts
 import { DurableObject } from 'cloudflare:workers'
+import { createInlineCodemodeSandbox } from '@earendil-works/pi-codemode/cloudflare'
 import { DurableWorkspace } from '@familiar-ai/cloudflare'
 import { fauxAssistantMessage } from '@familiar-ai/core/models/faux'
 import { scriptedModels } from '@familiar-ai/core/models/scripted'
@@ -22,6 +23,8 @@ export class Bot extends DurableObject {
       ),
       chatModel: { provider: 'faux', modelId: 'faux-1' },
       timeZone: 'Europe/London',
+      // Runs code mode's scripts on the object's thread.
+      codemodeSandbox: createInlineCodemodeSandbox(),
     }),
     // After each open: make its Familiar the first time.
     setup: async (workspace) => {

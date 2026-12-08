@@ -5,7 +5,10 @@ import type {
 
 /** A scripted model response and any replies to the tools it calls. */
 export type Scenario = {
-  start(): AssistantMessage | Promise<AssistantMessage>
+  /** The first response, to the request that asked for the scenario. */
+  start(
+    context: TranscriptContext,
+  ): AssistantMessage | Promise<AssistantMessage>
   replies?: Record<
     string,
     (
@@ -25,3 +28,15 @@ export const textOf = (content: string | readonly object[] | undefined) =>
     : (content ?? [])
         .map((part) => ('text' in part ? String(part.text) : ''))
         .join('')
+
+/** The tools a request offers, as its system messages add and remove them. */
+export const offeredTools = (context: TranscriptContext) => {
+  const tools = new Set<string>()
+  for (const message of context.messages) {
+    if (message.role === 'system') {
+      message.toolsAdded?.forEach((tool) => tools.add(tool.name))
+      message.toolsRemoved?.forEach((tool) => tools.delete(tool.name))
+    }
+  }
+  return [...tools]
+}

@@ -1,6 +1,7 @@
 import type { Context, ContextKey } from '@earendil-works/chord/context'
 import type { JsonValue } from '@earendil-works/chord/json'
 import { withContextValue } from '@earendil-works/chord/context'
+import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 
 import type {
   EntryId,
@@ -54,6 +55,23 @@ export function defineTool<
 ): FamiliarTool<TParameters, TDetails> {
   return tool
 }
+
+/**
+ * Estimated tokens `tools` cost a request that offers them: their
+ * declarations as sent, by Pi's estimate.
+ */
+export const declarationTokens = (
+  tools: readonly Pick<
+    ToolRegistration,
+    'name' | 'description' | 'parameters'
+  >[],
+) =>
+  tools.reduce(
+    (total, { name, description, parameters }) =>
+      total +
+      estimateTextTokens(JSON.stringify({ name, description, parameters })),
+    0,
+  )
 
 export type ToolDetails = JsonValue
 export type ToolContext = Context

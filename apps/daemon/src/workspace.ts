@@ -1,3 +1,4 @@
+import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import {
   openWorkspace,
   type FamiliarId,
@@ -9,11 +10,15 @@ import {
  * config says on every open. A fresh store gets that Familiar now.
  */
 export async function openDaemonWorkspace(
-  options: WorkspaceOptions,
+  options: Omit<WorkspaceOptions, 'codemodeSandbox'>,
   name: string,
 ) {
   const workspace = await openWorkspace({
     allowRoomTools: () => true,
+    // Scripts run in a worker thread, started for each script.
+    codemodeSandbox: new CodemodeSandbox({
+      memoryLimitBytes: 256 * 1024 * 1024,
+    }),
     ...options,
   })
   try {

@@ -9,12 +9,14 @@
     "typecheck": "tsc"
   },
   "dependencies": {
+    "@earendil-works/pi-codemode": "catalog:",
     "@base-ui/react": "^1.9.0",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@familiar-ai/client": "workspace:*",
     "@familiar-ai/core": "workspace:*",
+    "quickjs-wasi": "3.6.2",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@shadcn/react": "^0.3.1",
     "@tailwindcss/vite": "^4",

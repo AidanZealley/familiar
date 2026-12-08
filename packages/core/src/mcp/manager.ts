@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
-import type { Harness, Registry } from '@earendil-works/pi-durable'
+import type { Harness, Registry, Tx } from '@earendil-works/pi-durable'
 import {
   ConnectionError,
   type Connection,
@@ -9,19 +9,40 @@ import {
   type SecretStore,
 } from '../connections/index.ts'
 import {
+  overridesOf,
   removeToolSettings,
+  ToolSettingsDocument,
   updateToolSettings,
 } from '../connections/tool-settings.ts'
 import type { QuestionsApi } from '../questions/index.ts'
-import { openConnection } from './connection.ts'
+import { openConnection, type McpChoices } from './connection.ts'
+import { unavailableTools } from './unavailable.ts'
 import {
   McpServers,
+  parseMode,
   parseServer,
   tokenDeclaration,
   type McpApi,
   type McpServer,
   type McpStdioFactory,
 } from './servers.ts'
+
+/**
+ * The owner's choices for server `name`, as committed. Every write to them
+ * is an edit here, which hands them to the connection once committed.
+ */
+async function choicesOf(tx: Tx, name: string): Promise<McpChoices> {
+  const server = (await tx.doc(McpServers)).servers.find(
+    (saved) => saved.name === name,
+  )
+  return {
+    ...(server?.mode && { mode: server.mode }),
+    settings: overridesOf(await tx.doc(ToolSettingsDocument), {
+      kind: 'mcp',
+      name,
+    }),
+  }
+}
 
 /** Owns saved declarations and serializes owner edits, never network startup. */
 export async function createMcp(
@@ -56,8 +77,8 @@ export async function createMcp(
     }
     return entry
   }
-  const start = (server: McpServer) => {
-    const entry = openConnection(server, registry, {
+  const start = (server: McpServer, choices: McpChoices) => {
+    const entry = openConnection(server, choices, registry, {
       ...options,
       expired: () => {
         void edit(async () => {
@@ -69,10 +90,12 @@ export async function createMcp(
     })
     entries.set(server.name, entry)
   }
+  const committedChoices = (name: string) =>
+    harness.commit((tx) => choicesOf(tx, name), BACKGROUND_CONTEXT)
   const reconnect = async (name: string) => {
     const entry = get(name)
     await entry.close()
-    start(entry.server)
+    start(entry.server, await committedChoices(name))
   }
   const api: McpApi = {
     add: (input) =>
@@ -86,11 +109,12 @@ export async function createMcp(
           { kind: 'mcp', name: server.name },
           'token',
         )
-        await harness.commit(async (tx) => {
+        const choices = await harness.commit(async (tx) => {
           const doc = await tx.doc(McpServers)
           doc.servers.push(server)
+          return choicesOf(tx, server.name)
         }, BACKGROUND_CONTEXT)
-        start(server)
+        start(server, choices)
       }),
     remove: (name) =>
       edit(async () => {
@@ -105,6 +129,24 @@ export async function createMcp(
         entries.delete(name)
       }),
     reconnect: (name) => edit(() => reconnect(name)),
+    setMode: (name, mode) =>
+      edit(async () => {
+        const entry = get(name)
+        const chosen = parseMode(mode)
+        entry.configure(
+          await harness.commit(async (tx) => {
+            const saved = (await tx.doc(McpServers)).servers.find(
+              (server) => server.name === name,
+            )!
+            if (chosen === null) {
+              delete saved.mode
+            } else {
+              saved.mode = chosen
+            }
+            return choicesOf(tx, name)
+          }, BACKGROUND_CONTEXT),
+        )
+      }),
   }
   const changeSecret = (
     connection: Connection,
@@ -127,17 +169,19 @@ export async function createMcp(
       try {
         await write()
       } finally {
-        start(entry.server)
+        start(entry.server, await committedChoices(connection.name))
       }
     })
   const connections: ConnectionsSource &
     Pick<ConnectionsApi, 'updateToolSettings'> = {
     updateToolSettings: (connection, tool, change) =>
       edit(async () => {
-        get(connection.name)
-        await harness.commit(
-          (tx) => updateToolSettings(tx, connection, tool, change),
-          BACKGROUND_CONTEXT,
+        const entry = get(connection.name)
+        entry.configure(
+          await harness.commit(async (tx) => {
+            await updateToolSettings(tx, connection, tool, change)
+            return choicesOf(tx, connection.name)
+          }, BACKGROUND_CONTEXT),
         )
       }),
     list: () =>
@@ -176,13 +220,21 @@ export async function createMcp(
       }),
   }
   const saved = await harness.commit(
-    async (tx) => (await tx.doc(McpServers)).servers.map(parseServer),
+    async (tx) =>
+      Promise.all(
+        (await tx.doc(McpServers)).servers.map(async (server) => ({
+          server: parseServer(server),
+          choices: await choicesOf(tx, server.name),
+        })),
+      ),
     BACKGROUND_CONTEXT,
   )
-  saved.forEach(start)
+  saved.forEach(({ server, choices }) => start(server, choices))
   return {
     api,
     connections,
+    /** Answers calls to MCP tool names that aren't there (see unavailable.ts). */
+    extension: unavailableTools(registry, () => [...entries.keys()]),
     /** Every configured server's name, connected or not. */
     names: () => [...entries.keys()],
     close: async () => {

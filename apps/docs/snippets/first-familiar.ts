@@ -3,6 +3,7 @@ import {
   toRoomTranscript,
   type Transcript,
 } from '@familiar-ai/client'
+import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import { openWorkspace } from '@familiar-ai/core'
 import { createModels } from '@familiar-ai/core/models'
 import {
@@ -22,6 +23,8 @@ const workspace = await openWorkspace({
   models,
   chatModel: { provider: 'faux', modelId: 'demo' },
   timeZone: 'Europe/London',
+  // Runs the scripts of code mode, which reaches large MCP servers' tools.
+  codemodeSandbox: new CodemodeSandbox(),
 })
 
 try {

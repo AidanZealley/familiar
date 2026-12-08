@@ -26,7 +26,22 @@ const serverSchema = z.object({
       args: z.array(z.string()).default([]),
     }),
   ]),
+  /** How its tools reach the model (see `McpMode`); unset decides by weight. */
+  mode: z.enum(['eager', 'code']).optional(),
 })
+
+/**
+ * How a server's tools reach the model. `eager`: offered as plain tools on
+ * every request. `code`: never offered; scripts call them through the
+ * `codemode` tool, which lists the server in one line.
+ */
+export type McpMode = 'eager' | 'code'
+
+/**
+ * Above this weight, in estimated tokens, a server with no mode chosen is in
+ * code mode.
+ */
+export const AUTO_CODE_TOKENS = 3000
 
 export type McpServer = z.infer<typeof serverSchema>
 export type McpHttpTransport = Extract<McpServer['transport'], { type: 'http' }>
@@ -46,6 +61,12 @@ export type McpConnectionInfo = Omit<PluginConnectionInfo, 'kind'> & {
   status: McpStatus
   kind: 'mcp'
   transport: McpServer['transport']
+  /** The owner's choice; unset decides by `weight`. */
+  mode?: McpMode
+  /** The mode in effect: `mode`, or code above `AUTO_CODE_TOKENS`. */
+  effectiveMode: McpMode
+  /** Estimated tokens its turned-on tools' declarations cost each request when eager. */
+  weight: number
 }
 
 export type McpApi = {
@@ -57,6 +78,8 @@ export type McpApi = {
   add(server: McpServer): Promise<void>
   remove(name: string): Promise<void>
   reconnect(name: string): Promise<void>
+  /** Chooses how its tools reach the model; null lets its weight decide. */
+  setMode(name: string, mode: McpMode | null): Promise<void>
 }
 
 export const McpServers = defineDoc<{ servers: McpServer[] }>({
@@ -66,6 +89,15 @@ export const McpServers = defineDoc<{ servers: McpServer[] }>({
   initial: () => ({ servers: [] }),
   checkpointWhen: () => true,
 })
+
+/** A mode to choose, or null to let a server's weight decide. */
+export function parseMode(value: unknown): McpMode | null {
+  const parsed = serverSchema.shape.mode.unwrap().nullable().safeParse(value)
+  if (!parsed.success) {
+    throw new McpConfigError('Choose eager, code or null.')
+  }
+  return parsed.data
+}
 
 /** Used by both the owner API and HTTP input validation. */
 export function parseServer(value: unknown): McpServer {

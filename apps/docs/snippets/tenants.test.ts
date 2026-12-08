@@ -1,3 +1,4 @@
+import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import type { Author } from '@familiar-ai/core'
 import { createModels } from '@familiar-ai/core/models'
 import {
@@ -37,6 +38,7 @@ test('the session chooses the tenant, and tenants never see each other', async (
         models,
         chatModel: { provider: 'faux', modelId: 'demo' },
         timeZone: 'Europe/London',
+        codemodeSandbox: new CodemodeSandbox(),
       }
     },
   })

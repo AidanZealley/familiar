@@ -10,7 +10,7 @@ import {
   type Tool,
   type ToolAnnotations,
 } from '@modelcontextprotocol/server'
-import type { Scenario } from './scenario.ts'
+import { offeredTools, type Scenario } from './scenario.ts'
 
 // Pretend MCP services, so the Connections page has real connections in every
 // state without the demo reaching a network or starting a process.
@@ -288,21 +288,17 @@ export async function seedMcp(workspace: Workspace) {
 }
 
 export const mcp: Scenario = {
-  start: () =>
-    fauxAssistantMessage(fauxToolCall('tool_search', { query: 'echo' }), {
-      stopReason: 'toolUse',
-    }),
-  replies: {
-    tool_search: (output) => {
-      const name = output.match(/mcp__[a-z0-9-]+__echo/)?.[0]
-      return name
-        ? fauxAssistantMessage(
-            fauxToolCall(name, { text: 'Hello from an MCP server.' }),
-            { stopReason: 'toolUse' },
-          )
-        : fauxAssistantMessage(
-            'No echo tool is connected. On the Connections page, add an HTTP server at http://echo.demo.invalid/mcp.',
-          )
-    },
+  start: (context) => {
+    const name = offeredTools(context).find((tool) =>
+      /^mcp__[a-z0-9-]+__echo$/.test(tool),
+    )
+    return name
+      ? fauxAssistantMessage(
+          fauxToolCall(name, { text: 'Hello from an MCP server.' }),
+          { stopReason: 'toolUse' },
+        )
+      : fauxAssistantMessage(
+          'No echo tool is connected. On the Connections page, add an HTTP server at http://echo.demo.invalid/mcp.',
+        )
   },
 }

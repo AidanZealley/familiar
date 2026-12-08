@@ -39,6 +39,7 @@ export type {
   FormField,
   JournalLine,
   McpConnectionInfo,
+  McpMode,
   McpServer,
   MemoryState,
   FileErrorCode,

@@ -65,8 +65,9 @@ const compactingHost = (
   })
 
 test('compaction keeps requests under the context budget', async () => {
-  // Leave room for the native tool schemas while forcing compaction of the history.
-  const budget = 2_600
+  // Leave room for the native tool schemas, codemode's among them, while
+  // forcing compaction of the history.
+  const budget = 3_400
   const requests: number[] = []
   const { familiar: current, say } = await compactingHost(budget, (request) => {
     requests.push(tokensOf(request.context))
@@ -84,7 +85,7 @@ test('compaction keeps requests under the context budget', async () => {
     watch.value.entries.some((entry) => entry.kind === 'pi.compaction'),
   ).toBe(true)
   expect(requests.length).toBe(20)
-  // Unbounded, the last request would hold all twenty days, about 4,700 tokens.
+  // Unbounded, the last request would hold all twenty days, well over it.
   expect(Math.max(...requests)).toBeLessThan(budget)
 })
 

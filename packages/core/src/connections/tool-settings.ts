@@ -10,7 +10,10 @@ export type ToolSettings = {
   askBeforeRunning: boolean
 }
 
-type Overrides = Record<string, Record<string, Partial<ToolSettings>>>
+/** One connection's settings the owner changed, by tool. */
+export type ToolOverrides = Record<string, Partial<ToolSettings>>
+
+type Overrides = Record<string, ToolOverrides>
 
 export const ToolSettingsDocument = defineDoc<Overrides>({
   kind: 'familiar.tool-settings',
@@ -39,13 +42,28 @@ export async function prunePluginToolSettings(
   }
 }
 
+/** `connection`'s settings the owner changed, copied out of the document (or its draft). */
+export const overridesOf = (
+  overrides: Readonly<Overrides> | null | undefined,
+  connection: Connection,
+): ToolOverrides =>
+  JSON.parse(JSON.stringify(overrides?.[key(connection)] ?? {}))
+
 export function toolSettingsOf(
   overrides: Readonly<Overrides> | null | undefined,
   connection: Connection,
   tool: string,
   annotations: ToolAnnotations | undefined,
 ): ToolSettings {
-  const tools = overrides?.[key(connection)]
+  return settingsOf(overrides?.[key(connection)], tool, annotations)
+}
+
+/** A tool's settings, from its connection's overrides. */
+export function settingsOf(
+  tools: Readonly<ToolOverrides> | undefined,
+  tool: string,
+  annotations: ToolAnnotations | undefined,
+): ToolSettings {
   const chosen = tools && Object.hasOwn(tools, tool) ? tools[tool] : undefined
   return {
     enabled: chosen?.enabled ?? true,

@@ -1,3 +1,4 @@
+import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -136,6 +137,7 @@ test.skipIf(!hasImage)(
       models,
       chatModel: { provider: 'faux', modelId: 'faux-1' },
       timeZone: 'UTC',
+      codemodeSandbox: new CodemodeSandbox(),
       plugins: [
         computer({
           host,

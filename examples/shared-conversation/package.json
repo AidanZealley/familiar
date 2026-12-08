@@ -9,9 +9,11 @@
     "typecheck": "tsc"
   },
   "dependencies": {
+    "@earendil-works/pi-codemode": "catalog:",
     "@base-ui/react": "^1.9.0",
     "@familiar-ai/client": "workspace:*",
     "@familiar-ai/core": "workspace:*",
+    "quickjs-wasi": "3.6.2",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@shadcn/react": "^0.3.1",
     "@tailwindcss/vite": "^4",

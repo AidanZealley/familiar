@@ -186,8 +186,6 @@ async function connected(
 const toolUse = (
   call: ReturnType<typeof fauxToolCall> | ReturnType<typeof fauxToolCall>[],
 ) => fauxAssistantMessage(call, { stopReason: 'toolUse' })
-const searchFor = (query: string) =>
-  toolUse(fauxToolCall('tool_search', { query }))
 const callEcho = (text = 'Hello') =>
   toolUse(fauxToolCall('mcp__test__echo', { message: { text } }))
 
@@ -211,15 +209,17 @@ async function converse(
 const lastResult = (context: TranscriptContext | undefined) =>
   context?.messages.findLast((message) => message.role === 'toolResult')
 
-/** What `tool_search` answers for `query`, asked as a new message each time. */
-async function search(host: TestHost, query: string) {
-  const requests = await converse(
-    host,
-    `Search ${query} ${crypto.randomUUID()}`,
-    [searchFor(query), fauxAssistantMessage('Done.')],
-  )
+/** What a call to `name` answers, asked as a new message each time. */
+async function callTool(host: TestHost, name: string, args = {}) {
+  const requests = await converse(host, `Call ${crypto.randomUUID()}`, [
+    toolUse(fauxToolCall(name, args)),
+    fauxAssistantMessage('Done.'),
+  ])
   return lastResult(requests[1])
 }
+
+const offered = (context: TranscriptContext | undefined) =>
+  context ? offeredTools(context) : []
 
 test('removing an MCP server forgets its tool settings', async () => {
   const server = mcpServer()
@@ -333,21 +333,16 @@ test('a connection waits for its token, persists, follows tool changes and is cl
   server.state.token = 'replacement-token'
   await familiar.connections.setSecret(connection, 'token', server.state.token)
   await expect.poll(() => status(familiar)).toBe('connected')
-  expect(await search(host, 'add')).toMatchObject({
-    content: [
-      { type: 'text', text: expect.stringContaining('mcp__test__add') },
-    ],
+  expect(await callTool(host, 'mcp__test__add')).toMatchObject({
+    isError: false,
   })
 
-  // Removal takes its tools, the last server's tool search and its token
-  // with it, for good.
+  // Removal takes its tools and its token with it, for good.
   await familiar.mcp.remove('test')
-  expect(await search(host, 'add')).toMatchObject({
+  expect(await callTool(host, 'mcp__test__add')).toMatchObject({
+    isError: true,
     content: [
-      {
-        type: 'text',
-        text: expect.stringContaining('tool_search is not available'),
-      },
+      { text: expect.stringContaining("[error] There's no MCP server test.") },
     ],
   })
   expect(await secrets.get(connection, 'token')).toBeUndefined()
@@ -396,35 +391,34 @@ test('redirects fail without sending a bearer token to a different endpoint', as
   )
 })
 
-test('deferred tools are found by search, checked against nested schemas and read back', async () => {
+test("a light server's tools are offered, checked against nested schemas and read back", async () => {
   const server = mcpServer()
   const host = await connected(server)
   const requests = await converse(host, 'Echo my message.', [
-    searchFor('echo nested message'),
     callEcho('Hello from Familiar'),
     toolUse(fauxToolCall('mcp__test__echo', { message: {} })),
     fauxAssistantMessage('Done.'),
   ])
 
-  const offered = (context: TranscriptContext) =>
-    context.messages.flatMap((message) =>
-      message.role === 'system' ? (message.toolsAdded ?? []) : [],
-    )
-  expect(offered(requests[0]).map((tool) => tool.name)).not.toContain(
-    'mcp__test__echo',
-  )
   expect(
-    offered(requests[1]).find((tool) => tool.name === 'mcp__test__echo')
-      ?.parameters,
+    requests[0]!.messages
+      .flatMap((message) =>
+        message.role === 'system' ? (message.toolsAdded ?? []) : [],
+      )
+      .find((tool) => tool.name === 'mcp__test__echo')?.parameters,
   ).toMatchObject({ $defs: { message: { type: 'object' } } })
-  expect(lastResult(requests[2])).toMatchObject({
+  expect(await info(host.workspace())).toMatchObject({
+    effectiveMode: 'eager',
+    weight: expect.any(Number),
+  })
+  expect(lastResult(requests[1])).toMatchObject({
     isError: false,
     content: [
       { type: 'text', text: expect.stringContaining('Hello from Familiar') },
     ],
   })
   // The malformed call never reaches the server.
-  expect(lastResult(requests[3])).toMatchObject({ isError: true })
+  expect(lastResult(requests[2])).toMatchObject({ isError: true })
   expect(server.state.calls).toBe(1)
 })
 
@@ -443,11 +437,10 @@ test('a tool keeps its annotations and the model reads its hints', async () => {
     annotations,
     askBeforeRunning: false,
   })
-  const [, found] = await converse(host, 'Find echo.', [
-    searchFor('echo nested message'),
+  const [request] = await converse(host, 'Hello.', [
     fauxAssistantMessage('Done.'),
   ])
-  const added = found!.messages.flatMap((message) =>
+  const added = request!.messages.flatMap((message) =>
     message.role === 'system' ? (message.toolsAdded ?? []) : [],
   )
   expect(
@@ -472,7 +465,7 @@ test.for(['Stop', 'a restart'] as const)(
       return { content: [{ type: 'text', text: 'Cancelled' }] }
     }
     const host = await connected(server)
-    host.faux.setResponses([searchFor('echo'), callEcho()])
+    host.faux.setResponses([callEcho()])
     const entry = await host.dm().post({
       author: { id: 'owner', name: 'owner' },
       text: 'Wait.',
@@ -505,11 +498,10 @@ test.for(['dropResponse', 'expire', 'unauthorized'] as const)(
       server.state[failure] = true
     }
     const requests = await converse(host, 'Echo.', [
-      searchFor('echo'),
       callEcho(),
       fauxAssistantMessage('The call failed.'),
     ])
-    expect(lastResult(requests[2])).toMatchObject({ isError: true })
+    expect(lastResult(requests[1])).toMatchObject({ isError: true })
     // Only a lost response ran on the server, and it ran once.
     expect(server.state.calls).toBe(failure === 'dropResponse' ? 1 : 0)
     await expect
@@ -560,7 +552,6 @@ test('parallel expired calls do not reconnect a replacement session', async () =
   const adding = familiar.mcp.add({ ...home, name: 'other' })
   await blocked.promise
   await converse(host, 'Echo twice.', [
-    searchFor('echo'),
     toolUse([
       fauxToolCall(
         'mcp__test__echo',
@@ -612,7 +603,7 @@ test('an unavailable server neither blocks chat nor survives removal during star
   expect(await familiar.connections.list()).toEqual([])
 })
 
-test('a Familiar with no MCP connection has no tool search', async () => {
+test('only a Familiar that uses a connection is offered its tools', async () => {
   const host = await connected(mcpServer())
   const workspace = host.workspace()
   // Bo opts in to nothing; the host's Familiar uses the connection.
@@ -623,7 +614,7 @@ test('a Familiar with no MCP connection has no tool search', async () => {
     mcp: ['test'],
   })
 
-  const offered = async (
+  const offeredIn = async (
     dm: Awaited<ReturnType<typeof workspace.rooms.get>>,
   ) => {
     let tools: string[] = []
@@ -641,8 +632,8 @@ test('a Familiar with no MCP connection has no tool search', async () => {
   const boDm = await workspace.rooms.get(
     await workspace.rooms.dm(bo.id, 'aidan'),
   )
-  expect(await offered(boDm)).not.toContain('tool_search')
-  expect(await offered(host.dm())).toContain('tool_search')
+  expect(await offeredIn(boDm)).not.toContain('mcp__test__echo')
+  expect(await offeredIn(host.dm())).toContain('mcp__test__echo')
 })
 
 // A server can ask the person mid-call: the question waits in the chat, and
@@ -667,7 +658,6 @@ test.for(['accept', 'decline'] as const)(
     watch.start(async () => {})
     onTestFinished(() => void watch.stop())
     const replying = converse(host, 'Print it.', [
-      searchFor('echo'),
       callEcho(),
       fauxAssistantMessage('Done.'),
     ])
@@ -693,7 +683,7 @@ test.for(['accept', 'decline'] as const)(
           : { action },
       )
     const requests = await replying
-    expect(lastResult(requests[2])).toMatchObject({
+    expect(lastResult(requests[1])).toMatchObject({
       content: [
         {
           text: expect.stringContaining(
@@ -706,3 +696,76 @@ test.for(['accept', 'decline'] as const)(
     })
   },
 )
+
+// The owner's mode and tool settings re-derive the server's tools in the
+// registry from the tool list it already has: no new session.
+test('mode and tool settings change what is offered without reconnecting', async () => {
+  const server = mcpServer()
+  server.state.tools = [
+    echo,
+    {
+      name: 'add',
+      description: 'Add numbers',
+      inputSchema: { type: 'object' },
+    },
+  ]
+  const host = await connected(server)
+  const workspace = host.workspace()
+  const sessions = () =>
+    server.state.methods.filter(
+      (method) => method === 'initialize' || method === 'server/discover',
+    ).length
+  const before = sessions()
+  const ask = async () =>
+    offered(
+      (
+        await converse(host, `Hi ${crypto.randomUUID()}`, [
+          fauxAssistantMessage('Hello.'),
+        ])
+      )[0],
+    )
+
+  expect(await ask()).toEqual(
+    expect.arrayContaining(['mcp__test__echo', 'mcp__test__add']),
+  )
+  await workspace.mcp.setMode('test', 'code')
+  expect(await info(workspace)).toMatchObject({
+    mode: 'code',
+    effectiveMode: 'code',
+  })
+  expect(await ask()).not.toContain('mcp__test__echo')
+  // Called directly, it says where it's called from instead.
+  expect(await callTool(host, 'mcp__test__echo')).toMatchObject({
+    content: [
+      {
+        text: expect.stringContaining(
+          'mcp__test__echo is only called from codemode, as tools.mcp__test__echo(args).',
+        ),
+      },
+    ],
+  })
+
+  await workspace.mcp.setMode('test', null)
+  await workspace.connections.updateToolSettings(connection, 'add', {
+    enabled: false,
+  })
+  const tools = await ask()
+  expect(tools).toContain('mcp__test__echo')
+  expect(tools).not.toContain('mcp__test__add')
+  // A turned-off or unknown name gets the server's current tools.
+  expect(await callTool(host, 'mcp__test__add')).toMatchObject({
+    content: [
+      {
+        text: expect.stringContaining('test has no tool add. Its tools: echo.'),
+      },
+    ],
+  })
+  expect((await info(workspace)).mode).toBeUndefined()
+  expect(sessions()).toBe(before)
+
+  // The choice is saved with the server.
+  await workspace.mcp.setMode('test', 'code')
+  const reopened = (await host.reopen()).workspace
+  await expect.poll(() => status(reopened)).toBe('connected')
+  expect(await info(reopened)).toMatchObject({ effectiveMode: 'code' })
+})

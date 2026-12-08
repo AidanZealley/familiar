@@ -89,7 +89,9 @@ function scenarioReply(request: ScriptedRequest) {
       const matched = Object.entries(scenarios).find(([word]) =>
         new RegExp(`\\b${word}\\b`).test(request.text.toLowerCase()),
       )
-      return matched ? matched[1].start() : fauxAssistantMessage(markdownReply)
+      return matched
+        ? matched[1].start(request.context)
+        : fauxAssistantMessage(markdownReply)
     }
   }
 }

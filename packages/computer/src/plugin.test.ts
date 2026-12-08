@@ -1,3 +1,4 @@
+import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import {
   memorySecrets,
   openWorkspace,
@@ -51,6 +52,7 @@ async function open(
     models,
     chatModel: { provider: 'faux', modelId: 'faux-1' },
     timeZone: 'UTC',
+    codemodeSandbox: new CodemodeSandbox(),
     files,
     plugins: [computer({ host, exports, files })],
     defaultCapabilities: { plugins: ['computer'] },

@@ -182,6 +182,7 @@ const ROUTES = {
   'mcp.add': ['POST', '/mcp'],
   'mcp.remove': ['DELETE', '/mcp/notes'],
   'mcp.reconnect': ['POST', '/mcp/notes/reconnect'],
+  'mcp.setMode': ['PATCH', '/mcp/notes'],
   'familiars.list': ['GET', '/familiars'],
   'familiars.create': ['POST', '/familiars'],
   'defaults.get': ['GET', '/defaults/capabilities'],

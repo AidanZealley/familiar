@@ -15,6 +15,7 @@ import type {
   FileRef,
   ImageRef,
   JournalLine,
+  McpMode,
   McpServer,
   Mention,
   ModelDefaults,
@@ -138,6 +139,9 @@ export const workspaceCommands = (api: Api) => ({
       succeed(api.mcp[':name'].$delete({ param: { name } })),
     reconnect: (name: string) =>
       succeed(api.mcp[':name'].reconnect.$post({ param: { name } })),
+    /** Null lets the server's weight decide. */
+    setMode: (name: string, mode: McpMode | null) =>
+      succeed(api.mcp[':name'].$patch({ param: { name }, json: { mode } })),
   },
   familiars: {
     list: (): Promise<FamiliarSummary[]> => read(api.familiars.$get()),

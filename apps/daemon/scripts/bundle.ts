@@ -28,6 +28,15 @@ const photonWorker = resolve(
   '../node-worker.js',
 )
 const photon = createRequire(photonWorker)('@silvia-odwyer/photon/package.json')
+// The manifest names pi-codemode through the pnpm catalog, which npm can't
+// read, so the release names its installed version, read from the daemon's
+// install since the package doesn't export its package.json.
+const codemode = JSON.parse(
+  await readFile(
+    resolve(daemon, 'node_modules/@earendil-works/pi-codemode/package.json'),
+    'utf8',
+  ),
+)
 
 await rm(dist, { recursive: true, force: true })
 await mkdir(dist, { recursive: true })
@@ -65,8 +74,7 @@ await writeFile(
       engines: workspace.engines,
       files: ['*.js', 'web'],
       dependencies: {
-        '@earendil-works/pi-codemode':
-          manifest.dependencies['@earendil-works/pi-codemode'],
+        '@earendil-works/pi-codemode': codemode.version,
         // Its WebAssembly, which pi-durable finds as a package.
         '@silvia-odwyer/photon': photon.version,
         piscina: manifest.dependencies.piscina,

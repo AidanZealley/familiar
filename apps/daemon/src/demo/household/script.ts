@@ -49,9 +49,8 @@ export const use = (name: string, args: Args = {}, think?: string): Step => ({
   ...(think && { think }),
 })
 
-/** Finds an MCP tool with tool_search, then calls it: their tools are deferred. */
+/** Calls an MCP server's tool. The demo's servers are small, so eager. */
 export const mcp = (server: string, tool: string, args: Args = {}): Step[] => [
-  use('tool_search', { query: tool.replaceAll('_', ' ') }),
   use(`mcp__${server}__${tool}`, args),
 ]
 
