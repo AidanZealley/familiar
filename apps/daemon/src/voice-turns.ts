@@ -28,8 +28,9 @@ import type { RequestKind, Understand } from './voice-request.ts'
  * One line of a turn's NDJSON response: which Familiar is answering, first,
  * then its acknowledgment, said while it thinks, then a sentence to say, a
  * tool the Familiar is calling after what it has said so far, or how the
- * turn ended. Later `ack` lines say it's still working, after a while with
- * nothing said; like the first, they're never part of its reply.
+ * turn ended. Later `ack` lines say which tool it's using, as it starts
+ * each, and that it's still working, after a while with nothing said; like
+ * the first, they're never part of its reply.
  */
 export type VoiceLine =
   | { type: 'familiar'; id: number; name: string }
@@ -62,6 +63,40 @@ export const PROGRESS = [
   'Still on it.',
   'Bear with me.',
 ]
+
+/** Tools a Familiar uses without saying so: steps toward another tool. */
+const UNSPOKEN_TOOLS = new Set(['tool_search', 'stay_quiet'])
+
+/** What's said as a Familiar starts using a tool, for tools it often uses. */
+const TOOL_PHRASES: Record<string, string> = {
+  web_search: 'Searching the web.',
+  web_fetch: 'Reading a web page.',
+  recall: 'Checking my memory.',
+  read_memory: 'Checking my memory.',
+  current_time: 'Checking the time.',
+}
+
+const words = (name: string) => name.replace(/[_-]+/g, ' ').trim()
+
+/**
+ * What's said as a Familiar starts using the tool `name`, if anything: an
+ * MCP server's tools by the server, as `mcp__home-assistant__HassTurnOn`
+ * reads as `Using home assistant.`, browser tools as the browser, and any
+ * other by its name in words.
+ */
+export const toolPhrase = (name: string) => {
+  if (UNSPOKEN_TOOLS.has(name)) {
+    return undefined
+  }
+  const server = /^mcp__(.+?)__/.exec(name)?.[1]
+  if (server) {
+    return `Using ${words(server)}.`
+  }
+  if (name.startsWith('browser_')) {
+    return 'Using the browser.'
+  }
+  return TOOL_PHRASES[name] ?? `Using ${words(name)}.`
+}
 
 /** How long a turn stays quiet before saying it's still working, then again. */
 export const QUIET = { first: 10_000, again: 20_000 }
@@ -182,19 +217,29 @@ function reading(
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       // After `ms` with nothing said, says it's still working, then again
-      // while it stays quiet. Anything said starts the wait over.
+      // while it stays quiet.
       const waitQuietly = (ms: number) => {
         hush()
         quiet = setTimeout(() => {
-          controller.enqueue(line({ type: 'ack', text: pick(PROGRESS) }))
-          waitQuietly(QUIET.again)
+          send({ type: 'ack', text: pick(PROGRESS) }, QUIET.again)
         }, ms)
       }
 
-      const send = (value: VoiceLine) => {
+      // The last line said, so the same tool isn't announced twice running.
+      let said: string | undefined
+      // Sends `value`, announcing a tool as it starts. Anything said starts
+      // the wait over, `quietFor` long; an unannounced tool doesn't.
+      const send = (value: VoiceLine, quietFor = QUIET.first) => {
+        if (value.type === 'tool') {
+          const phrase = toolPhrase(value.name)
+          if (phrase && phrase !== said) {
+            send({ type: 'ack', text: phrase })
+          }
+        }
         controller.enqueue(line(value))
         if (value.type === 'say' || value.type === 'ack') {
-          waitQuietly(QUIET.first)
+          said = value.text
+          waitQuietly(quietFor)
         }
       }
       const say = (text: string) => send({ type: 'say', text })

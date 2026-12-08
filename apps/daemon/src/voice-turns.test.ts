@@ -191,7 +191,11 @@ function playedRoom() {
     watch.value = activity
     await listener?.({ kind: 'value', value: activity, ops: [] } as never)
   }
-  const running = (round: number, text: string, more: object = {}) =>
+  const running = (
+    round: number,
+    message: string | Message,
+    more: object = {},
+  ) =>
     show({
       1: {
         familiar: 1,
@@ -200,7 +204,7 @@ function playedRoom() {
         round,
         generation: {
           attempt: 0,
-          message: { role: 'assistant', content: [{ type: 'text', text }] },
+          message: typeof message === 'string' ? said(message) : message,
         },
         ...more,
       },
@@ -304,6 +308,35 @@ test('says it is still working while quiet a while, until the turn ends', async 
   // Nothing after the turn ends.
   vi.advanceTimersByTime(QUIET.first * 10)
   expect(await next()).toBeUndefined()
+})
+
+test('says which tool it starts using, unless it just said so', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const { app, running } = playedRoom()
+  const next = await reader(
+    await app.request('/', turn({ familiar: 1, text: 'Hi', requestId: 'a' })),
+  )
+  const home = (tool: string) => `mcp__home-assistant__${tool}`
+
+  await running(0, said('Turning it on.', home('HassTurnOn')))
+  expect(await next()).toEqual({ type: 'say', text: 'Turning it on.' })
+  expect(await next()).toEqual({ type: 'ack', text: 'Using home assistant.' })
+  expect(await next()).toMatchObject({ type: 'tool' })
+
+  // The same again goes unsaid, and doesn't start the wait over.
+  vi.advanceTimersByTime(QUIET.first - 1)
+  await running(1, said('', home('HassGetState')))
+  expect(await next()).toMatchObject({ type: 'tool' })
+  vi.advanceTimersByTime(1)
+  expect(PROGRESS).toContain(((await next()) as { text: string }).text)
+
+  // Once something else is said, it's announced again.
+  await running(2, said('', home('HassTurnOff')))
+  expect(await next()).toEqual({ type: 'ack', text: 'Using home assistant.' })
+  expect(await next()).toMatchObject({ type: 'tool' })
 })
 
 test('a question ends the spoken turn, leaving it to answer in the app', async () => {
