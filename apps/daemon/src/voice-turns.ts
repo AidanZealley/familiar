@@ -28,7 +28,8 @@ import type { RequestKind, Understand } from './voice-request.ts'
  * One line of a turn's NDJSON response: which Familiar is answering, first,
  * then its acknowledgment, said while it thinks, then a sentence to say, a
  * tool the Familiar is calling after what it has said so far, or how the
- * turn ended.
+ * turn ended. Later `ack` lines say it's still working, after a while with
+ * nothing said; like the first, they're never part of its reply.
  */
 export type VoiceLine =
   | { type: 'familiar'; id: number; name: string }
@@ -55,10 +56,20 @@ export const ACKNOWLEDGMENTS: Record<RequestKind, readonly string[]> = {
   chat: ['Hmm.', 'Mm.'],
 }
 
-const acknowledgment = (kind: RequestKind) => {
-  const phrases = ACKNOWLEDGMENTS[kind]
-  return phrases[Math.floor(Math.random() * phrases.length)]!
-}
+/** What's said, after a while with nothing said, while it still works. */
+export const PROGRESS = [
+  'Still working on it.',
+  'Still on it.',
+  'Bear with me.',
+]
+
+/** How long a turn stays quiet before saying it's still working, then again. */
+export const QUIET = { first: 10_000, again: 20_000 }
+
+const pick = (phrases: readonly string[]) =>
+  phrases[Math.floor(Math.random() * phrases.length)]!
+
+const acknowledgment = (kind: RequestKind) => pick(ACKNOWLEDGMENTS[kind])
 
 /** The longest `location` a device may name. */
 const LOCATION_LENGTH = 100
@@ -147,7 +158,8 @@ type Ending = ReplyData | 'question' | 'unreadable' | undefined
 
 /**
  * `familiar`'s reply to `entry` as lines to read aloud: who's answering and
- * `ack`, its acknowledgment, then what it writes, a
+ * `ack`, its acknowledgment, then what it writes, that it's still working
+ * whenever it's been quiet a while, a
  * paragraph at a time as each is finished, then the rest once it has
  * replied, then how the turn ended. A question for the person ends the
  * reading early: it's theirs to answer in the app. `turns` is the room's
@@ -163,9 +175,28 @@ function reading(
   const encoder = new TextEncoder()
   const line = (value: VoiceLine) =>
     encoder.encode(`${JSON.stringify(value)}\n`)
+  // The wait, while nothing's said, before saying it's still working. Cleared
+  // once the turn ends or its caller goes.
+  let quiet: ReturnType<typeof setTimeout> | undefined
+  const hush = () => clearTimeout(quiet)
   return new ReadableStream<Uint8Array>({
     async start(controller) {
-      const send = (value: VoiceLine) => controller.enqueue(line(value))
+      // After `ms` with nothing said, says it's still working, then again
+      // while it stays quiet. Anything said starts the wait over.
+      const waitQuietly = (ms: number) => {
+        hush()
+        quiet = setTimeout(() => {
+          controller.enqueue(line({ type: 'ack', text: pick(PROGRESS) }))
+          waitQuietly(QUIET.again)
+        }, ms)
+      }
+
+      const send = (value: VoiceLine) => {
+        controller.enqueue(line(value))
+        if (value.type === 'say' || value.type === 'ack') {
+          waitQuietly(QUIET.first)
+        }
+      }
       const say = (text: string) => send({ type: 'say', text })
       send({ type: 'familiar', id: familiar, name })
       send({ type: 'ack', text: ack })
@@ -235,10 +266,13 @@ function reading(
         // Nothing live is read after this, so the reply's rest follows it.
         await turns.stop()
       }
-      controller.enqueue(line({ type: 'done', outcome: end(ending) }))
+      const outcome = end(ending)
+      hush()
+      controller.enqueue(line({ type: 'done', outcome }))
       controller.close()
     },
     cancel: async () => {
+      hush()
       await turns.stop()
     },
   })
