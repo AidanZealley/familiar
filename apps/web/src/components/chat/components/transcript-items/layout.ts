@@ -8,6 +8,8 @@ export type RunHead = {
   time?: number
   /** The run's last item, under which a DM shows the time. */
   last: string
+  /** What the run says, to read aloud. */
+  text: string
 }
 
 type Turn = Extract<TranscriptItem, { type: 'reply' }>
@@ -24,14 +26,17 @@ export const replyRuns = (items: readonly TranscriptItem[]) => {
   const heads = new Map<string, RunHead>()
   let head: Turn | undefined
   let last: Turn | undefined
+  let texts: string[] = []
   const close = () => {
     if (head && last) {
       heads.set(head.id, {
         last: last.id,
         ...(last.at !== undefined && { time: last.at }),
+        text: texts.join('\n\n'),
       })
     }
     head = last = undefined
+    texts = []
   }
   for (const item of items) {
     if (item.type !== 'reply') {
@@ -45,6 +50,9 @@ export const replyRuns = (items: readonly TranscriptItem[]) => {
     } else {
       close()
       head = last = item
+    }
+    if (item.type === 'reply' && item.text.trim()) {
+      texts.push(item.text.trim())
     }
   }
   close()

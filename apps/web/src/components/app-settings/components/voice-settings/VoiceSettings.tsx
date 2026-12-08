@@ -21,6 +21,7 @@ import { providerKeysQuery } from '@/lib/providers'
 import {
   saveVoice,
   testVoice,
+  voiceChoicesQuery,
   voiceQuery,
   type VoiceChange,
   type VoiceService,
@@ -85,6 +86,7 @@ export const VoiceSettings = ({ voice }: VoiceSettingsProps) => {
     mutationFn: () => saveVoice(changeOf(draft)),
     onSuccess: (saved) => {
       queryClient.setQueryData(voiceQuery.queryKey, saved)
+      void queryClient.invalidateQueries(voiceChoicesQuery)
       setDraft(draftOf(saved))
       test.reset()
     },
@@ -194,7 +196,7 @@ export const VoiceSettings = ({ voice }: VoiceSettingsProps) => {
             <ChoiceCard
               value="server"
               title="Your own service"
-              description="Anything with OpenAI’s audio API, such as lipservice or Speaches."
+              description="Anything with OpenAI’s audio API, such as Speaches."
             >
               {draft.service === 'server' && (
                 <>
