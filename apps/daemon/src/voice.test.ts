@@ -211,6 +211,21 @@ test('a Familiar speaks in its own voice, and a voice can be tried', async () =>
   )
   await app.request('/speech', speech({ text: 'Hi', voice: 'rex' }))
   expect(JSON.parse(sent(fetch, 2).init.body as string).voice).toBe('rex')
+
+  // Raw samples, for players that can't decode MP3.
+  const raw = await app.request(
+    '/speech',
+    speech({ text: 'Hi', familiar: 1, format: 'pcm' }),
+  )
+  expect(raw.headers.get('content-type')).toBe('audio/pcm;rate=24000')
+  expect(JSON.parse(sent(fetch, 3).init.body as string).response_format).toBe(
+    'pcm',
+  )
+  const bad = await app.request(
+    '/speech',
+    speech({ text: 'Hi', format: 'ogg' }),
+  )
+  expect(bad.status).toBe(400)
 })
 
 test('voices come from the service, or none where it lists none', async () => {

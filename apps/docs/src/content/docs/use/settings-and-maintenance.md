@@ -52,7 +52,7 @@ Familiar reaches OpenAI's models through your ChatGPT sign-in. To use Anthropic,
 
 **Test** says a sentence and listens to it, so you hear about a wrong key or address before you need it. Your Familiars' names are sent with each recording so they're spelled right.
 
-Each Familiar's **Profile** then has a **Voice**, chosen from the service's voices with a sample of each, and the button beside a reply's time reads it aloud in that voice. Your own service lists its voices at `GET /audio/voices`, as `[{ "id": "…", "name": "…" }]`; without that, it speaks in its default.
+Each Familiar's **Profile** then has a **Voice**, chosen from the service's voices with a sample of each, and the button beside a reply's time reads it aloud in that voice. Your own service lists its voices at `GET /audio/voices`, as `[{ "id": "…", "name": "…" }]`; without that, it speaks in its default. Home Assistant's voice satellites ask for raw `pcm` audio as well as `mp3`.
 
 Recordings go to that service and its providers; Familiar keeps none. The microphone needs the web app's HTTPS address, or the computer Familiar runs on. `FAMILIAR_VOICE_URL`, with `FAMILIAR_VOICE_TOKEN`, sets your own service from the environment instead, as a development daemon might.
 

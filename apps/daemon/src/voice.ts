@@ -25,6 +25,17 @@ const OPENROUTER = {
   voice: 'eve',
 }
 
+/**
+ * The audio speech can come as, by its content type: MP3, or raw samples
+ * as the OpenAI audio API sends them, 24 kHz signed 16-bit little-endian
+ * mono, for players that need no decoding, such as voice satellites.
+ */
+const SPEECH_FORMATS = {
+  mp3: 'audio/mpeg',
+  pcm: 'audio/pcm;rate=24000',
+} as const
+type SpeechFormat = keyof typeof SPEECH_FORMATS
+
 /** xAI's voices, which OpenRouter offers no list of. */
 const XAI_VOICES =
   'altair ara atlas aurora carina castor celeste cosmo eve helios helix iris kepler leo liora lumen luna lux naksh orion perseus rex rigel sal sirius ursa zagan zenith'
@@ -203,14 +214,15 @@ export function voiceRoutes({
     ].slice(0, MAX_KEYTERMS)
 
   /**
-   * `text` as MP3, streamed as it's made, in `voice` or else the service's
-   * default.
+   * `text` as `format`, streamed as it's made, in `voice` or else the
+   * service's default.
    */
   const speak = async (
     target: Target,
     text: string,
     signal: AbortSignal,
     voice?: string,
+    format: SpeechFormat = 'mp3',
   ) => {
     const response = await call(target, 'audio/speech', {
       headers: { 'content-type': 'application/json' },
@@ -221,7 +233,7 @@ export function voiceRoutes({
         }),
         ...(voice && { voice }),
         input: text,
-        response_format: 'mp3',
+        response_format: format,
       }),
       signal,
     })
@@ -363,7 +375,7 @@ export function voiceRoutes({
       .post(
         '/speech',
         validator('json', (body, c) => {
-          const { text, familiar, voice } = (body ?? {}) as Record<
+          const { text, familiar, voice, format } = (body ?? {}) as Record<
             string,
             unknown
           >
@@ -392,14 +404,22 @@ export function voiceRoutes({
           ) {
             return c.json({ error: `voice must be a voice's ID` }, 400)
           }
+          if (
+            format !== undefined &&
+            (typeof format !== 'string' ||
+              !Object.hasOwn(SPEECH_FORMATS, format))
+          ) {
+            return c.json({ error: 'format must be mp3 or pcm' }, 400)
+          }
           return {
             text,
             familiar: familiar as number | undefined,
             voice: voice as string | undefined,
+            format: (format ?? 'mp3') as SpeechFormat,
           }
         }),
         async (c) => {
-          const { text, familiar, voice } = c.req.valid('json')
+          const { text, familiar, voice, format } = c.req.valid('json')
           const target = await targetOf()
           const audio = await speak(
             target,
@@ -407,9 +427,10 @@ export function voiceRoutes({
             c.req.raw.signal,
             voice ??
               (familiar === undefined ? undefined : voices.get(familiar)),
+            format,
           )
           return new Response(audio, {
-            headers: { 'content-type': 'audio/mpeg' },
+            headers: { 'content-type': SPEECH_FORMATS[format] },
           })
         },
       )
