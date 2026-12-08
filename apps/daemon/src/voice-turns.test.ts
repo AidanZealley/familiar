@@ -10,6 +10,7 @@ import {
 import { scriptedModels } from '@familiar-ai/core/models/scripted'
 import { expect, onTestFinished, test } from 'vitest'
 import {
+  ACKNOWLEDGMENTS,
   createSpeech,
   sentences,
   spokenNote,
@@ -82,7 +83,7 @@ test('speech reads each sentence once, round by round and in order, with its too
   ])
 })
 
-test('a spoken turn goes to the DM with where it was said, and streams the reply to read aloud', async () => {
+test('a spoken turn goes to the DM of the Familiar it names, with where it was said, and streams the reply to read aloud', async () => {
   const shown: (string | undefined)[] = []
   const workspace = await openWorkspace({
     storage: new MemoryStorage(),
@@ -99,25 +100,41 @@ test('a spoken turn goes to the DM with where it was said, and streams the reply
     timeZone: 'UTC',
   })
   onTestFinished(() => workspace.dismiss())
-  const { id } = await workspace.familiars.create({ name: 'GLaDOS' })
-  const app = voiceTurnRoutes({ workspace, person: AIDAN })
+  const glados = await workspace.familiars.create({ name: 'GLaDOS' })
+  const { id } = await workspace.familiars.create({ name: 'Printy' })
+  const app = voiceTurnRoutes({
+    workspace,
+    person: AIDAN,
+    // As a classifier would choose: the Familiar named, else the usual one.
+    understand: async (text, familiars, usual) => ({
+      familiar: familiars.find(({ name }) => text.includes(name))?.id ?? usual,
+      kind: 'act',
+    }),
+  })
 
   const response = await app.request(
     '/',
     turn({
-      familiar: id,
-      text: "What's the temperature in here?",
+      familiar: glados.id,
+      text: "Ask Printy what's the temperature in here?",
       location: "Kids' room",
       requestId: 'r1',
     }),
   )
   expect(response.headers.get('content-type')).toBe('application/x-ndjson')
-  expect(await lines(response)).toEqual([
+  const [familiar, ack, ...rest] = await lines(response)
+  expect(familiar).toEqual({ type: 'familiar', id, name: 'Printy' })
+  // Acknowledged at once, as fits being asked to do something.
+  expect(ack).toEqual({ type: 'ack', text: expect.any(String) })
+  const said = (ack as { text: string }).text
+  expect(ACKNOWLEDGMENTS.act).toContain(said)
+  expect(rest).toEqual([
     { type: 'say', text: "It's 19 degrees." },
     { type: 'say', text: 'The heating is on.' },
     { type: 'done', outcome: 'answered' },
   ])
-  expect(shown).toEqual([spokenNote("Kids' room")])
+  // Told what was said for it, so it doesn't say it again.
+  expect(shown).toEqual([spokenNote(said, "Kids' room")])
   expect(shown[0]).toContain("in Kids' room")
 
   // The exchange is in the owner's DM, as typed messages are.
@@ -127,7 +144,7 @@ test('a spoken turn goes to the DM with where it was said, and streams the reply
   const { items } = await dm.history({ order: 'ascending' }, 10)
   expect(items[0]!.data).toMatchObject({
     author: AIDAN,
-    text: "What's the temperature in here?",
+    text: "Ask Printy what's the temperature in here?",
   })
 })
 
@@ -194,11 +211,11 @@ function playedRoom() {
   }
 }
 
-/** Reads `response`'s lines as they arrive. */
-function reader(response: Response) {
+/** Reads `response`'s lines as they arrive, after who's answering. */
+async function reader(response: Response) {
   const lines = response.body!.pipeThrough(new TextDecoderStream()).getReader()
   let buffered = ''
-  return async () => {
+  const next = async () => {
     while (!buffered.includes('\n')) {
       const { value, done } = await lines.read()
       if (done) {
@@ -211,11 +228,17 @@ function reader(response: Response) {
     buffered = buffered.slice(at + 1)
     return JSON.parse(line) as VoiceLine
   }
+  expect(await next()).toEqual({ type: 'familiar', id: 1, name: 'GLaDOS' })
+  // Without understanding, acknowledged as if asked to find something out.
+  const ack = await next()
+  expect(ack).toMatchObject({ type: 'ack' })
+  expect(ACKNOWLEDGMENTS.ask).toContain((ack as { text: string }).text)
+  return next
 }
 
 test('speaks each finished sentence while the Familiar is still writing, then the rest from its reply', async () => {
   const { app, running, reply } = playedRoom()
-  const next = reader(
+  const next = await reader(
     await app.request('/', turn({ familiar: 1, text: 'Hi', requestId: 'a' })),
   )
 
@@ -251,7 +274,7 @@ test('speaks each finished sentence while the Familiar is still writing, then th
 
 test('a question ends the spoken turn, leaving it to answer in the app', async () => {
   const { app, running } = playedRoom()
-  const next = reader(
+  const next = await reader(
     await app.request('/', turn({ familiar: 1, text: 'Hi', requestId: 'a' })),
   )
   await running(0, '', { questions: [{ id: 'q', kind: 'tool' }] })
@@ -268,7 +291,7 @@ test('a failed or stopped reply is said as such', async () => {
     ['stopped', 'GLaDOS was stopped.'],
   ] as const) {
     const { app, reply } = playedRoom()
-    const next = reader(
+    const next = await reader(
       await app.request('/', turn({ familiar: 1, text: 'Hi', requestId: 'a' })),
     )
     reply({ outcome })

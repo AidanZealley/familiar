@@ -11,21 +11,28 @@ import {
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
 import { speakable } from './speakable.ts'
+import type { RequestKind, Understand } from './voice-request.ts'
 
 /**
  * Spoken turns with a Familiar, mounted at `/voice/turns`, for voice devices
  * such as Home Assistant's: a person's words go to their DM with the
- * Familiar, and its reply comes back as text to read aloud while it's
- * written, a sentence at a time, with a line for each tool it uses. Nothing is kept here: the DM holds the exchange, and a request
+ * Familiar they're for, the one they name or else the device's own. A short
+ * acknowledgment comes back at once, to say while it thinks, then its reply
+ * as text to read aloud while it's written, a sentence at a time, with a
+ * line for each tool it uses. Nothing is kept here: the DM holds the exchange, and a request
  * only reads it after posting, so a caller that hangs up loses only the
  * speech. The reply still lands in the DM.
  */
 
 /**
- * One line of a turn's NDJSON response: a sentence to say, a tool the
- * Familiar is calling after what it has said so far, or how the turn ended.
+ * One line of a turn's NDJSON response: which Familiar is answering, first,
+ * then its acknowledgment, said while it thinks, then a sentence to say, a
+ * tool the Familiar is calling after what it has said so far, or how the
+ * turn ended.
  */
 export type VoiceLine =
+  | { type: 'familiar'; id: number; name: string }
+  | { type: 'ack'; text: string }
   | { type: 'say'; text: string }
   | { type: 'tool'; id: string; name: string }
   | { type: 'done'; outcome: 'answered' | 'failed' | 'stopped' | 'question' }
@@ -34,18 +41,42 @@ export type VoiceTurnOptions = {
   workspace: Pick<Workspace, 'familiars' | 'rooms'>
   /** Who speaks: the owner, whose DMs the turns go to. */
   person: Author
+  /**
+   * Who words are for and what they ask; without it, the device's own
+   * Familiar answers, acknowledging as if asked to find something out.
+   */
+  understand?: Understand
+}
+
+/** What a Familiar says at once, while it thinks, by what's asked of it. */
+export const ACKNOWLEDGMENTS: Record<RequestKind, readonly string[]> = {
+  act: ['On it.', 'Sure.', 'Will do.'],
+  ask: ['Let me check.', 'One sec.', 'Let me see.'],
+  chat: ['Hmm.', 'Mm.'],
+}
+
+const acknowledgment = (kind: RequestKind) => {
+  const phrases = ACKNOWLEDGMENTS[kind]
+  return phrases[Math.floor(Math.random() * phrases.length)]!
 }
 
 /** The longest `location` a device may name. */
 const LOCATION_LENGTH = 100
 
-/** What a Familiar is told with spoken words, from where they were said. */
-export const spokenNote = (location?: string) =>
+/**
+ * What a Familiar is told with spoken words: from where they were said, and
+ * the acknowledgment already said for it.
+ */
+export const spokenNote = (acknowledged: string, location?: string) =>
   `Spoken aloud to a voice device${location ? ` in ${location}` : ''}. ` +
   'Your reply will be read aloud, so keep it brief and plain. ' +
-  'Before using a tool, say in a few words what you are doing.'
+  `“${acknowledged}” has been said for you already, so don't acknowledge again.`
 
-export function voiceTurnRoutes({ workspace, person }: VoiceTurnOptions) {
+export function voiceTurnRoutes({
+  workspace,
+  person,
+  understand,
+}: VoiceTurnOptions) {
   return new Hono().post(
     '/',
     validator('json', (body, c) => {
@@ -79,12 +110,15 @@ export function voiceTurnRoutes({ workspace, person }: VoiceTurnOptions) {
     }),
     async (c) => {
       const { familiar, text, requestId, location } = c.req.valid('json')
-      const found = (await workspace.familiars.list()).find(
-        ({ id }) => id === familiar,
-      )
-      if (!found) {
+      const familiars = await workspace.familiars.list()
+      if (!familiars.some(({ id }) => id === familiar)) {
         return c.json({ error: 'No such Familiar.' }, 404)
       }
+      const understood = understand
+        ? await understand(text, familiars, familiar)
+        : { familiar, kind: 'ask' as const }
+      const found = familiars.find(({ id }) => id === understood.familiar)!
+      const ack = acknowledgment(understood.kind)
       const dm = await workspace.rooms.dm(found.id, person.id)
       const room = (await workspace.rooms.get(dm, person.id))!
       let entry: Awaited<ReturnType<RoomApi['post']>>
@@ -92,7 +126,7 @@ export function voiceTurnRoutes({ workspace, person }: VoiceTurnOptions) {
         entry = await room.post({
           author: person,
           text,
-          note: spokenNote(location),
+          note: spokenNote(ack, location),
           requestId,
         })
       } catch (error) {
@@ -102,7 +136,7 @@ export function voiceTurnRoutes({ workspace, person }: VoiceTurnOptions) {
         throw error
       }
       const turns = await room.watchTurns()
-      return new Response(reading(room, turns, found.id, found.name, entry), {
+      return new Response(reading(room, turns, found, ack, entry), {
         headers: { 'content-type': 'application/x-ndjson' },
       })
     },
@@ -112,7 +146,8 @@ export function voiceTurnRoutes({ workspace, person }: VoiceTurnOptions) {
 type Ending = ReplyData | 'question' | 'unreadable' | undefined
 
 /**
- * `familiar`'s reply to `entry` as lines to read aloud: what it writes, a
+ * `familiar`'s reply to `entry` as lines to read aloud: who's answering and
+ * `ack`, its acknowledgment, then what it writes, a
  * paragraph at a time as each is finished, then the rest once it has
  * replied, then how the turn ended. A question for the person ends the
  * reading early: it's theirs to answer in the app. `turns` is the room's
@@ -121,8 +156,8 @@ type Ending = ReplyData | 'question' | 'unreadable' | undefined
 function reading(
   room: RoomApi,
   turns: Awaited<ReturnType<RoomApi['watchTurns']>>,
-  familiar: number,
-  name: string,
+  { id: familiar, name }: { id: number; name: string },
+  ack: string,
   entry: Awaited<ReturnType<RoomApi['post']>>,
 ) {
   const encoder = new TextEncoder()
@@ -132,6 +167,8 @@ function reading(
     async start(controller) {
       const send = (value: VoiceLine) => controller.enqueue(line(value))
       const say = (text: string) => send({ type: 'say', text })
+      send({ type: 'familiar', id: familiar, name })
+      send({ type: 'ack', text: ack })
       const speech = createSpeech(send)
 
       // How the turn ended, said aloud; the done line's outcome.
