@@ -10,6 +10,7 @@ import {
 import { scriptedModels } from '@familiar-ai/core/models/scripted'
 import { expect, onTestFinished, test } from 'vitest'
 import {
+  ACKNOWLEDGMENTS,
   createSpeech,
   sentences,
   spokenNote,
@@ -105,8 +106,10 @@ test('a spoken turn goes to the DM of the Familiar it names, with where it was s
     workspace,
     person: AIDAN,
     // As a classifier would choose: the Familiar named, else the usual one.
-    addressee: async (text, familiars, usual) =>
-      familiars.find(({ name }) => text.includes(name))?.id ?? usual,
+    understand: async (text, familiars, usual) => ({
+      familiar: familiars.find(({ name }) => text.includes(name))?.id ?? usual,
+      kind: 'act',
+    }),
   })
 
   const response = await app.request(
@@ -119,13 +122,19 @@ test('a spoken turn goes to the DM of the Familiar it names, with where it was s
     }),
   )
   expect(response.headers.get('content-type')).toBe('application/x-ndjson')
-  expect(await lines(response)).toEqual([
-    { type: 'familiar', id, name: 'Printy' },
+  const [familiar, ack, ...rest] = await lines(response)
+  expect(familiar).toEqual({ type: 'familiar', id, name: 'Printy' })
+  // Acknowledged at once, as fits being asked to do something.
+  expect(ack).toEqual({ type: 'ack', text: expect.any(String) })
+  const said = (ack as { text: string }).text
+  expect(ACKNOWLEDGMENTS.act).toContain(said)
+  expect(rest).toEqual([
     { type: 'say', text: "It's 19 degrees." },
     { type: 'say', text: 'The heating is on.' },
     { type: 'done', outcome: 'answered' },
   ])
-  expect(shown).toEqual([spokenNote("Kids' room")])
+  // Told what was said for it, so it doesn't say it again.
+  expect(shown).toEqual([spokenNote(said, "Kids' room")])
   expect(shown[0]).toContain("in Kids' room")
 
   // The exchange is in the owner's DM, as typed messages are.
@@ -220,6 +229,10 @@ async function reader(response: Response) {
     return JSON.parse(line) as VoiceLine
   }
   expect(await next()).toEqual({ type: 'familiar', id: 1, name: 'GLaDOS' })
+  // Without understanding, acknowledged as if asked to find something out.
+  const ack = await next()
+  expect(ack).toMatchObject({ type: 'ack' })
+  expect(ACKNOWLEDGMENTS.ask).toContain((ack as { text: string }).text)
   return next
 }
 

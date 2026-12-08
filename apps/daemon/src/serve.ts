@@ -14,7 +14,7 @@ import { computerLimitRoutes, type ComputerLimit } from './computer-limit.ts'
 import { providerRoutes } from './providers.ts'
 import { updateRoutes, type Updater } from './updates.ts'
 import { voiceRoutes } from './voice.ts'
-import { classifierAddressee } from './voice-addressee.ts'
+import { classifierUnderstanding } from './voice-request.ts'
 import { voiceTurnRoutes } from './voice-turns.ts'
 import type { VoiceSettings } from './voice-setting.ts'
 import { familiarVoices, type FamiliarVoices } from './familiar-voices.ts'
@@ -182,7 +182,7 @@ export function daemonApp(
       workspace,
       person: { id: OWNER_ID, name: options.owner },
       ...(options.models && {
-        addressee: classifierAddressee(options.models),
+        understand: classifierUnderstanding(options.models),
       }),
     }),
   )
