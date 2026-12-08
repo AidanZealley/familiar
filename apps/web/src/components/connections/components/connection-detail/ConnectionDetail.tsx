@@ -13,6 +13,7 @@ import { statusOf } from '../../status'
 import { TransportDetails } from '../transport-details'
 import { RemoveServer } from './components/remove-server'
 import { ToolList } from './components/tool-list'
+import { ToolMode } from './components/tool-mode'
 import type { ConnectionDetailProps } from './types'
 
 export const ConnectionDetail = ({
@@ -131,6 +132,7 @@ export const ConnectionDetail = ({
           <TransportDetails transport={connection.transport} />
         </section>
       )}
+      {connection.kind === 'mcp' && <ToolMode connection={connection} />}
       <ToolList connection={connection} />
     </section>
   )

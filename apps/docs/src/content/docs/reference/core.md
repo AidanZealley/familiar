@@ -130,6 +130,7 @@ Each `RoomApi` has:
 | `watchModel()`                                    | Its model and level, Pi's `AgentState`                                |
 | `setModel(ref)`, `setThinkingLevel(level)`        | Its own chat model, and the current model's level. Throw `ModelError` |
 | `capabilities()`, `setCapabilities(change)`       | `{ plugins, mcp }` it uses. Each list given replaces that kind        |
+| `toolTokens()`                                    | Estimated tokens its tools add to every request                       |
 | `watch()`                                         | Its working context across every room, for inspection. Never show it  |
 | `memory.watch()`                                  | Its memory's subjects                                                 |
 | `memory.page(subject)`, `memory.journal(month)`   | A subject's `{ profile, notes }`, and a month's journal lines         |

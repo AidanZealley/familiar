@@ -367,3 +367,65 @@ test('a message keeps the mentions its author picked', () => {
   )
   expect(toRoomTranscript(view).items[0]).toMatchObject({ mentions })
 })
+
+test("a script's tool calls show while it runs and from its result once done", () => {
+  const script = { type: 'toolCall', id: 's1', name: 'codemode', arguments: {} }
+  const { replying } = toRoomTranscript(viewOf(said(1, 'Hello')), {
+    3: {
+      familiar: 3,
+      cause: 1,
+      status: 'running',
+      tools: [{ callId: 's1', name: 'codemode', status: 'running' }],
+      nestedTools: [
+        {
+          callId: 's1/c1',
+          parentCallId: 's1',
+          name: 'mcp__linear__list_issues',
+          status: 'done',
+          summary: { isError: true, error: 'Unauthorized' },
+        },
+        {
+          callId: 's1/c2',
+          parentCallId: 's1',
+          name: 'mcp__linear__get_issue',
+          status: 'running',
+        },
+      ],
+    },
+  } as unknown as RoomActivity)
+  expect(replying[0]!.tools![0]!.calls).toEqual([
+    {
+      id: 's1/c1',
+      name: 'mcp__linear__list_issues',
+      status: 'error',
+      error: 'Unauthorized',
+    },
+    { id: 's1/c2', name: 'mcp__linear__get_issue', status: 'running' },
+  ])
+
+  const { items } = toRoomTranscript(
+    viewOf(
+      said(1, 'Hello'),
+      replied(2, 1, [
+        assistant([script], 'toolUse'),
+        {
+          ...toolResult('s1', 'Done'),
+          details: {
+            calls: [
+              {
+                id: 1,
+                name: 'mcp__linear__list_issues',
+                args: '{}',
+                status: 'ok',
+              },
+            ],
+          },
+        },
+      ]),
+    ),
+  )
+  const reply = items.find((item) => item.type === 'reply')
+  expect(reply?.type === 'reply' && reply.toolCalls[0]!.calls).toEqual([
+    { id: '1', name: 'mcp__linear__list_issues', status: 'done' },
+  ])
+})

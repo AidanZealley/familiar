@@ -302,3 +302,20 @@ export const mcp: Scenario = {
         )
   },
 }
+
+// A code mode script that calls two of Home Assistant's tools, so the chat
+// shows each call under the script.
+const homeScript = `const areas = await tools.mcp__home_assistant__list_areas({})
+const devices = await tools.mcp__home_assistant__list_devices({})
+return { areas, devices }`
+
+export const script: Scenario = {
+  start: () =>
+    fauxAssistantMessage(fauxToolCall('codemode', { code: homeScript }), {
+      stopReason: 'toolUse',
+    }),
+  replies: {
+    codemode: () =>
+      fauxAssistantMessage('I checked the areas and devices with a script.'),
+  },
+}

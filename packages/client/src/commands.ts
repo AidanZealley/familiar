@@ -3,6 +3,7 @@ import { upload, type UploadOptions } from './uploads.ts'
 import type { ModelThinkingLevel } from '@earendil-works/pi-ai'
 import type { ModelRef } from '@earendil-works/pi-durable'
 import type {
+  AUTO_CODE_TOKENS as CoreAutoCodeTokens,
   Answer,
   HttpApi,
   HistoryQuery,
@@ -28,6 +29,12 @@ import type {
   PushSubscriptionJson,
   RoomSummary,
 } from '@familiar-ai/core/http'
+
+/**
+ * Above this weight, in estimated tokens, a server with no mode chosen is in
+ * code mode. Core's, typed against it without loading its runtime.
+ */
+export const AUTO_CODE_TOKENS: typeof CoreAutoCodeTokens = 3000
 
 /** A named room's setup, by Familiar IDs. */
 export type RoomSetup = { name: string; familiars: number[] }
@@ -304,6 +311,9 @@ export const familiarCommands = (api: Api, id: number) => {
       /** Each list given replaces what it uses of that kind. */
       set: (change: CapabilitiesChange) =>
         succeed(familiar.capabilities.$put({ param, json: change })),
+      /** Estimated tokens its tools add to every request now. */
+      tokens: async (): Promise<number> =>
+        (await read(familiar['tool-tokens'].$get({ param }))).tokens,
     },
   }
 }

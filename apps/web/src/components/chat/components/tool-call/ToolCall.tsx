@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { useFamiliars } from '@/lib/workspace'
 import { handBack, useComputerControl } from '@/lib/computer-control'
 import { Activity } from '../activity'
+import { NestedCalls } from './components/nested-calls'
 import { toolLabel } from './label'
 import type { ToolCallProps } from './types'
 
@@ -16,38 +17,46 @@ export const ToolCall = ({ call, familiar }: ToolCallProps) => {
     details !== null &&
     'waiting' in details &&
     details.waiting === true
+  // A script reads as itself, not as JSON with its newlines escaped.
+  const script =
+    call.name === 'codemode' && typeof call.arguments.code === 'string'
+      ? call.arguments.code
+      : undefined
   return (
-    <div className="flex items-start gap-2">
-      <Activity
-        icon={<WrenchIcon />}
-        label={
-          waiting
-            ? held
-              ? 'Waiting for you to hand back the computer'
-              : 'Computer in use on another device'
-            : toolLabel(call.name, call.status)
-        }
-        active={call.status === 'running'}
-        failed={call.status === 'error'}
-      >
-        <pre className="whitespace-pre-wrap text-muted-foreground">
-          {JSON.stringify(call.arguments, null, 2)}
-        </pre>
-        {call.output && (
-          <pre className="max-h-64 overflow-y-auto border-t pt-2 whitespace-pre-wrap">
-            {call.output}
-          </pre>
-        )}
-      </Activity>
-      {waiting && held && (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => id !== undefined && handBack(id)}
+    <div className="flex flex-col gap-1">
+      <div className="flex items-start gap-2">
+        <Activity
+          icon={<WrenchIcon />}
+          label={
+            waiting
+              ? held
+                ? 'Waiting for you to hand back the computer'
+                : 'Computer in use on another device'
+              : toolLabel(call.name, call.status)
+          }
+          active={call.status === 'running'}
+          failed={call.status === 'error'}
         >
-          Hand back
-        </Button>
-      )}
+          <pre className="whitespace-pre-wrap text-muted-foreground">
+            {script ?? JSON.stringify(call.arguments, null, 2)}
+          </pre>
+          {call.output && (
+            <pre className="max-h-64 overflow-y-auto border-t pt-2 whitespace-pre-wrap">
+              {call.output}
+            </pre>
+          )}
+        </Activity>
+        {waiting && held && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => id !== undefined && handBack(id)}
+          >
+            Hand back
+          </Button>
+        )}
+      </div>
+      {call.calls && <NestedCalls calls={call.calls} />}
     </div>
   )
 }

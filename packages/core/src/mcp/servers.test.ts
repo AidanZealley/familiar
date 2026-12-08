@@ -769,3 +769,22 @@ test('mode and tool settings change what is offered without reconnecting', async
   await expect.poll(() => status(reopened)).toBe('connected')
   expect(await info(reopened)).toMatchObject({ effectiveMode: 'code' })
 })
+
+// What a Familiar's tools add to every request is derived on read, so it
+// follows the server's mode and the Familiar's capabilities.
+test("a Familiar's tool tokens follow modes and capabilities", async () => {
+  const host = await connected(mcpServer())
+  const workspace = host.workspace()
+  const familiar = host.familiar()
+  const { weight } = await info(workspace)
+  const eager = await familiar.toolTokens()
+
+  await workspace.mcp.setMode('test', 'code')
+  const code = await familiar.toolTokens()
+  // Its declarations leave; one namespace line in the codemode section stays.
+  expect(code).toBeLessThan(eager)
+  expect(code).toBeGreaterThan(eager - weight)
+
+  await familiar.setCapabilities({ mcp: [] })
+  expect(await familiar.toolTokens()).toBeLessThan(code)
+})

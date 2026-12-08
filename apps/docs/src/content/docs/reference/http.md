@@ -30,6 +30,7 @@ Operations `familiars.*`, `model.*`, `capabilities.*` and `questions.answer`, as
 | `PUT …/model/thinking-level` | `model.setThinkingLevel` | `{ level }`                                                            | 204                     |
 | `GET …/capabilities`         | `capabilities.get`       |                                                                        | 200 `{ plugins, mcp }`  |
 | `PUT …/capabilities`         | `capabilities.set`       | `{ plugins?, mcp? }`                                                   | 204                     |
+| `GET …/tool-tokens`          | `capabilities.get`       |                                                                        | 200 `{ tokens }`        |
 | `POST …/questions/:question` | `questions.answer`       | `Answer`                                                               | 204; 409 already gone   |
 
 - A model must be one of the workspace's `modelChoices`, or the request answers 400. A `memoryModel` may add a `thinkingLevel`. `null` returns a persona, avatar or model to the default.
