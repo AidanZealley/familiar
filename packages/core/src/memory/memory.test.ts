@@ -1,4 +1,4 @@
-import type { TranscriptContext } from '@earendil-works/pi-ai'
+import type { Message, TranscriptContext } from '@earendil-works/pi-ai'
 import type { EntryId } from '@earendil-works/pi-durable'
 import {
   fauxAssistantMessage,
@@ -12,7 +12,13 @@ import type { BatchMessage } from './filing/batch.ts'
 import type { JournalState, MemoryState, PageState } from './store.ts'
 import { datesIn } from './dates.ts'
 import { createMemoryIndex, type MemoryView } from './view.ts'
-import { recallIn, recallNote, withoutRecall } from './recall.ts'
+import {
+  RECALL_HEADING,
+  recallIn,
+  recallNote,
+  withoutRecall,
+  withoutRepeats,
+} from './recall.ts'
 import { onlyFamiliar, storageWith, withHarness } from './testing.ts'
 import { keyOf, Memory, Pages } from './store.ts'
 import { textOf } from '../conversation/message.ts'
@@ -306,7 +312,10 @@ test('recall is delivered with its message and kept, so every request extends th
   expect(recallIn(input)).toContain('Grace lives in Leeds.')
   expect(textOf(withoutRecall(input))).toContain('Where does Grace live?')
 
-  await host.say('Thanks.')
+  // Recalled the same, so the request leaves its note out as a repeat.
+  await host.say('And Grace is happy there?')
+  expect(textOf(requests[2]!.messages.at(-1)!)).toContain('Grace is happy')
+  expect(recallIn(requests[2]!.messages.at(-1)!)).toBeNull()
   // Byte for byte, so a provider's cache entry at each one's end serves the next.
   for (const [earlier, later] of requests
     .slice(1)
@@ -315,7 +324,57 @@ test('recall is delivered with its message and kept, so every request extends th
       JSON.stringify(later!.messages.slice(0, earlier!.messages.length)),
     ).toBe(JSON.stringify(earlier!.messages))
   }
-  expect(requests).toHaveLength(3)
+  expect(requests).toHaveLength(4)
+})
+
+test('a request leaves out recall items an earlier note in it shows word for word, until compaction takes that note away', () => {
+  const asked = (text: string, ...note: string[]): Message => ({
+    role: 'user',
+    content: [
+      { type: 'text', text },
+      ...(note.length
+        ? [
+            {
+              type: 'text' as const,
+              text: [`${RECALL_HEADING}: …`, ...note].join('\n'),
+            },
+          ]
+        : []),
+    ],
+    timestamp: 0,
+  })
+  const leeds =
+    'n1, about Grace (s1), since 2026-03-01, said by aidan in a DM: Grace lives in Leeds.'
+  const moved = [
+    'x4, 2026-03-01 09:00, aidan in a DM: Grace just moved to Leeds…',
+    '  Journal, on 2026-03-01: Grace moved to Leeds.',
+  ]
+  const first = asked('Where does Grace live?', leeds, ...moved)
+  const second = asked(
+    'Does Grace climb in Leeds?',
+    'Other matches:',
+    leeds,
+    ...moved,
+    // The same exchange, at another place in it: not a repeat.
+    'x4, 2026-03-01 09:00, aidan in a DM: …she found a climbing wall.',
+  )
+  const third = asked('Is Grace well?', leeds)
+  const fourth = asked('Thanks.')
+
+  const request = withoutRepeats([first, second, third, fourth])!
+  expect(request[0]).toBe(first)
+  expect(recallIn(request[1]!)).toBe(
+    [
+      `${RECALL_HEADING}: … 2 of them are already in earlier recall notes above, so not repeated here.`,
+      'Other matches:',
+      'x4, 2026-03-01 09:00, aidan in a DM: …she found a climbing wall.',
+    ].join('\n'),
+  )
+  expect(request[2]).toEqual(withoutRecall(third))
+  // Each request extends the last.
+  expect(withoutRepeats([first, second, third])).toEqual(request.slice(0, 3))
+  // Compaction summarised the first away: the second shows in full.
+  expect(withoutRepeats([second, third])![0]).toBe(second)
 })
 
 test('days counted back from today become the days they name, give or take', () => {
