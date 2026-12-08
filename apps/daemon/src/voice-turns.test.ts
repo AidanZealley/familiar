@@ -8,10 +8,12 @@ import {
   type RoomApi,
 } from '@familiar-ai/core'
 import { scriptedModels } from '@familiar-ai/core/models/scripted'
-import { expect, onTestFinished, test } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 import {
   ACKNOWLEDGMENTS,
   createSpeech,
+  PROGRESS,
+  QUIET,
   sentences,
   spokenNote,
   voiceTurnRoutes,
@@ -269,6 +271,38 @@ test('speaks each finished sentence while the Familiar is still writing, then th
   })
   expect(await next()).toEqual({ type: 'say', text: 'Sleep well.' })
   expect(await next()).toEqual({ type: 'done', outcome: 'answered' })
+  expect(await next()).toBeUndefined()
+})
+
+test('says it is still working while quiet a while, until the turn ends', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const { app, running, reply } = playedRoom()
+  const next = await reader(
+    await app.request('/', turn({ familiar: 1, text: 'Hi', requestId: 'a' })),
+  )
+  const progress = async () => {
+    const said = await next()
+    expect(said).toMatchObject({ type: 'ack' })
+    expect(PROGRESS).toContain((said as { text: string }).text)
+  }
+
+  // Quiet since the acknowledgment, then again while it stays quiet.
+  vi.advanceTimersByTime(QUIET.first)
+  await progress()
+  vi.advanceTimersByTime(QUIET.again)
+  await progress()
+
+  // Anything said starts the wait over.
+  await running(0, 'Checking. More')
+  expect(await next()).toEqual({ type: 'say', text: 'Checking.' })
+  vi.advanceTimersByTime(QUIET.first - 1)
+  reply({ outcome: 'answered', messages: [] })
+  expect(await next()).toEqual({ type: 'done', outcome: 'answered' })
+  // Nothing after the turn ends.
+  vi.advanceTimersByTime(QUIET.first * 10)
   expect(await next()).toBeUndefined()
 })
 
