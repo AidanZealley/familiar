@@ -28,9 +28,9 @@ import type { RequestKind, Understand } from './voice-request.ts'
  * One line of a turn's NDJSON response: which Familiar is answering, first,
  * then its acknowledgment, said while it thinks, then a sentence to say, a
  * tool the Familiar is calling after what it has said so far, or how the
- * turn ended. Later `ack` lines say which tool it's using, as it starts
- * each, and that it's still working, after a while with nothing said; like
- * the first, they're never part of its reply.
+ * turn ended. Later `ack` lines say it's still working, after a while with
+ * nothing said, naming the tool it's using if any; like the first, they're
+ * never part of its reply.
  */
 export type VoiceLine =
   | { type: 'familiar'; id: number; name: string }
@@ -64,38 +64,37 @@ export const PROGRESS = [
   'Bear with me.',
 ]
 
-/** Tools a Familiar uses without saying so: steps toward another tool. */
-const UNSPOKEN_TOOLS = new Set(['tool_search', 'stay_quiet'])
+/** Tools that are only steps toward another, never named in progress. */
+const STEP_TOOLS = new Set(['tool_search', 'stay_quiet'])
 
-/** What's said as a Familiar starts using a tool, for tools it often uses. */
-const TOOL_PHRASES: Record<string, string> = {
-  web_search: 'Searching the web.',
-  web_fetch: 'Reading a web page.',
-  recall: 'Checking my memory.',
-  read_memory: 'Checking my memory.',
-  current_time: 'Checking the time.',
+/** What a Familiar is doing with tools it often uses. */
+const TOOL_ACTIVITIES: Record<string, string> = {
+  web_search: 'searching the web',
+  web_fetch: 'reading a web page',
+  recall: 'checking my memory',
+  read_memory: 'checking my memory',
 }
 
 const words = (name: string) => name.replace(/[_-]+/g, ' ').trim()
 
 /**
- * What's said as a Familiar starts using the tool `name`, if anything: an
- * MCP server's tools by the server, as `mcp__home-assistant__HassTurnOn`
- * reads as `Using home assistant.`, browser tools as the browser, and any
- * other by its name in words.
+ * What a Familiar is doing with the tool `name`, for saying it's still
+ * working: an MCP server's tools by the server, as
+ * `mcp__home-assistant__HassTurnOn` reads as `working with home assistant`,
+ * browser tools as the browser, and any other by its name in words.
  */
-export const toolPhrase = (name: string) => {
-  if (UNSPOKEN_TOOLS.has(name)) {
+export const toolActivity = (name: string) => {
+  if (STEP_TOOLS.has(name)) {
     return undefined
   }
   const server = /^mcp__(.+?)__/.exec(name)?.[1]
   if (server) {
-    return `Using ${words(server)}.`
+    return `working with ${words(server)}`
   }
   if (name.startsWith('browser_')) {
-    return 'Using the browser.'
+    return 'using the browser'
   }
-  return TOOL_PHRASES[name] ?? `Using ${words(name)}.`
+  return TOOL_ACTIVITIES[name] ?? `using ${words(name)}`
 }
 
 /** How long a turn stays quiet before saying it's still working, then again. */
@@ -216,29 +215,28 @@ function reading(
   const hush = () => clearTimeout(quiet)
   return new ReadableStream<Uint8Array>({
     async start(controller) {
+      // What it's doing with the tool it last started, until it next
+      // speaks, to say while it's still working.
+      let using: string | undefined
       // After `ms` with nothing said, says it's still working, then again
       // while it stays quiet.
       const waitQuietly = (ms: number) => {
         hush()
         quiet = setTimeout(() => {
-          send({ type: 'ack', text: pick(PROGRESS) }, QUIET.again)
+          const text = using ? `Still ${using}.` : pick(PROGRESS)
+          send({ type: 'ack', text }, QUIET.again)
         }, ms)
       }
 
-      // The last line said, so the same tool isn't announced twice running.
-      let said: string | undefined
-      // Sends `value`, announcing a tool as it starts. Anything said starts
-      // the wait over, `quietFor` long; an unannounced tool doesn't.
+      // Anything said starts the wait over, `quietFor` long.
       const send = (value: VoiceLine, quietFor = QUIET.first) => {
-        if (value.type === 'tool') {
-          const phrase = toolPhrase(value.name)
-          if (phrase && phrase !== said) {
-            send({ type: 'ack', text: phrase })
-          }
-        }
         controller.enqueue(line(value))
-        if (value.type === 'say' || value.type === 'ack') {
-          said = value.text
+        if (value.type === 'tool') {
+          using = toolActivity(value.name) ?? using
+        } else if (value.type === 'say' || value.type === 'ack') {
+          if (value.type === 'say') {
+            using = undefined
+          }
           waitQuietly(quietFor)
         }
       }

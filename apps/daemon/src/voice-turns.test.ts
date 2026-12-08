@@ -310,7 +310,7 @@ test('says it is still working while quiet a while, until the turn ends', async 
   expect(await next()).toBeUndefined()
 })
 
-test('says which tool it starts using, unless it just said so', async () => {
+test('while quiet, says which tool it is still using, until it speaks again', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   onTestFinished(() => {
     vi.useRealTimers()
@@ -319,24 +319,21 @@ test('says which tool it starts using, unless it just said so', async () => {
   const next = await reader(
     await app.request('/', turn({ familiar: 1, text: 'Hi', requestId: 'a' })),
   )
-  const home = (tool: string) => `mcp__home-assistant__${tool}`
 
-  await running(0, said('Turning it on.', home('HassTurnOn')))
+  await running(0, said('Turning it on.', 'mcp__home-assistant__HassTurnOn'))
   expect(await next()).toEqual({ type: 'say', text: 'Turning it on.' })
-  expect(await next()).toEqual({ type: 'ack', text: 'Using home assistant.' })
   expect(await next()).toMatchObject({ type: 'tool' })
+  vi.advanceTimersByTime(QUIET.first)
+  expect(await next()).toEqual({
+    type: 'ack',
+    text: 'Still working with home assistant.',
+  })
 
-  // The same again goes unsaid, and doesn't start the wait over.
-  vi.advanceTimersByTime(QUIET.first - 1)
-  await running(1, said('', home('HassGetState')))
-  expect(await next()).toMatchObject({ type: 'tool' })
-  vi.advanceTimersByTime(1)
+  // Once it speaks again, the tool's done with.
+  await running(1, 'It is on. Checking')
+  expect(await next()).toEqual({ type: 'say', text: 'It is on.' })
+  vi.advanceTimersByTime(QUIET.first)
   expect(PROGRESS).toContain(((await next()) as { text: string }).text)
-
-  // Once something else is said, it's announced again.
-  await running(2, said('', home('HassTurnOff')))
-  expect(await next()).toEqual({ type: 'ack', text: 'Using home assistant.' })
-  expect(await next()).toMatchObject({ type: 'tool' })
 })
 
 test('a question ends the spoken turn, leaving it to answer in the app', async () => {
