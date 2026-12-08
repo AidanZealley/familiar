@@ -132,8 +132,7 @@ const after = (text: string, prefix: string) =>
 
 /**
  * The connection a tool of `registry` belongs to, and its name there.
- * Undefined for core's tools, including the tool search an MCP server's
- * extension carries.
+ * Undefined for core's tools.
  */
 export function connectionToolOf(registry: RegistrySnapshot, name: string) {
   for (const { extension, tool } of registry.tools()) {
@@ -353,6 +352,8 @@ export function createQuestions(
                   found.annotations,
                 )
               : { enabled: true, askBeforeRunning: true }
+          // A plugin's tool, or one turned off while its question waited: an
+          // MCP server's turned-off tools aren't registered at all.
           const off = {
             block: `The owner has turned ${call.name} off in Familiar.`,
           }

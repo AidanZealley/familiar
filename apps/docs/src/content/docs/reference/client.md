@@ -86,7 +86,7 @@ Commands return promises that reject with the server's error. They aren't retrie
 | `account`     | `signIn()`, `answerSignIn(text)`, `cancelSignIn()`, `signOut()`                                                                      |
 | `push`        | `key()` (`undefined` without push), `subscribe(subscription)`, `unsubscribe(subscription)`                                           |
 | `connections` | `list()`, `setSecret(connection, secret, value)`, `deleteSecret(connection, secret)`, `updateToolSettings(connection, tool, change)` |
-| `mcp`         | `add(server)`, `remove(name)`, `reconnect(name)`                                                                                     |
+| `mcp`         | `add(server)`, `remove(name)`, `reconnect(name)`, `setMode(name, mode)`                                                              |
 
 **Familiar store**
 

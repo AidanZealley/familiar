@@ -25,6 +25,8 @@ Familiar can use tools from [Model Context Protocol](https://modelcontextprotoco
 
 Connections shows each server's status, for example **Ready**, **Needs a token** or **Failed**, and can reconnect or remove it.
 
+A server with many tools is used through code mode: instead of sending every tool with each message, the Familiar writes a short script that calls the ones it needs. Smaller servers' tools are offered directly. Tools you turn off aren't sent at all.
+
 :::caution
 A local command runs with the same permissions as Familiar's own user account. Only add servers you trust. Anyone who can reach your Familiar can add one.
 :::

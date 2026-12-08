@@ -13,7 +13,12 @@ import {
   schema,
   type FamiliarSecrets,
 } from '../index.ts'
-import { offeredTools, ReopenableStorage, replyTo } from '../testing.ts'
+import {
+  offeredTools,
+  ReopenableStorage,
+  replyTo,
+  testSandbox,
+} from '../testing.ts'
 import { createFamiliar, type FamiliarId } from './familiars.ts'
 import {
   CapabilityError,
@@ -81,6 +86,7 @@ test('Familiars in one workspace each keep their own chat, memory, schedules, mo
     ),
     chatModel: { provider: 'faux', modelId: 'sol' },
     timeZone: 'UTC',
+    codemodeSandbox: testSandbox(),
     hostInstructions: 'Replies render as plain text.',
   })
   onTestFinished(() => workspace.dismiss())
@@ -159,6 +165,7 @@ test("a Familiar is offered only the plugins it opted in to, from its next reque
     }),
     chatModel: { provider: 'faux', modelId: 'faux-1' },
     timeZone: 'UTC',
+    codemodeSandbox: testSandbox(),
     plugins: [
       definePlugin({
         name: 'weather',
@@ -218,6 +225,7 @@ test("a host's default tools fill in on the first open only, so a change made la
       models: scriptedModels(() => fauxAssistantMessage('Hello.')),
       chatModel: { provider: 'faux', modelId: 'faux-1' },
       timeZone: 'UTC',
+      codemodeSandbox: testSandbox(),
       plugins: [
         definePlugin({ name: 'weather', title: 'Weather', tools: [] }),
         definePlugin({ name: 'web', title: 'Web', tools: [] }),
@@ -252,6 +260,7 @@ test("a person's host name fills in on the first open only; the name they choose
       }),
       chatModel: { provider: 'faux', modelId: 'faux-1' },
       timeZone: 'UTC',
+      codemodeSandbox: testSandbox(),
       people: [{ id: 'aidan', name }],
     })
   // Whatever the host says each request's author is called.
@@ -297,6 +306,7 @@ test('a plugin opens with the Familiars that use it, hears each change, and clos
     models: scriptedModels(() => fauxAssistantMessage('Hello.')),
     chatModel: { provider: 'faux', modelId: 'faux-1' },
     timeZone: 'UTC',
+    codemodeSandbox: testSandbox(),
     plugins: [
       definePlugin({
         name: 'computer',
@@ -359,6 +369,7 @@ test('removing a Familiar deletes its saved logins, and if the store fails, the 
     models: scriptedModels(() => fauxAssistantMessage('Hello.')),
     chatModel: { provider: 'faux', modelId: 'faux-1' },
     timeZone: 'UTC',
+    codemodeSandbox: testSandbox(),
     plugins: [
       definePlugin({
         name: 'site',
@@ -409,6 +420,7 @@ test('a plugin hears who uses it before resumed work reaches its tools', async (
     ),
     chatModel: { provider: 'faux', modelId: 'faux-1' },
     timeZone: 'UTC',
+    codemodeSandbox: testSandbox(),
     plugins: [
       definePlugin({
         name: 'computer',
@@ -477,6 +489,7 @@ test('every plugin closes even when one fails, before the workspace counts as cl
     models: scriptedModels(() => fauxAssistantMessage('Hello.')),
     chatModel: { provider: 'faux', modelId: 'faux-1' },
     timeZone: 'UTC',
+    codemodeSandbox: testSandbox(),
     plugins: [
       plugin('first', async () => {
         await new Promise((resolve) => setTimeout(resolve, 20))

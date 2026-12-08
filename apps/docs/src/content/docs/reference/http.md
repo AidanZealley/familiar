@@ -157,11 +157,13 @@ Every route answers 404 when the host passes no `push`. Familiar validates the s
 | `POST /mcp`                                           | `mcp.add`                        | `McpServer`            | 201                    |
 | `DELETE /mcp/:name`                                   | `mcp.remove`                     |                        | 204                    |
 | `POST /mcp/:name/reconnect`                           | `mcp.reconnect`                  |                        | 202                    |
+| `PATCH /mcp/:name`                                    | `mcp.setMode`                    | `{ mode }`             | 204                    |
 
 - `:kind` is `plugin` or `mcp`. A missing connection or server answers 404.
 - Secret values must be visible ASCII. No route returns one.
 - Tool settings are `{ enabled, askBeforeRunning }`; send either.
 - `POST /mcp` answers 400 for a malformed server and 404 for a name already taken. Any other server is saved; one that can't connect shows as `failed` in `GET /connections`.
+- `mode` is `eager` (tools offered on every request), `code` (called from code mode scripts) or `null`, which chooses code mode above `AUTO_CODE_TOKENS` (3,000) of tool declarations. `GET /connections` shows each server's `mode`, `effectiveMode` and `weight`.
 
 ```ts
 type McpServer = {
@@ -169,6 +171,7 @@ type McpServer = {
   transport:
     | { type: 'http'; url: string; auth: { type: 'none' | 'bearer' } }
     | { type: 'stdio'; command: string; args?: string[] }
+  mode?: 'eager' | 'code'
 }
 ```
 

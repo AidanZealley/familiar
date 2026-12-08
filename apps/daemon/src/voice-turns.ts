@@ -64,8 +64,11 @@ export const PROGRESS = [
   'Bear with me.',
 ]
 
-/** Tools that are only steps toward another, never named in progress. */
-const STEP_TOOLS = new Set(['tool_search', 'stay_quiet'])
+/**
+ * Tools never named in progress: steps toward another, or, for `codemode`,
+ * a script whose own calls are named instead.
+ */
+const STEP_TOOLS = new Set(['codemode', 'stay_quiet'])
 
 /** What a Familiar is doing with tools it often uses. */
 const TOOL_ACTIVITIES: Record<string, string> = {
@@ -218,6 +221,8 @@ function reading(
       // What it's doing with the tool it last started, until it next
       // speaks, to say while it's still working.
       let using: string | undefined
+      // The calls running tools have made, such as a script's, by call ID.
+      const nested = new Set<string>()
       // After `ms` with nothing said, says it's still working, then again
       // while it stays quiet.
       const waitQuietly = (ms: number) => {
@@ -292,6 +297,12 @@ function reading(
         }
         if (turn.questions?.length) {
           ask()
+        }
+        for (const call of turn.nestedTools ?? []) {
+          if (!nested.has(call.callId)) {
+            nested.add(call.callId)
+            using = toolActivity(call.name) ?? using
+          }
         }
         speech.hear(turn.round, turn.generation?.message as Message | undefined)
       }

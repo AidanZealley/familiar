@@ -31,7 +31,12 @@ import { withHarness } from '../memory/testing.ts'
 import type { Notification } from '../notify.ts'
 import { Schedules } from '../schedules/schedules.ts'
 import { People } from '../workspace/people.ts'
-import { fakeClock, ReopenableStorage, timeAt } from '../testing.ts'
+import {
+  fakeClock,
+  ReopenableStorage,
+  testSandbox,
+  timeAt,
+} from '../testing.ts'
 import {
   openWorkspace,
   type FamiliarId,
@@ -87,6 +92,7 @@ async function open(
     chatModel: { provider: 'faux', modelId: 'faux-1' },
     timeZone: 'UTC',
     ...options,
+    codemodeSandbox: options.codemodeSandbox ?? testSandbox(),
   })
   let open = true
   const dismiss = async () => {

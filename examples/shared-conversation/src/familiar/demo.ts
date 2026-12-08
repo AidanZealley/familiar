@@ -2,6 +2,7 @@ import { openWorkspace, type Author } from '@familiar-ai/core'
 import { createHttpApi, type Operation } from '@familiar-ai/core/http'
 import { MemoryStorage } from '@familiar-ai/core/storage/memory'
 import { createRoomStore } from '@familiar-ai/client'
+import { codemodeSandbox } from './codemode.ts'
 import { PEOPLE } from '../people.ts'
 import { guestListPlugin } from './plugin.ts'
 import { createScriptedModels, SCRIPTED_MODEL } from './script.ts'
@@ -33,6 +34,7 @@ export async function startDemo() {
     models: createScriptedModels(),
     chatModel: SCRIPTED_MODEL,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    codemodeSandbox: codemodeSandbox(),
     plugins: [guestList],
   })
   // A lasting host creates these once, on its store's first open.

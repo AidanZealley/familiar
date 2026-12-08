@@ -1,7 +1,7 @@
 import { openWorkspace } from '@familiar-ai/core'
 import { createModels } from '@familiar-ai/core/models'
 import { openaiProvider } from '@familiar-ai/core/models/openai'
-import { credentials, deviceId, storage } from './host.ts'
+import { codemodeSandbox, credentials, deviceId, storage } from './host.ts'
 
 const models = createModels({ credentials })
 models.setProvider(openaiProvider())
@@ -22,4 +22,5 @@ export const workspace = await openWorkspace({
     },
   ],
   timeZone: 'Europe/London',
+  codemodeSandbox,
 })

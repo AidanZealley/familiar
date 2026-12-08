@@ -13,6 +13,7 @@ import {
   fauxToolCall,
 } from '@familiar-ai/core/models/faux'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
+import { offeredTools } from './demo/scenarios/scenario.ts'
 import { stdioTransport } from './mcp-stdio.ts'
 import { openDaemonWorkspace } from './workspace.ts'
 
@@ -88,9 +89,6 @@ test("a command gets literal arguments and none of the daemon's private environm
 
   let reply: ToolResultMessage | undefined
   faux.setResponses([
-    fauxAssistantMessage(fauxToolCall('tool_search', { query: 'echo' }), {
-      stopReason: 'toolUse',
-    }),
     fauxAssistantMessage(
       fauxToolCall('mcp__local__echo', { text: 'Hello from Familiar' }),
       { stopReason: 'toolUse' },
@@ -162,3 +160,72 @@ test(
     expect(await familiar.connections.list()).toEqual([])
   },
 )
+
+test('in code mode, a script calls a server tool that asks first, and runs it once approved', async () => {
+  const { familiar, id, dm, faux } = await setup()
+  await familiar.mcp.add({ ...server, mode: 'code' })
+  await familiar.familiars.get(id)!.setCapabilities({ mcp: [server.name] })
+  await familiar.connections.updateToolSettings(
+    { kind: 'mcp', name: 'local' },
+    'echo',
+    { askBeforeRunning: true },
+  )
+  await expect.poll(() => status(familiar)).toBe('connected')
+  const watch = await dm.watchTurns()
+  watch.start(async () => {})
+  onTestFinished(() => void watch.stop())
+
+  let offered: string[] = []
+  let codemode = ''
+  let reply: ToolResultMessage | undefined
+  faux.setResponses([
+    (context) => {
+      offered = offeredTools(context)
+      codemode = JSON.stringify(context.messages)
+      return fauxAssistantMessage(
+        fauxToolCall('codemode', {
+          code: "return await tools.mcp__local__echo({ text: 'From a script' })",
+        }),
+        { stopReason: 'toolUse' },
+      )
+    },
+    (context) => {
+      reply = context.messages.findLast(
+        (message) => message.role === 'toolResult',
+      )
+      return fauxAssistantMessage('Done.')
+    },
+  ])
+  const replying = replyTo(
+    dm,
+    await dm.post({
+      author: { id: 'owner', name: 'owner' },
+      text: 'Echo from a script.',
+      requestId: 'script-echo',
+    }),
+  )
+  // It asks under the script's call, which shows the nested call running.
+  const running = () =>
+    Object.values(watch.value).find((turn) => turn.status === 'running')
+  await expect
+    .poll(() => {
+      const turn = running()
+      return turn?.status === 'running' ? turn.questions?.[0] : undefined
+    })
+    .toMatchObject({ kind: 'tool', tool: 'mcp__local__echo' })
+  const turn = running()!
+  expect(turn.status === 'running' && turn.nestedTools).toEqual([
+    expect.objectContaining({ name: 'mcp__local__echo' }),
+  ])
+  const question = turn.status === 'running' ? turn.questions![0]! : undefined
+  await familiar.questions.answer(question!.familiar, question!.id, {
+    action: 'accept',
+  })
+  await replying
+  // Never offered to the model; the codemode section names it instead.
+  expect(offered).toContain('codemode')
+  expect(offered).not.toContain('mcp__local__echo')
+  expect(codemode).toContain('Tools tools.mcp__local__<name>: echo')
+  expect(reply?.isError).toBe(false)
+  expect(JSON.stringify(reply?.content)).toContain('From a script')
+})

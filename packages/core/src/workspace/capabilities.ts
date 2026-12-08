@@ -16,7 +16,6 @@ import type { FamiliarId } from './familiars.ts'
  * it is Pi's own: the extensions its chat selects, exactly, in the chat's
  * `pi.agent`. That selection is always core's own extensions as installed
  * now plus what it chose, so core is always on, whatever version of it runs.
- * Tool search comes with any MCP connection (see mcp/connection.ts).
  */
 export type FamiliarCapabilities = {
   /** Plugins, by `FamiliarPlugin.name`. */

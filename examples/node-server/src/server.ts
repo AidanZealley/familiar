@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { computer } from '@familiar-ai/computer'
 import { dockerHost } from '@familiar-ai/computer/docker'
@@ -39,6 +40,8 @@ const workspace = await openWorkspace({
   secrets: fileSecretStore(data('secrets.json'), data('vault.key')),
   // No `fetch`: on Node, tools get one that refuses private addresses.
   notify: async (notification) => console.log('Notification:', notification),
+  // Code mode's scripts, each in a worker thread.
+  codemodeSandbox: new CodemodeSandbox(),
 })
 // One Familiar, made on the first run; the owner talks to it in their DM.
 if (!(await workspace.familiars.list()).length) {

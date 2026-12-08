@@ -47,7 +47,7 @@ A workspace holds Familiars and the rooms people talk to them in. Each Familiar 
 | `mcpStdio`            |          | Factory for owner-configured local MCP commands. Without it, they show as failed                         |
 | `images`              |          | `{ processor, maxPixels? }`. Without it, uploads are refused as `unavailable`. See [Images](#images)     |
 | `files`               |          | A `FileStore`. Without it, uploads are refused as `unavailable`. See [Files](#files)                     |
-| `codemodeSandbox`     |          | A JavaScript runner. With it, chats also get Code Mode                                                   |
+| `codemodeSandbox`     | yes      | Runs code mode's scripts: `CodemodeSandbox` from `@earendil-works/pi-codemode` on Node                   |
 | `contextBudget`       |          | Tokens per request before older context is compacted. Default 128,000                                    |
 | `notify`              |          | Delivers scheduled replies and plugins' notifications. See [Notifications](#notifications)               |
 | `maxSchedules`        |          | Schedules each Familiar keeps at once. Default 50                                                        |
@@ -140,19 +140,19 @@ Each `RoomApi` has:
 
 **Shared**
 
-| Member                                                       | Meaning                                                                 |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------- |
-| `people.get(author)`, `people.watch(author)`                 | An `Author` with the name they chose, if any                            |
-| `people.rename(id, name)`                                    | What Familiars call a person, from their next message                   |
-| `connections.list()`                                         | Plugin and MCP connections, their tools, and whether each secret is set |
-| `connections.setSecret(connection, name, value)`             | Store a secret. `connection` is `{ kind, name }`                        |
-| `connections.deleteSecret(connection, name)`                 | Remove a secret                                                         |
-| `connections.updateToolSettings(connection, tool, change)`   | `{ enabled?, askBeforeRunning? }`                                       |
-| `mcp.add(server)`, `mcp.remove(name)`, `mcp.reconnect(name)` | Owner-configured MCP servers. `add` throws `McpConfigError`             |
-| `images.upload(bytes)`, `images.get(id)`                     | See [Images](#images)                                                   |
-| `files.upload(name, bytes)`                                  | See [Files](#files)                                                     |
-| `questions.answer(familiar, id, answer)`                     | Answer a tool approval, an MCP server's question or a private form      |
-| `account`                                                    | The account's API, if `account` was passed                              |
+| Member                                                                                  | Meaning                                                                 |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `people.get(author)`, `people.watch(author)`                                            | An `Author` with the name they chose, if any                            |
+| `people.rename(id, name)`                                                               | What Familiars call a person, from their next message                   |
+| `connections.list()`                                                                    | Plugin and MCP connections, their tools, and whether each secret is set |
+| `connections.setSecret(connection, name, value)`                                        | Store a secret. `connection` is `{ kind, name }`                        |
+| `connections.deleteSecret(connection, name)`                                            | Remove a secret                                                         |
+| `connections.updateToolSettings(connection, tool, change)`                              | `{ enabled?, askBeforeRunning? }`                                       |
+| `mcp.add(server)`, `mcp.remove(name)`, `mcp.reconnect(name)`, `mcp.setMode(name, mode)` | Owner-configured MCP servers. `add` throws `McpConfigError`             |
+| `images.upload(bytes)`, `images.get(id)`                                                | See [Images](#images)                                                   |
+| `files.upload(name, bytes)`                                                             | See [Files](#files)                                                     |
+| `questions.answer(familiar, id, answer)`                                                | Answer a tool approval, an MCP server's question or a private form      |
+| `account`                                                                               | The account's API, if `account` was passed                              |
 
 **Lifecycle**
 
@@ -202,6 +202,6 @@ A message outside these throws `MessageError`, posting nothing.
 
 A repeat is a five-field cron expression in the workspace's time zone, read by [Croner](https://croner.56k.guru/), such as `0 7 * * 1-5` for 07:00 on weekdays. It runs at most hourly: closer occurrences are skipped.
 
-**MCP.** One connection is one session under one account, shared by every Familiar that uses it. For separate accounts, add separate named connections. `mcp.add` saves any well-shaped server and connects through `mcpFetch` or `mcpStdio`, which decide what's allowed. One that fails shows `{ type: 'failed', error }` in `connections.list()`; an HTTP server missing its bearer token shows `needs-auth`.
+**MCP.** One connection is one session under one account, shared by every Familiar that uses it. For separate accounts, add separate named connections. `mcp.add` saves any well-shaped server and connects through `mcpFetch` or `mcpStdio`, which decide what's allowed. One that fails shows `{ type: 'failed', error }` in `connections.list()`; an HTTP server missing its bearer token shows `needs-auth`. A server's tools are offered on every request, or, in code mode, called from scripts; `mcp.setMode` chooses, and unset picks code mode for servers heavier than `AUTO_CODE_TOKENS`.
 
 Every type and error named on this page is exported from `@familiar-ai/core`. The `schema` namespace re-exports the pinned `@earendil-works/pi-schema`, including `schema.obj`, `schema.str`, `schema.opt` and `schema.oneOf`.

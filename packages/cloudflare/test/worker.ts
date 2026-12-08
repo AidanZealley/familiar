@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
+import { createInlineCodemodeSandbox } from '@earendil-works/pi-codemode/cloudflare'
 import type { Notification } from '@familiar-ai/core'
 import { createHttpApi } from '@familiar-ai/core/http'
 import { DurableWorkspace, WorkspaceTerminated } from '../src/index.ts'
@@ -23,6 +24,8 @@ export class Bot extends DurableObject<Env> {
       models: testModels(),
       chatModel: { provider: 'faux', modelId: 'faux-1' },
       timeZone: this.env.TIME_ZONE,
+      // Scripts run on the object's own thread: the simplest sandbox.
+      codemodeSandbox: createInlineCodemodeSandbox(),
       notify: (notification) =>
         this.env.OUTBOX.get(
           this.env.OUTBOX.idFromName(this.ctx.id.toString()),

@@ -139,9 +139,11 @@ export {
   type Question,
 } from './questions/index.ts'
 export {
+  AUTO_CODE_TOKENS,
   McpConfigError,
   type McpApi,
   type McpConnectionInfo,
+  type McpMode,
   type McpServer,
   type McpStdioFactory,
   type McpStdioTransport,

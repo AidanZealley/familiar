@@ -1,5 +1,11 @@
 import { openWorkspace } from '@familiar-ai/core'
-import { credentials, publicOnlyFetch, secrets, storage } from './host.ts'
+import {
+  codemodeSandbox,
+  credentials,
+  publicOnlyFetch,
+  secrets,
+  storage,
+} from './host.ts'
 import { createModels } from '@familiar-ai/core/models'
 import { openaiProvider } from '@familiar-ai/core/models/openai'
 import { greeting } from './plugin.ts'
@@ -16,6 +22,7 @@ export const workspace = await openWorkspace({
   plugins: [greeting],
   secrets,
   fetch: publicOnlyFetch,
+  codemodeSandbox,
 })
 
 // Who it is lives in the workspace, so this runs once, on the first open.

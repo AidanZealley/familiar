@@ -4,6 +4,7 @@ import {
   fauxProvider,
   type FauxModelDefinition,
 } from '@earendil-works/pi-ai/providers/faux'
+import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import { MemoryStorage, type SetTimer } from '@earendil-works/pi-durable'
 import { onTestFinished } from 'vitest'
 import type { Author } from './conversation/message.ts'
@@ -79,6 +80,10 @@ export class ReopenableStorage extends MemoryStorage {
 
 const AIDAN: Author = { id: 'aidan', name: 'aidan' }
 
+/** A code mode sandbox for a test's workspace; it starts a worker only to run a script. */
+export const testSandbox = () =>
+  new CodemodeSandbox({ memoryLimitBytes: 64 * 1024 * 1024 })
+
 export type TestHostOptions = Partial<WorkspaceOptions> & {
   /** Familiar #1's name, set on every open. Default `Familiar`. */
   name?: string
@@ -102,6 +107,7 @@ export async function testHost(options: TestHostOptions = {}) {
     models,
     chatModel: { provider: 'faux', modelId: 'faux-1' },
     timeZone: 'UTC',
+    codemodeSandbox: testSandbox(),
     ...rest,
     storage: rest.storage ?? new ReopenableStorage(),
   }

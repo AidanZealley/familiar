@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { validator } from 'hono/validator'
 import { can, type AccessEnv } from '../access.ts'
 import { ConnectionError } from '../connections/index.ts'
-import { McpConfigError, parseServer } from './servers.ts'
+import { McpConfigError, parseMode, parseServer } from './servers.ts'
 import type { McpApi } from './servers.ts'
 
 /**
@@ -33,6 +33,23 @@ export const mcpRoutes = (mcp: McpApi) =>
       async (c) => {
         await mcp.add(c.req.valid('json'))
         return c.body(null, 201)
+      },
+    )
+    .patch(
+      '/:name',
+      can('mcp.setMode'),
+      validator('json', (body, c) => {
+        try {
+          return {
+            mode: parseMode((body as { mode?: unknown } | null)?.mode),
+          }
+        } catch (error) {
+          return c.json({ error: (error as Error).message }, 400)
+        }
+      }),
+      async (c) => {
+        await mcp.setMode(c.req.param('name'), c.req.valid('json').mode)
+        return c.body(null, 204)
       },
     )
     .delete('/:name', can('mcp.remove'), async (c) => {

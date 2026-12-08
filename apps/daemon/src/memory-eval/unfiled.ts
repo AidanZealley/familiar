@@ -158,7 +158,7 @@ function recordingModels() {
 const ROWAN: Author = { id: 'Rowan', name: 'Rowan' }
 
 /** The eval's workspace, with Rowan's DM with its Familiar to talk in. */
-async function openEval(options: WorkspaceOptions) {
+async function openEval(options: Omit<WorkspaceOptions, 'codemodeSandbox'>) {
   const { workspace, familiar } = await openDaemonWorkspace(options, 'Familiar')
   const dm = (await workspace.rooms.get(
     await workspace.rooms.dm(familiar, ROWAN.id),

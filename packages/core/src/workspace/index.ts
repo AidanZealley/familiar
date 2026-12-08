@@ -214,8 +214,11 @@ export type WorkspaceOptions = {
    * `unavailable`.
    */
   files?: FileStore
-  /** Host-provided JavaScript runner. When supplied, chats also get Code Mode. */
-  codemodeSandbox?: CodemodeToolOptions['sandbox']
+  /**
+   * Runs the scripts of the `codemode` tool, which every chat has: MCP
+   * servers in code mode are reached only through it.
+   */
+  codemodeSandbox: CodemodeToolOptions['sandbox']
   /**
    * Roughly how many tokens each request may send, whatever the model's context
    * window; older conversation is compacted into a summary to stay under it.
@@ -513,15 +516,13 @@ export async function openWorkspace(
         schedules.extension,
         rooms.extension,
         questions.extension,
-        ...(options.codemodeSandbox
-          ? [
-              createCodemodeExtension({
-                sandbox: options.codemodeSandbox,
-                inlineBudget: 0,
-                models: false,
-              }),
-            ]
-          : []),
+        createCodemodeExtension({
+          sandbox: options.codemodeSandbox,
+          // Code-mode servers list their tools' names in their namespace
+          // line; scripts read declarations with `describeTool()`.
+          inlineBudget: 0,
+          models: false,
+        }),
       ].map(plugins.provide),
       ...plugins.extensions,
     ]
@@ -536,6 +537,7 @@ export async function openWorkspace(
       secrets: options.secrets,
       questions,
     })
+    registry.install(mcp.extension)
 
     // What people are called, on the first open only, as with the default
     // tools below.
