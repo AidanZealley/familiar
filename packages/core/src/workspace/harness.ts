@@ -8,7 +8,7 @@ import { modelKey, type ModelChoice } from '../conversation/models.ts'
 import type { WorkspaceOptions } from './index.ts'
 import { FILING_EXTENSION } from '../memory/filing/task.ts'
 
-export const DEFAULT_CONTEXT_BUDGET = 64_000
+export const DEFAULT_CONTEXT_BUDGET = 128_000
 
 /**
  * Memory's own calls' extensions: only memory's conversation selects them,

@@ -221,7 +221,7 @@ export type WorkspaceOptions = {
    * window; older conversation is compacted into a summary to stay under it.
    * Higher keeps more conversation verbatim, but every request pays for all of
    * it, in money or subscription limits, latency and the model's attention.
-   * Default 64,000.
+   * Default 128,000.
    */
   contextBudget?: number
   /**
