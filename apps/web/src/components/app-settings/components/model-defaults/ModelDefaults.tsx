@@ -3,9 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FieldError } from '@/components/ui/field'
 import { workspace } from '@/lib/familiar'
 import { modelDefaultsQuery } from '@/lib/models'
+import { DecisionModel } from './components/decision-model'
 import { DefaultModel } from './components/default-model'
 
-/** What every Familiar's chat and memory run on unless it has its own. */
+/**
+ * What every Familiar's chat and memory run on unless it has its own, and
+ * what the workspace's decisions run on.
+ */
 export const ModelDefaults = () => {
   const client = useQueryClient()
   const { data: defaults, error } = useQuery(modelDefaultsQuery)
@@ -37,6 +41,12 @@ export const ModelDefaults = () => {
         options={defaults.options}
         value={defaults.memory}
         onChange={(memory) => save.mutate({ memory })}
+        disabled={save.isPending}
+      />
+      <DecisionModel
+        options={defaults.decisionOptions}
+        value={defaults.decision}
+        onChange={(decision) => save.mutate({ decision })}
         disabled={save.isPending}
       />
       <FieldError>{save.error?.message}</FieldError>

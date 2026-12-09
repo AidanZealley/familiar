@@ -158,26 +158,33 @@ const daysIn = ({ start, end }: DateRange) =>
   (Date.parse(end) - Date.parse(start)) / (24 * 60 * 60 * 1000) + 1
 
 /**
- * Automatic recall's note for a message, or null when nothing
- * matched: the best notes, and the best exchanges compaction took out of the
- * model's view, each within its own budget. What falls on the days the
- * message names comes first, then the rest: a date read wrongly, such as
- * last June for next June, only costs ranking. When those days are few,
- * everything said on them comes next, matching or not, since "what did I
- * do last Saturday" rarely shares a word with the answer. The note shows
- * them in that order, as three groups: what matches the message on those
- * days, what else was said on them, and the rest. Days contain a lot, so the
- * few that match come apart from what merely happened then; and a note
- * counts as on those days only if it was made then, since an older fact
- * that still holds is no answer to "what did I do last weekend".
+ * What automatic recall found for a message, best first, before any is
+ * left out: notes, and exchanges compaction took out of the model's view.
+ * What falls on the days the message names comes first, then the rest: a
+ * date read wrongly, such as last June for next June, only costs ranking.
+ * When those days are few, everything said on them comes next (`window`),
+ * matching or not, since "what did I do last Saturday" rarely shares a word
+ * with the answer. `onDays` places those on the days in the note's groups
+ * (see `recallNote`); a note counts as on them only if it was made then,
+ * since an older fact that still holds is no answer to "what did I do last
+ * weekend".
  */
-export function recallNote(
+export type RecallHits = {
+  query: string
+  ranges: DateRange[]
+  notes: Hit[]
+  exchanges: Hit[]
+  window: ReadonlySet<Hit>
+  onDays: ReadonlyMap<Hit, 'matching' | 'also'>
+}
+
+/** Automatic recall's hits for `query`, read from `view` as it is now. */
+export function recallHits(
   view: MemoryView,
   query: string,
   now: number,
-  rooms: Readonly<RoomRegistry>,
   timeZone: string,
-) {
+): RecallHits {
   const ranges = datesIn(query, localDay(now, timeZone))
   const narrow =
     ranges.length > 0 &&
@@ -186,7 +193,6 @@ export function recallNote(
   const seen = new Set<string>()
   const unseen = (hits: Hit[]) =>
     hits.filter((hit) => !seen.has(idOf(hit)) && seen.add(idOf(hit)))
-  /** Where each hit on the days goes in the note; the rest are other matches. */
   const onDays = new Map<Hit, 'matching' | 'also'>()
   const madeOnDays = (hit: Hit) =>
     hit.kind === 'exchange' ||
@@ -220,18 +226,39 @@ export function recallNote(
     before === undefined
       ? { hits: [], window: [] }
       : ranked({ now, kind: 'exchange', before })
+  return {
+    query,
+    ranges,
+    notes: notes.hits,
+    exchanges: exchanges.hits,
+    window: new Set(exchanges.window),
+    onDays,
+  }
+}
+
+/**
+ * Automatic recall's note of `found`, or null when nothing matched: the
+ * best notes and exchanges, each within its own budget, and of the
+ * exchanges only those in `keep`, if given. The note shows them in three
+ * groups: what matches the message on the days it names, what else was
+ * said on them, and the rest. Days contain a lot, so the few that match
+ * come apart from what merely happened then.
+ */
+export function noteOf(
+  found: RecallHits,
+  rooms: Readonly<RoomRegistry>,
+  timeZone: string,
+  keep?: ReadonlySet<Hit>,
+) {
+  const { query, ranges, notes, window, onDays } = found
+  const exchanges = keep
+    ? found.exchanges.filter((hit) => keep.has(hit))
+    : found.exchanges
   const kept = [
-    ...within(notes.hits, query, rooms, timeZone, RECALL.notes),
-    ...within(
-      exchanges.hits,
-      query,
-      rooms,
-      timeZone,
-      RECALL.exchanges,
-      new Set(exchanges.window),
-    ),
+    ...within(notes, query, rooms, timeZone, RECALL.notes),
+    ...within(exchanges, query, rooms, timeZone, RECALL.exchanges, window),
   ]
-  const total = notes.hits.length + exchanges.hits.length
+  const total = notes.length + found.exchanges.length
   if (!kept.length) {
     return null
   }
@@ -267,6 +294,15 @@ export function recallNote(
     ...(rest.length ? ['Other matches:', ...rest] : []),
   ].join('\n')
 }
+
+/** Automatic recall's note for `query`, with nothing left out. */
+export const recallNote = (
+  view: MemoryView,
+  query: string,
+  now: number,
+  rooms: Readonly<RoomRegistry>,
+  timeZone: string,
+) => noteOf(recallHits(view, query, now, timeZone), rooms, timeZone)
 
 /** How the note's group lines above start; every other line is part of an item. */
 const GROUP =

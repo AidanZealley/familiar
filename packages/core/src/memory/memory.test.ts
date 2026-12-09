@@ -13,12 +13,16 @@ import type { JournalState, MemoryState, PageState } from './store.ts'
 import { datesIn } from './dates.ts'
 import { createMemoryIndex, type MemoryView } from './view.ts'
 import {
+  noteOf,
   RECALL_HEADING,
+  recallHits,
   recallIn,
   recallNote,
   withoutRecall,
   withoutRepeats,
 } from './recall.ts'
+import { keptExchanges } from './trim.ts'
+import type { Decide } from '../workspace/decisions.ts'
 import { onlyFamiliar, storageWith, withHarness } from './testing.ts'
 import { keyOf, Memory, Pages } from './store.ts'
 import { textOf } from '../conversation/message.ts'
@@ -456,4 +460,54 @@ test("recall shows what's on the days a message names apart from other matches",
   expect(also).toContain('lunch with Grace')
   expect(others).toContain('I fixed the flat on my mountain bike')
   expect(others).toContain('Owns a mountain bike')
+})
+
+test("the decision model leaves out exchanges it judges won't help, past search's best; without a full judgment, none are", async () => {
+  const index = createMemoryIndex(TEST_ZONE)
+  for (let i = 1; i <= 8; i++) {
+    index.addExchange({
+      id: `x${i}`,
+      at: timeAt(`2026-03-0${i} 09:00`),
+      text: `Bike ride number ${i}.`,
+      input: `Bike ride number ${i}.`,
+      last: (i * 2) as EntryId,
+    })
+  }
+  const view = { ...index, viewStart: () => 100 as EntryId } as MemoryView
+  const now = timeAt('2026-03-10 09:00')
+  const found = recallHits(view, 'bike ride', now, TEST_ZONE)
+  const ids = found.exchanges.map((hit) =>
+    hit.kind === 'exchange' ? hit.exchange.id : '',
+  )
+  expect(ids).toHaveLength(8)
+  // Likely to help: the last one search ranks, and no other past its top 5.
+  const judging = (skip?: string) =>
+    vi.fn<Decide>(async ({ questions }) =>
+      Object.fromEntries(
+        Object.keys(questions)
+          .filter((id) => id !== skip)
+          .map((id) => [
+            id,
+            { type: 'bool', probability: id === ids[7] ? 0.9 : 0.02 },
+          ]),
+      ),
+    )
+  const decide = judging()
+  const keep = await keptExchanges(decide, found, now, TEST_ZONE)
+  expect(decide).toHaveBeenCalledOnce()
+  const note = noteOf(found, { rooms: {} }, TEST_ZONE, keep)!
+  for (const id of [...ids.slice(0, 5), ids[7]!]) {
+    expect(note).toContain(`${id},`)
+  }
+  for (const id of ids.slice(5, 7)) {
+    expect(note).not.toContain(`${id},`)
+  }
+  expect(note).toContain('the best 6 of 8 matches')
+
+  for (const failed of [
+    vi.fn<Decide>(async () => undefined),
+    judging(ids[6]),
+  ]) {
+    expect(await keptExchanges(failed, found, now, TEST_ZONE)).toBeUndefined()
+  }
 })

@@ -104,6 +104,13 @@ import {
   type ModelDefaultsChange,
 } from './models.ts'
 import { deleteRemovedSecrets, removeFamiliar } from './remove.ts'
+import {
+  createDecide,
+  decisionChoices,
+  offeredDecisionModels,
+  type Decide,
+  type DecisionOption,
+} from './decisions.ts'
 
 export type { FamiliarId, FamiliarIdentity } from './familiars.ts'
 export type {
@@ -112,6 +119,7 @@ export type {
 } from './capabilities.ts'
 export { CapabilityError } from './capabilities.ts'
 export type { ModelDefaults, ModelDefaultsChange } from './models.ts'
+export type { Decide, DecisionOption } from './decisions.ts'
 
 export type WorkspaceOptions = {
   /**
@@ -381,14 +389,29 @@ export type Workspace = {
   setDefaultCapabilities(change: CapabilitiesChange): Promise<void>
   /** The models a Familiar may run on, with their names and levels. */
   modelOptions(): ModelOption[]
-  /** What Familiars' chats and memory run on unless they choose their own. */
+  /**
+   * The decision models the workspace may choose: the classifier models
+   * the providers with a credential offered when it opened.
+   */
+  decisionOptions(): DecisionOption[]
+  /**
+   * What Familiars' chats and memory run on unless they choose their own,
+   * and what the workspace's decisions run on.
+   */
   modelDefaults(): Promise<ModelDefaults>
   /**
    * Changes the defaults; each model given replaces that job's. A Familiar
    * that follows the chat default moves from its next request. Throws a
-   * TypeError for a model that isn't one of `modelChoices`.
+   * TypeError for a model that isn't one of `modelChoices`, or a decision
+   * model that isn't one of `decisionOptions`.
    */
   setModelDefaults(change: ModelDefaultsChange): Promise<void>
+  /**
+   * Asks the decision model, if the workspace has one, a few questions over
+   * fixed options. Hosts use it for their own small decisions, such as who
+   * spoken words are for.
+   */
+  decide: Decide
   /**
    * Where people talk to Familiars: DMs, one per Familiar and person, and
    * named rooms with one or more Familiars.
@@ -435,10 +458,15 @@ export async function openWorkspace(
   checkTimeZone(options.timeZone)
   // Every choice resolved once, so a catalog missing one fails at startup.
   const offered = modelOptions(options.models, modelChoices)
-  const settings = createModelSettings(offered, {
-    chat: options.chatModel,
-    memory: options.memoryModel ?? options.chatModel,
-  })
+  const decisions = decisionChoices(await offeredDecisionModels(options.models))
+  const settings = createModelSettings(
+    offered,
+    {
+      chat: options.chatModel,
+      memory: options.memoryModel ?? options.chatModel,
+    },
+    decisions,
+  )
   settings.check(options.chatModel)
   settings.check(options.memoryModel ?? options.chatModel)
   // Checked before storage opens, like the zone.
@@ -466,10 +494,12 @@ export async function openWorkspace(
       options.images,
       options.now ?? Date.now,
     )
+    const decide = createDecide(harness, options.models, decisions, context)
     const memory = createMemory(harness, {
       now: options.now ?? Date.now,
       memoryModelOf: settings.memoryOf,
       timeZone: options.timeZone,
+      decide,
     })
 
     const rooms = createRooms(harness, {
@@ -765,6 +795,8 @@ export async function openWorkspace(
           context,
         ),
       modelOptions: () => offered,
+      decisionOptions: () => decisions.options,
+      decide,
       modelDefaults: async () =>
         settings.defaults(await harness.snapshot(ChosenDefaults, context)),
       setModelDefaults: (change) =>

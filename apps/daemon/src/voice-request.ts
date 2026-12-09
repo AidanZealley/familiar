@@ -1,9 +1,5 @@
-import type {
-  ClassifierApi,
-  ClassifierModel,
-  ClassifierQuestion,
-  Models,
-} from '@earendil-works/pi-ai'
+import type { ClassifierQuestion } from '@earendil-works/pi-ai'
+import type { Decide } from '@familiar-ai/core'
 
 /** A Familiar someone could be speaking to. */
 type Candidate = { id: number; name: string }
@@ -41,22 +37,12 @@ const KINDS: Record<RequestKind, string> = {
 const isKind = (value: string): value is RequestKind => value in KINDS
 
 /**
- * Asks a classifier model, Jev's where the owner's keys reach one, in one
- * call: which Familiar is spoken to, a choice between their names with the
- * usual Familiar also meaning no one in particular, and what's asked for.
- * Without a classifier, the usual Familiar answers as if asked to find out.
+ * Asks the workspace's decision model, in one call: which Familiar is
+ * spoken to, a choice between their names with the usual Familiar also
+ * meaning no one in particular, and what's asked for. Without one, the
+ * usual Familiar answers as if asked to find out.
  */
-export function classifierUnderstanding(
-  models: Pick<Models, 'getAvailableOfType' | 'classify'>,
-): Understand {
-  // Until a setting chooses it: Jev if offered, else any classifier.
-  const pick = async (): Promise<
-    ClassifierModel<ClassifierApi> | undefined
-  > => {
-    const offered = await models.getAvailableOfType('classifier')
-    return offered.find(({ id }) => id.includes('jev')) ?? offered[0]
-  }
-
+export function decidedUnderstanding(decide: Decide): Understand {
   return async (text, familiars, usual) => {
     const fallback: Understood = { familiar: usual, kind: 'ask' }
     const usualOne = familiars.find(({ id }) => id === usual)
@@ -88,30 +74,22 @@ export function classifierUnderstanding(
         ]),
       }
     }
-    try {
-      const model = await pick()
-      if (!model) {
-        return fallback
-      }
-      const { answers } = await models.classify(
-        model,
-        { state: { spoken: text }, questions },
-        { signal: AbortSignal.timeout(TIMEOUT) },
-      )
-      const choice = (name: string) => {
-        const answer = answers[name]
-        return answer?.type === 'choice' ? answer.choice : undefined
-      }
-      const familiar = Number(choice('addressee'))
-      const kind = choice('kind') ?? ''
-      return {
-        familiar: familiars.some(({ id }) => id === familiar)
-          ? familiar
-          : usual,
-        kind: isKind(kind) ? kind : fallback.kind,
-      }
-    } catch {
+    const answers = await decide(
+      { state: { spoken: text }, questions },
+      TIMEOUT,
+    )
+    if (!answers) {
       return fallback
+    }
+    const choice = (name: string) => {
+      const answer = answers[name]
+      return answer?.type === 'choice' ? answer.choice : undefined
+    }
+    const familiar = Number(choice('addressee'))
+    const kind = choice('kind') ?? ''
+    return {
+      familiar: familiars.some(({ id }) => id === familiar) ? familiar : usual,
+      kind: isKind(kind) ? kind : fallback.kind,
     }
   }
 }

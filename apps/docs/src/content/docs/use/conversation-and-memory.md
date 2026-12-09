@@ -49,4 +49,6 @@ Everyone who uses the same Familiar shares its memory. On an installed Familiar,
 
 **Settings › Models** sets the default chat model, which Familiars answer with, and the default memory model, which files and profiles their conversations, each with its reasoning level. A smaller memory model costs less. Each Familiar follows the defaults unless its own settings' **Models** gives it its own; **Default** there returns it to the workspace's.
 
+The **decision model** is a fast classifier, such as Jev on OpenRouter, for small choices: which Familiar you asked by voice, and which recalled exchanges help with a message. It's listed from the providers you've added, starts on Jev when offered, and **None** turns it off.
+
 The model picker in the composer chooses the chat model and its reasoning level, and picking a model gives that Familiar its own. A reasoning level picked there or in its settings is remembered for that model, and stays when the default level changes. The choices are saved with the Familiar, so every device uses them.
