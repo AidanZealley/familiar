@@ -127,6 +127,33 @@
   --familiar-8: oklch(0.76 0.13 340);
 }
 
+/*
+ * Charts' categorical colours, in the order series take them: the dataviz
+ * palette, validated against both themes' backgrounds. Light mode has four
+ * hues under 3:1, so every chart also has a legend and its numbers in a
+ * tooltip or list. Text never wears them.
+ */
+:root {
+  --viz-1: #257de0;
+  --viz-2: #f47230;
+  --viz-3: #00b894;
+  --viz-4: #f2a600;
+  --viz-5: #ee7fac;
+  --viz-6: #008a17;
+  --viz-7: #6a4ce2;
+  --viz-8: #ec4647;
+}
+.dark {
+  --viz-1: #338ced;
+  --viz-2: #e76624;
+  --viz-3: #00a888;
+  --viz-4: #d28e05;
+  --viz-5: #e24d8b;
+  --viz-6: #0aac23;
+  --viz-7: #9887ef;
+  --viz-8: #eb6263;
+}
+
 /* A portrait talks by stepping its strip between its two frames. */
 @theme {
   --animate-pixel-talk: pixel-talk 500ms steps(2, end) infinite;
