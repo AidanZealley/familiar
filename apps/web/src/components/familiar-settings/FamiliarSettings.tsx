@@ -3,6 +3,7 @@ import {
   BrainIcon,
   CpuIcon,
   DesktopTowerIcon,
+  StackIcon,
   TrashIcon,
   UserIcon,
   WrenchIcon,
@@ -17,6 +18,7 @@ import { FamiliarContext, familiarStreams } from '@/lib/familiar'
 import { useStream } from '@/lib/streams'
 import { useFamiliarSummary } from '@/lib/workspace'
 import { ComputerSettings } from './components/computer-settings'
+import { ContextSettings } from './components/context-settings'
 import { MemorySettings } from './components/memory-settings'
 import { ModelsSettings } from './components/models-settings'
 import { ProfileSettings } from './components/profile-settings'
@@ -68,6 +70,14 @@ export const FamiliarSettings = ({ id }: FamiliarSettingsProps) => {
                 keywords: 'plugins connections mcp capabilities',
                 description: `Which plugins and MCP servers ${name} uses. Add servers in Settings › Connections.`,
                 content: <ToolsSettings familiar={familiar} />,
+              },
+              {
+                id: 'context',
+                label: 'Context',
+                icon: StackIcon,
+                keywords: 'tokens window compaction prompt cache size',
+                description: `What ${name} sends with each request, and when it compacts.`,
+                content: <ContextSettings familiar={familiar} />,
               },
               ...(computers
                 ? [
