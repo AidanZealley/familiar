@@ -4,7 +4,7 @@ import { TrashIcon } from '@phosphor-icons/react'
 import { useCapability } from '@/components/capability-switch'
 import { HourglassSpinner } from '@/components/hourglass-spinner'
 import { ComputerSystemDetails } from '@/components/computer-system-details'
-import { Button } from '@/components/ui/button'
+import { LoadingButton } from '@/components/loading-button'
 import { computerPlugin, computerQuery } from '@/lib/computers'
 import { useCapabilitySource } from '../../useCapabilitySource'
 import { RemoveComputerDialog } from '../remove-computer-dialog'
@@ -46,7 +46,7 @@ export const ComputerSettings = ({ familiar }: ComputerSettingsProps) => {
       <GiveComputer
         familiar={familiar}
         status={status}
-        disabled={capability.busy}
+        busy={capability.busy}
         error={capability.error?.message}
         onGive={() => capability.set(true)}
       />
@@ -72,14 +72,14 @@ export const ComputerSettings = ({ familiar }: ComputerSettingsProps) => {
             a new one after.
           </p>
         </div>
-        <Button
+        <LoadingButton
           variant="destructive"
-          disabled={capability.busy}
+          isLoading={capability.busy}
           onClick={() => setConfirming(true)}
         >
           <TrashIcon />
           Remove computer
-        </Button>
+        </LoadingButton>
         {capability.error && (
           <p className="text-destructive">{capability.error.message}</p>
         )}

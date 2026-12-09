@@ -4,7 +4,7 @@ import { useTable } from '@tanstack/react-table'
 import type { UsageRequest } from '@familiar-ai/client'
 import { cn } from 'cn'
 import { useMemo } from 'react'
-import { HourglassSpinner } from '@/components/hourglass-spinner'
+import { LoadingButton } from '@/components/loading-button'
 import { LoadingLabel } from '@/components/loading-label'
 import { Button } from '@/components/ui/button'
 import {
@@ -22,8 +22,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { workspace } from '@/lib/familiar'
 import { KIND_LABELS } from '@/lib/usage'
+import { usageRequestsQuery } from '@/lib/usage-queries'
 import { useFamiliars } from '@/lib/workspace'
 import { columns, features } from './columns'
 import { RequestFilter } from './components/request-filter'
@@ -54,12 +54,7 @@ const none: UsageRequest[] = []
  */
 export const RequestsTable = () => {
   const familiars = useFamiliars()
-  const requests = useInfiniteQuery({
-    queryKey: ['usage', 'requests'],
-    queryFn: ({ pageParam }) => workspace.usage.requests({ before: pageParam }),
-    initialPageParam: undefined as number | undefined,
-    getNextPageParam: (page) => page.next,
-  })
+  const requests = useInfiniteQuery(usageRequestsQuery)
   const data = useMemo(
     () => requests.data?.pages.flatMap((page) => page.requests) ?? none,
     [requests.data],
@@ -168,17 +163,13 @@ export const RequestsTable = () => {
             )}
             <div className="flex justify-center pt-3">
               {requests.hasNextPage ? (
-                // Stays in place while loading, so nothing below it moves.
-                <Button
+                <LoadingButton
                   variant="outline"
-                  disabled={requests.isFetchingNextPage}
+                  isLoading={requests.isFetchingNextPage}
                   onClick={() => requests.fetchNextPage()}
                 >
-                  {requests.isFetchingNextPage && <HourglassSpinner />}
-                  {requests.isFetchingNextPage
-                    ? 'Loading older…'
-                    : 'Load older'}
-                </Button>
+                  Load older
+                </LoadingButton>
               ) : (
                 rows.length > 0 && (
                   <span className="text-sm text-muted-foreground">

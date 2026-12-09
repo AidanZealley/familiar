@@ -2,7 +2,6 @@ import { useMutation } from '@tanstack/react-query'
 import { ArchiveIcon, BoxArrowUpIcon } from '@phosphor-icons/react'
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -11,6 +10,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
+import { LoadingButton } from '@/components/loading-button'
 import { Button } from '@/components/ui/button'
 import { workspace } from '@/lib/familiar'
 import type { ArchiveRoomProps } from './types'
@@ -33,15 +33,15 @@ export const ArchiveRoom = ({ room }: ArchiveRoomProps) => {
   if (room.archived) {
     return (
       <div className="flex flex-col gap-3">
-        <Button
+        <LoadingButton
           variant="outline"
           className="self-start"
-          disabled={archive.isPending}
+          isLoading={archive.isPending}
           onClick={() => archive.mutate()}
         >
           <BoxArrowUpIcon />
           Unarchive {room.name}
-        </Button>
+        </LoadingButton>
         {error}
       </div>
     )
@@ -65,12 +65,12 @@ export const ArchiveRoom = ({ room }: ArchiveRoomProps) => {
         {error}
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            disabled={archive.isPending}
+          <LoadingButton
+            isLoading={archive.isPending}
             onClick={() => archive.mutate()}
           >
             Archive
-          </AlertDialogAction>
+          </LoadingButton>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

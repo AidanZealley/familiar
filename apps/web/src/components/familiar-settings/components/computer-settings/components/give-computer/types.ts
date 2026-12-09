@@ -5,7 +5,8 @@ export type GiveComputerProps = {
   familiar: FamiliarSummary
   /** Its host's report, which says when computers are unavailable. */
   status: ComputerStatus | undefined
-  disabled: boolean
+  /** Whether giving it one, or a change to it, is under way. */
+  busy: boolean
   error: string | undefined
   onGive: () => void
 }

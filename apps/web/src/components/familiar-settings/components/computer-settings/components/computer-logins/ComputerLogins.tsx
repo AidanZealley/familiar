@@ -4,7 +4,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type SubmitEvent } from 'react'
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -13,6 +12,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
+import { LoadingButton } from '@/components/loading-button'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -137,9 +137,9 @@ export const ComputerLogins = ({ familiar }: ComputerLoginsProps) => {
                       <AlertDialogCancel disabled={busy}>
                         Cancel
                       </AlertDialogCancel>
-                      <AlertDialogAction
+                      <LoadingButton
                         variant="destructive"
-                        disabled={busy}
+                        isLoading={busy}
                         onClick={() =>
                           void update(() =>
                             deleteComputerLogin(familiar.id, login),
@@ -147,7 +147,7 @@ export const ComputerLogins = ({ familiar }: ComputerLoginsProps) => {
                         }
                       >
                         Delete login
-                      </AlertDialogAction>
+                      </LoadingButton>
                     </AlertDialogFooter>
                   </AlertDialogContent>
                 </AlertDialog>
@@ -205,9 +205,9 @@ export const ComputerLogins = ({ familiar }: ComputerLoginsProps) => {
             />
           </label>
           <div className="flex gap-2">
-            <Button type="submit" disabled={busy}>
-              {busy ? 'Saving…' : 'Save login'}
-            </Button>
+            <LoadingButton type="submit" isLoading={busy}>
+              Save login
+            </LoadingButton>
             <Button
               type="button"
               variant="outline"

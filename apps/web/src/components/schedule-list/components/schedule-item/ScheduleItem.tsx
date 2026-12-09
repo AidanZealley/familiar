@@ -4,7 +4,6 @@ import { useState } from 'react'
 import { cn } from 'cn'
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -14,6 +13,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
+import { LoadingButton } from '@/components/loading-button'
 import { Button } from '@/components/ui/button'
 import { useFamiliarStore, useWorkspace } from '@/lib/familiar'
 import { formatRepeat, formatTime } from '@/lib/format'
@@ -88,17 +88,17 @@ export const ScheduleItem = ({ schedule }: ScheduleItemProps) => {
         )}
       </div>
       <div className="flex items-start">
-        <Button
+        <LoadingButton
           variant="ghost"
           size="icon-sm"
           aria-label={schedule.paused ? 'Resume' : 'Pause'}
           title={schedule.paused ? 'Resume' : 'Pause'}
-          disabled={pause.isPending}
+          isLoading={pause.isPending}
           onClick={() => pause.mutate()}
           className={cn(reveal, schedule.paused && 'md:opacity-100')}
         >
           {schedule.paused ? <PlayIcon /> : <PauseIcon />}
-        </Button>
+        </LoadingButton>
         <AlertDialog>
           <AlertDialogTrigger
             render={
@@ -127,13 +127,13 @@ export const ScheduleItem = ({ schedule }: ScheduleItemProps) => {
             )}
             <AlertDialogFooter>
               <AlertDialogCancel>Keep it</AlertDialogCancel>
-              <AlertDialogAction
+              <LoadingButton
                 variant="destructive"
-                disabled={cancel.isPending}
+                isLoading={cancel.isPending}
                 onClick={() => cancel.mutate()}
               >
                 Cancel schedule
-              </AlertDialogAction>
+              </LoadingButton>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>

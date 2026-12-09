@@ -2,7 +2,6 @@ import { useMutation } from '@tanstack/react-query'
 import { TrashIcon } from '@phosphor-icons/react'
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -11,6 +10,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
+import { LoadingButton } from '@/components/loading-button'
 import { Button } from '@/components/ui/button'
 import { workspace } from '@/lib/familiar'
 import type { RemoveServerProps } from './types'
@@ -46,13 +46,13 @@ export const RemoveServer = ({ connection }: RemoveServerProps) => {
         )}
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
+          <LoadingButton
             variant="destructive"
-            disabled={remove.isPending}
+            isLoading={remove.isPending}
             onClick={() => remove.mutate()}
           >
             Remove
-          </AlertDialogAction>
+          </LoadingButton>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

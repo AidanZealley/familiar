@@ -43,7 +43,8 @@ export const YourProfile = ({ me }: YourProfileProps) => {
         </Field>
         <FieldError>{rename.error?.message}</FieldError>
         <SettingsFooter
-          canSave={changed && !!name.trim() && !rename.isPending}
+          saving={rename.isPending}
+          canSave={changed && !!name.trim()}
           onDiscard={changed ? () => setName(me.name) : undefined}
         />
       </FieldGroup>

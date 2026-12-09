@@ -1,6 +1,6 @@
 import { useState, useTransition } from 'react'
 import { useRoomStore } from '@familiar-ai/client/react'
-import { Button } from '@/components/ui/button'
+import { LoadingButton } from '@/components/loading-button'
 import type { TranscriptGapProps } from './types'
 
 export const TranscriptGap = ({ gap }: TranscriptGapProps) => {
@@ -18,13 +18,14 @@ export const TranscriptGap = ({ gap }: TranscriptGapProps) => {
     })
   return (
     <div className="flex justify-center">
-      <Button variant="secondary" size="sm" disabled={loading} onClick={load}>
-        {loading
-          ? 'Loading messages'
-          : failed
-            ? "Couldn't load messages. Retry"
-            : 'Load missing messages'}
-      </Button>
+      <LoadingButton
+        variant="secondary"
+        size="sm"
+        isLoading={loading}
+        onClick={load}
+      >
+        {failed ? "Couldn't load messages. Retry" : 'Load missing messages'}
+      </LoadingButton>
     </div>
   )
 }

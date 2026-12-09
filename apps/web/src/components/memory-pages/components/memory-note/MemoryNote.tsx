@@ -10,7 +10,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
+import { LoadingButton } from '@/components/loading-button'
 import { useFamiliarStore } from '@/lib/familiar'
 import { formatDate } from '@/lib/format'
 import { SaidIn } from '../said-in'
@@ -41,7 +41,11 @@ export const MemoryNote = ({ familiar, note, subject }: MemoryNoteProps) => {
       <AlertDialog>
         <AlertDialogTrigger
           render={
-            <Button size="xs" variant="outline" disabled={forget.isPending} />
+            <LoadingButton
+              size="xs"
+              variant="outline"
+              isLoading={forget.isPending}
+            />
           }
         >
           <EraserIcon data-icon="inline-start" />

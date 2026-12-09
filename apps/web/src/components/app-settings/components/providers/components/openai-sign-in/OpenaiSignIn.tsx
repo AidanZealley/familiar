@@ -2,7 +2,7 @@ import { useMutation } from '@tanstack/react-query'
 import { SignOutIcon } from '@phosphor-icons/react'
 import { SignIn } from '@/components/chat/components/sign-in'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { LoadingButton } from '@/components/loading-button'
 import { Field, FieldDescription, FieldTitle } from '@/components/ui/field'
 import { useWorkspace, workspace } from '@/lib/familiar'
 
@@ -34,14 +34,14 @@ export const OpenaiSignIn = () => {
           <FieldDescription>
             Through your ChatGPT subscription.
           </FieldDescription>
-          <Button
+          <LoadingButton
             variant="outline"
-            disabled={signOut.isPending}
+            isLoading={signOut.isPending}
             onClick={() => signOut.mutate()}
           >
             <SignOutIcon />
             Sign out
-          </Button>
+          </LoadingButton>
         </div>
       ) : (
         <SignIn className="mx-0" />

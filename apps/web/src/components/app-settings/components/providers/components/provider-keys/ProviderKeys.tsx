@@ -115,7 +115,8 @@ export const ProviderKeys = () => {
           {providers.error?.message ?? change.error?.message}
         </FieldError>
         <SettingsFooter
-          canSave={changed.length > 0 && !change.isPending}
+          saving={change.isPending}
+          canSave={changed.length > 0}
           onDiscard={changed.length ? () => setDrafts({}) : undefined}
         />
       </FieldGroup>

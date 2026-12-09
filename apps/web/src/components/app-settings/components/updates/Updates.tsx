@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Button } from '@/components/ui/button'
+import { LoadingButton } from '@/components/loading-button'
 import { FieldError } from '@/components/ui/field'
 import { queryClient } from '@/lib/familiar'
 import {
@@ -80,9 +80,10 @@ export const Updates = () => {
             version={installed.version}
             available={available}
           />
-          <Button
+          <LoadingButton
             className="self-start"
-            disabled={target === installed.version || start.isPending}
+            isLoading={start.isPending}
+            disabled={target === installed.version}
             onClick={() => start.mutate(source)}
           >
             {target === installed.version
@@ -92,7 +93,7 @@ export const Updates = () => {
                 : target
                   ? `Update to ${target}`
                   : `Update from the ${sourceNames[source].toLowerCase()}`}
-          </Button>
+          </LoadingButton>
           <FieldError>{start.error?.message}</FieldError>
         </div>
       )}

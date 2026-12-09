@@ -1,7 +1,7 @@
 import { useRoomStore } from '@familiar-ai/client/react'
 import { ArrowClockwiseIcon } from '@phosphor-icons/react'
 import { useMutation } from '@tanstack/react-query'
-import { Button } from '@/components/ui/button'
+import { LoadingButton } from '@/components/loading-button'
 import type { RetryReplyProps } from './types'
 
 /**
@@ -17,15 +17,15 @@ export const RetryReply = ({ reply }: RetryReplyProps) => {
   })
 
   return (
-    <Button
+    <LoadingButton
       variant="outline"
       size="xs"
       className="self-start"
-      disabled={retry.isPending}
+      isLoading={retry.isPending}
       onClick={() => retry.mutate()}
     >
       <ArrowClockwiseIcon />
       Try again
-    </Button>
+    </LoadingButton>
   )
 }

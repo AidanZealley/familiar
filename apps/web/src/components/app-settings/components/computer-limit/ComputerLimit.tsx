@@ -62,7 +62,8 @@ export const ComputerLimit = ({ maxComputers }: ComputerLimitProps) => {
         </Field>
         <FieldError>{save.error?.message}</FieldError>
         <SettingsFooter
-          canSave={changed && !save.isPending}
+          saving={save.isPending}
+          canSave={changed}
           onDiscard={
             draft !== String(maxComputers)
               ? () => setDraft(String(maxComputers))

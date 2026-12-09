@@ -1,12 +1,17 @@
 import { CaretLeftIcon, InfoIcon } from '@phosphor-icons/react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useQuery,
+} from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { LoadingLabel } from '@/components/loading-label'
+import { PaneLoader } from '@/components/pane-loader'
 import { Problem } from '@/components/problem'
 import { Button } from '@/components/ui/button'
 import { workspace } from '@/lib/familiar'
 import { breakdown, KIND_LABELS } from '@/lib/usage'
+import { usageRequestsQuery } from '@/lib/usage-queries'
 import { nameOf, useFamiliars } from '@/lib/workspace'
 import { CostChart } from './components/cost-chart'
 import { RequestsTable } from './components/requests-table'
@@ -17,8 +22,9 @@ import type { UsageWindow } from './components/window-picker/types'
 
 /**
  * What the Familiars' model calls cost: a window's spend by day and model,
- * by Familiar and by kind, and every request. The window's numbers keep
- * showing while the next window loads.
+ * by Familiar and by kind, and every request. It shows once the summary and
+ * the first page of requests are both in, so nothing pops in after; the
+ * window's numbers keep showing while the next window loads.
  */
 export const UsagePage = () => {
   const familiars = useFamiliars()
@@ -28,6 +34,7 @@ export const UsagePage = () => {
     queryFn: () => workspace.usage.summary(days),
     placeholderData: keepPreviousData,
   })
+  const requests = useInfiniteQuery(usageRequestsQuery)
   const bars = useMemo(() => {
     if (!summary.data) {
       return undefined
@@ -61,37 +68,39 @@ export const UsagePage = () => {
         <WindowPicker value={days} onChange={setDays} />
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 pb-[max(2rem,env(safe-area-inset-bottom))]">
-          {summary.isPending ? (
-            <LoadingLabel label="Loading usage…" />
-          ) : summary.isError || !summary.data || !bars ? (
-            <Problem
-              title="Couldn't load usage"
-              description="Try again in a moment."
-              action={
-                <Button onClick={() => summary.refetch()}>Try again</Button>
-              }
-              details={summary.error?.message}
-            />
-          ) : (
-            <>
-              <UsageTiles summary={summary.data} />
-              <CostChart summary={summary.data} />
-              <div className="grid gap-4 md:grid-cols-2">
-                <SpendBars title="By Familiar" bars={bars.familiars} />
-                <SpendBars title="By kind" bars={bars.kinds} />
-              </div>
-            </>
-          )}
-          <RequestsTable />
-          <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
-            <InfoIcon className="mt-px shrink-0" />
-            Costs are catalogue prices. On a subscription login they show what
-            the API would charge, not your bill.
-          </p>
+      {summary.isPending || requests.isPending ? (
+        <PaneLoader />
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 pb-[max(2rem,env(safe-area-inset-bottom))]">
+            {summary.isError || !summary.data || !bars ? (
+              <Problem
+                title="Couldn't load usage"
+                description="Try again in a moment."
+                action={
+                  <Button onClick={() => summary.refetch()}>Try again</Button>
+                }
+                details={summary.error?.message}
+              />
+            ) : (
+              <>
+                <UsageTiles summary={summary.data} />
+                <CostChart summary={summary.data} />
+                <div className="grid gap-4 md:grid-cols-2">
+                  <SpendBars title="By Familiar" bars={bars.familiars} />
+                  <SpendBars title="By kind" bars={bars.kinds} />
+                </div>
+              </>
+            )}
+            <RequestsTable />
+            <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+              <InfoIcon className="mt-px shrink-0" />
+              Costs are catalogue prices. On a subscription login they show what
+              the API would charge, not your bill.
+            </p>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }
