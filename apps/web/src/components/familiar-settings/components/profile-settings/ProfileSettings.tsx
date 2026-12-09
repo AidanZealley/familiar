@@ -109,7 +109,8 @@ export const ProfileSettings = ({ familiar }: ProfileSettingsProps) => {
         </Field>
         <FieldError>{save.error?.message}</FieldError>
         <SettingsFooter
-          canSave={changed && !!name.trim() && !save.isPending}
+          saving={save.isPending}
+          canSave={changed && !!name.trim()}
           onDiscard={
             changed
               ? () => {

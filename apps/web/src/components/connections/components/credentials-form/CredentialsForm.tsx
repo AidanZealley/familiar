@@ -1,6 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
+import { LoadingButton } from '@/components/loading-button'
 import { Button } from '@/components/ui/button'
 import { DrawerClose, DrawerFooter } from '@/components/ui/drawer'
 import {
@@ -108,9 +109,13 @@ export const CredentialsForm = ({
         )}
       </FieldGroup>
       <DrawerFooter>
-        <Button type="submit" disabled={change.isPending || !changed.length}>
+        <LoadingButton
+          type="submit"
+          isLoading={change.isPending}
+          disabled={!changed.length}
+        >
           Save
-        </Button>
+        </LoadingButton>
         <DrawerClose render={<Button variant="outline" />}>Cancel</DrawerClose>
       </DrawerFooter>
     </form>

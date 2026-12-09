@@ -1,7 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { KeyIcon } from '@phosphor-icons/react'
 import { IconTile } from '@/components/icon-tile'
-import { Button } from '@/components/ui/button'
+import { LoadingButton } from '@/components/loading-button'
 import { workspace } from '@/lib/familiar'
 import type { SignInPromptProps } from './types'
 
@@ -28,9 +28,12 @@ export const SignInPrompt = ({ account }: SignInPromptProps) => {
           <p className="mt-1 text-xs text-destructive">{account.error}</p>
         )}
       </div>
-      <Button disabled={signIn.isPending} onClick={() => signIn.mutate()}>
+      <LoadingButton
+        isLoading={signIn.isPending}
+        onClick={() => signIn.mutate()}
+      >
         Sign in
-      </Button>
+      </LoadingButton>
     </div>
   )
 }

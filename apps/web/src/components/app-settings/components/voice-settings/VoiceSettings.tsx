@@ -219,7 +219,8 @@ export const VoiceSettings = ({ voice }: VoiceSettingsProps) => {
 
         <FieldError>{save.error?.message}</FieldError>
         <SettingsFooter
-          canSave={changed && valid && !fixed && !save.isPending}
+          saving={save.isPending}
+          canSave={changed && valid && !fixed}
           onDiscard={changed ? () => setDraft(draftOf(voice)) : undefined}
         />
       </FieldGroup>

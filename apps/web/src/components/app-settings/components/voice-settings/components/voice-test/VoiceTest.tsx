@@ -1,5 +1,5 @@
 import { cn } from 'cn'
-import { Button } from '@/components/ui/button'
+import { LoadingButton } from '@/components/loading-button'
 import type { VoiceTestProps } from './types'
 
 /** Tries what's saved, and says what came of it, the size of every description. */
@@ -28,15 +28,16 @@ export const VoiceTest = ({ voice, changed, test }: VoiceTestProps) => {
       >
         {text}
       </p>
-      <Button
+      <LoadingButton
         type="button"
         variant="outline"
         size="sm"
-        disabled={changed || !voice.ready || test.isPending}
+        isLoading={test.isPending}
+        disabled={changed || !voice.ready}
         onClick={() => test.mutate()}
       >
-        {test.isPending ? 'Testing…' : 'Test'}
-      </Button>
+        Test
+      </LoadingButton>
     </div>
   )
 }

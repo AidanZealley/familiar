@@ -6,6 +6,7 @@ import {
 } from '@phosphor-icons/react'
 import { Badge } from '@/components/ui/badge'
 import { StatusDot } from '@/components/status-dot'
+import { LoadingButton } from '@/components/loading-button'
 import { Button } from '@/components/ui/button'
 import { workspace } from '@/lib/familiar'
 import { cn } from 'cn'
@@ -63,11 +64,10 @@ export const ConnectionDetail = ({
           )}
           {connection.kind === 'mcp' && (
             <>
-              <Button
+              <LoadingButton
                 variant="outline"
-                disabled={
-                  reconnect.isPending || connection.status.type === 'connecting'
-                }
+                isLoading={reconnect.isPending}
+                disabled={connection.status.type === 'connecting'}
                 onClick={() => reconnect.mutate()}
               >
                 <ArrowClockwiseIcon
@@ -76,7 +76,7 @@ export const ConnectionDetail = ({
                   )}
                 />
                 Reconnect
-              </Button>
+              </LoadingButton>
               <RemoveServer connection={connection} />
             </>
           )}

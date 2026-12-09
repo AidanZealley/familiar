@@ -36,7 +36,8 @@ export const GeneralSettings = ({ room }: GeneralSettingsProps) => {
       </Field>
       {!room.archived && (
         <SettingsFooter
-          canSave={changed && !!name.trim() && !rename.isPending}
+          saving={rename.isPending}
+          canSave={changed && !!name.trim()}
           onDiscard={changed ? () => setName(room.name) : undefined}
         />
       )}

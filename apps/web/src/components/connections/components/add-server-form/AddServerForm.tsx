@@ -1,6 +1,7 @@
 import type { McpServer } from '@familiar-ai/client'
 import { useMutation } from '@tanstack/react-query'
 import { useId, useState } from 'react'
+import { LoadingButton } from '@/components/loading-button'
 import { Button } from '@/components/ui/button'
 import { DrawerClose, DrawerFooter } from '@/components/ui/drawer'
 import {
@@ -231,9 +232,9 @@ export const AddServerForm = ({ onAdded }: AddServerFormProps) => {
         <FieldError>{add.error?.message}</FieldError>
       </FieldGroup>
       <DrawerFooter>
-        <Button type="submit" disabled={add.isPending}>
+        <LoadingButton type="submit" isLoading={add.isPending}>
           Add server
-        </Button>
+        </LoadingButton>
         <DrawerClose render={<Button variant="outline" />}>Cancel</DrawerClose>
       </DrawerFooter>
     </form>

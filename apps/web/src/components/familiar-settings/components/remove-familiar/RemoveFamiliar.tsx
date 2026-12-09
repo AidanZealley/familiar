@@ -3,7 +3,6 @@ import { useNavigate } from '@tanstack/react-router'
 import { TrashIcon } from '@phosphor-icons/react'
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -12,6 +11,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
+import { LoadingButton } from '@/components/loading-button'
 import { Button } from '@/components/ui/button'
 import { useDialogs } from '@/lib/dialogs'
 import { workspace } from '@/lib/familiar'
@@ -51,13 +51,13 @@ export const RemoveFamiliar = ({ familiar }: RemoveFamiliarProps) => {
         )}
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
+          <LoadingButton
             variant="destructive"
-            disabled={remove.isPending}
+            isLoading={remove.isPending}
             onClick={() => remove.mutate()}
           >
             Remove
-          </AlertDialogAction>
+          </LoadingButton>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
