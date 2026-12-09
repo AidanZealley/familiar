@@ -88,6 +88,22 @@ export type {
   Question,
 } from '../questions/index.ts'
 export type {
+  LifetimeUsage,
+  RequestKind,
+  Spend,
+  Tokens,
+  Totals,
+  UsageBin,
+  UsagePage,
+  UsageRequest,
+  UsageSummary,
+} from '../usage/index.ts'
+export type {
+  ContextLimits,
+  ContextPart,
+  ContextUse,
+} from '../conversation/context.ts'
+export type {
   JournalLine,
   MemoryState,
   Note,

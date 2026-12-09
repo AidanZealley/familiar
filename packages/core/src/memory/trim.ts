@@ -1,6 +1,7 @@
 import type { ClassifierQuestion } from '@earendil-works/pi-ai'
 import { localDay } from '../time.ts'
 import type { Decide } from '../workspace/decisions.ts'
+import type { FamiliarId } from '../workspace/familiars.ts'
 import { excerpt, type RecallHits } from './recall.ts'
 import type { Hit } from './view.ts'
 
@@ -30,10 +31,12 @@ const TIMEOUT = 2000
 /**
  * The exchanges of `found` worth showing, or undefined to show them all:
  * when there are too few to trim, or there's no decision model, or it
- * failed or took too long.
+ * failed or took too long. The call is charged to `familiar`, whose recall
+ * it is.
  */
 export async function keptExchanges(
   decide: Decide,
+  familiar: FamiliarId,
   found: RecallHits,
   now: number,
   timeZone: string,
@@ -69,6 +72,7 @@ export async function keptExchanges(
       questions,
     },
     TIMEOUT,
+    familiar,
   )
   const likely = judged.map(({ exchange }) => {
     const answer = answers?.[exchange.id]

@@ -138,6 +138,15 @@ const dayOf = ({ year, month, day }: WallClock) =>
 export const localDay = (at: number, timeZone: string) =>
   dayOf(wallClock(at, timeZone))
 
+const HOUR_MS = 60 * 60 * 1000
+
+/**
+ * When the hour on a wall clock in `timeZone` that `at` falls in began,
+ * zones with half-hour offsets included.
+ */
+export const localHourStart = (at: number, timeZone: string) =>
+  at - ((((at + offsetAt(at, timeZone)) % HOUR_MS) + HOUR_MS) % HOUR_MS)
+
 /** The day and minute of a time in `timeZone`, as `YYYY-MM-DD HH:MM`. */
 export const localMinute = (at: number, timeZone: string) => {
   const wall = wallClock(at, timeZone)

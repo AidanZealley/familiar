@@ -87,6 +87,7 @@ Commands return promises that reject with the server's error. They aren't retrie
 | `push`        | `key()` (`undefined` without push), `subscribe(subscription)`, `unsubscribe(subscription)`                                           |
 | `connections` | `list()`, `setSecret(connection, secret, value)`, `deleteSecret(connection, secret)`, `updateToolSettings(connection, tool, change)` |
 | `mcp`         | `add(server)`, `remove(name)`, `reconnect(name)`, `setMode(name, mode)`                                                              |
+| `usage`       | `summary(days)`, `requests({ before?, limit? })` (pass `next` as `before` for the next page)                                         |
 
 **Familiar store**
 
@@ -94,6 +95,7 @@ Commands return promises that reject with the server's error. They aren't retrie
 | -------------- | -------------------------------------------------------------- |
 | `model`        | `options()`, `set(ref)`, `setThinkingLevel(level)`             |
 | `capabilities` | `get()`, `set(change)`, `tokens()`                             |
+| `context`      | `context()`                                                    |
 | `memory`       | `section()`, `page(subject)`, `journal(month)`, `forget(note)` |
 | `schedules`    | `cancel(id)`, `pause(id)`, `resume(id)`                        |
 

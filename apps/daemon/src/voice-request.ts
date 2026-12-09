@@ -1,5 +1,5 @@
 import type { ClassifierQuestion } from '@earendil-works/pi-ai'
-import type { Decide } from '@familiar-ai/core'
+import type { Decide, DecisionAnswers, FamiliarId } from '@familiar-ai/core'
 
 /** A Familiar someone could be speaking to. */
 type Candidate = { id: number; name: string }
@@ -74,22 +74,28 @@ export function decidedUnderstanding(decide: Decide): Understand {
         ]),
       }
     }
+    /** What `answers` understand, or the fallback for parts they don't. */
+    const understood = (answers: DecisionAnswers | undefined): Understood => {
+      const choice = (name: string) => {
+        const answer = answers?.[name]
+        return answer?.type === 'choice' ? answer.choice : undefined
+      }
+      const familiar = Number(choice('addressee'))
+      const kind = choice('kind') ?? ''
+      return {
+        familiar: familiars.some(({ id }) => id === familiar)
+          ? familiar
+          : usual,
+        kind: isKind(kind) ? kind : fallback.kind,
+      }
+    }
+    // Charged to the Familiar the words are routed to: the usual one when
+    // there are no answers.
     const answers = await decide(
       { state: { spoken: text }, questions },
       TIMEOUT,
+      (answers) => understood(answers).familiar as FamiliarId,
     )
-    if (!answers) {
-      return fallback
-    }
-    const choice = (name: string) => {
-      const answer = answers[name]
-      return answer?.type === 'choice' ? answer.choice : undefined
-    }
-    const familiar = Number(choice('addressee'))
-    const kind = choice('kind') ?? ''
-    return {
-      familiar: familiars.some(({ id }) => id === familiar) ? familiar : usual,
-      kind: isKind(kind) ? kind : fallback.kind,
-    }
+    return understood(answers)
   }
 }

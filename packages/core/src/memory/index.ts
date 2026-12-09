@@ -63,7 +63,7 @@ export function createMemory(harness: Harness, options: MemoryOptions) {
           return recallHits(view, query, now, options.timeZone)
         }, context)
         const [keep, rooms] = await Promise.all([
-          keptExchanges(options.decide, found, now, options.timeZone),
+          keptExchanges(options.decide, familiar, found, now, options.timeZone),
           harness.snapshot(Rooms, context),
         ])
         return noteOf(found, rooms ?? { rooms: {} }, options.timeZone, keep)

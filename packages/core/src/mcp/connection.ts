@@ -59,8 +59,16 @@ const CALL_IDLE_MS = 60_000
  */
 const CALL_MAX_MS = 24 * 60 * 60_000
 
+const MCP_EXTENSION = 'familiar.mcp.'
+
 /** The extension a server's tools are installed as, once for every Familiar. */
-export const mcpExtensionName = (server: string) => `familiar.mcp.${server}`
+export const mcpExtensionName = (server: string) => `${MCP_EXTENSION}${server}`
+
+/** The server whose tools `extension` installs, if it's a server's. */
+export const mcpServerOf = (extension: string) =>
+  extension.startsWith(MCP_EXTENSION)
+    ? extension.slice(MCP_EXTENSION.length)
+    : undefined
 
 /** What the model calls a server's tool. */
 export const mcpToolName = (server: string, tool: string) =>

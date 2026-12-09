@@ -23,6 +23,7 @@ import {
 } from './recall.ts'
 import { keptExchanges } from './trim.ts'
 import type { Decide } from '../workspace/decisions.ts'
+import type { FamiliarId } from '../workspace/familiars.ts'
 import { onlyFamiliar, storageWith, withHarness } from './testing.ts'
 import { keyOf, Memory, Pages } from './store.ts'
 import { textOf } from '../conversation/message.ts'
@@ -475,6 +476,7 @@ test("the decision model leaves out exchanges it judges won't help, past search'
   }
   const view = { ...index, viewStart: () => 100 as EntryId } as MemoryView
   const now = timeAt('2026-03-10 09:00')
+  const familiar = 1 as FamiliarId
   const found = recallHits(view, 'bike ride', now, TEST_ZONE)
   const ids = found.exchanges.map((hit) =>
     hit.kind === 'exchange' ? hit.exchange.id : '',
@@ -493,7 +495,7 @@ test("the decision model leaves out exchanges it judges won't help, past search'
       ),
     )
   const decide = judging()
-  const keep = await keptExchanges(decide, found, now, TEST_ZONE)
+  const keep = await keptExchanges(decide, familiar, found, now, TEST_ZONE)
   expect(decide).toHaveBeenCalledOnce()
   const note = noteOf(found, { rooms: {} }, TEST_ZONE, keep)!
   for (const id of [...ids.slice(0, 5), ids[7]!]) {
@@ -508,6 +510,8 @@ test("the decision model leaves out exchanges it judges won't help, past search'
     vi.fn<Decide>(async () => undefined),
     judging(ids[6]),
   ]) {
-    expect(await keptExchanges(failed, found, now, TEST_ZONE)).toBeUndefined()
+    expect(
+      await keptExchanges(failed, familiar, found, now, TEST_ZONE),
+    ).toBeUndefined()
   }
 })

@@ -1,3 +1,4 @@
+import type { Models } from '@earendil-works/pi-ai'
 import type {
   CompactionSettings,
   HarnessOptions,
@@ -24,10 +25,7 @@ const STREAM_TIMEOUT_MS = 180_000
  * the top of the window, so the budget becomes the room reserved below it.
  * A window smaller than the budget keeps a quarter of itself free instead.
  */
-function compactionFor(
-  contextWindow: number,
-  budget: number,
-): CompactionSettings {
+function compactionFor(contextWindow: number, budget: number) {
   const limit = Math.min(budget, Math.floor(contextWindow * 0.75))
   return {
     // Above `contextWindow - reserveTokens`, the next request waits to compact.
@@ -40,6 +38,34 @@ function compactionFor(
   }
 }
 
+/** A model's context window and the compaction thresholds `budget` gives it. */
+export type ModelCompaction = {
+  contextWindow: number
+  compaction: Required<
+    Pick<
+      CompactionSettings,
+      'reserveTokens' | 'keepRecentTokens' | 'backgroundTokens'
+    >
+  >
+}
+
+/**
+ * Each model's compaction for `budget`, or undefined for a model `models`
+ * doesn't know. Pi measures from the top of each model's own window, so
+ * every model a conversation can switch to needs its own thresholds.
+ */
+export const compactionOf =
+  (models: Pick<Models, 'getModel'>, budget: number) =>
+  (model: ModelRef): ModelCompaction | undefined => {
+    const contextWindow = models.getModel(
+      model.provider,
+      model.modelId,
+    )?.contextWindow
+    return contextWindow
+      ? { contextWindow, compaction: compactionFor(contextWindow, budget) }
+      : undefined
+  }
+
 /** Pi's options for this Familiar: its models, compaction, defaults and clock. */
 export function harnessOptions(
   options: Pick<
@@ -49,20 +75,12 @@ export function harnessOptions(
   registry: Registry,
   budget: number,
 ): HarnessOptions {
-  // Pi measures from the top of each model's own window, so every model the
-  // conversation can switch to needs its own thresholds for the same budget.
   // Looked up at each open, so a change of models applies on restart.
-  const compactionOf = (model: ModelRef) => {
-    const window = options.models.getModel(
-      model.provider,
-      model.modelId,
-    )?.contextWindow
-    return window ? compactionFor(window, budget) : undefined
-  }
-  const base = compactionOf(options.chatModel)
+  const of = compactionOf(options.models, budget)
+  const base = of(options.chatModel)?.compaction
   const modelOverrides = Object.fromEntries(
     options.modelChoices.flatMap(({ model }) => {
-      const compaction = compactionOf(model)
+      const compaction = of(model)?.compaction
       return compaction ? [[modelKey(model), compaction]] : []
     }),
   )

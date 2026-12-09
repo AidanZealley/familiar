@@ -83,6 +83,7 @@ Familiar stores no permissions; a tool, or the API behind it, checks the author.
 | `decisionOptions()`, `decide(context, timeout)`                      | The classifier models on offer, and answers from the chosen one, or `undefined`                             |
 | `defaultCapabilities()`, `setDefaultCapabilities(change)`            | The plugins and MCP connections new Familiars use                                                           |
 
+- `decide` takes a third argument, the Familiar the call is charged to, or a function that picks it from the answers.
 - A Familiar's prompt opens with `You are {name}.`, then its `persona`, or `defaultPersona` without one. Its name also titles its notifications.
 - An `avatar` is a string of up to 64 characters that your UI interprets; core never reads it.
 - Without `capabilities`, a new Familiar uses the defaults. A plugin added to the workspace later is off for every Familiar until turned on.
@@ -132,6 +133,7 @@ Each `RoomApi` has:
 | `setModel(ref)`, `setThinkingLevel(level)`        | Its own chat model, and the current model's level. Throw `ModelError` |
 | `capabilities()`, `setCapabilities(change)`       | `{ plugins, mcp }` it uses. Each list given replaces that kind        |
 | `toolTokens()`                                    | Estimated tokens its tools add to every request                       |
+| `context()`                                       | What fills its context, its newest input and its compaction limits    |
 | `watch()`                                         | Its working context across every room, for inspection. Never show it  |
 | `memory.watch()`                                  | Its memory's subjects                                                 |
 | `memory.page(subject)`, `memory.journal(month)`   | A subject's `{ profile, notes }`, and a month's journal lines         |
@@ -160,7 +162,7 @@ Each `RoomApi` has:
 
 | Member               | Meaning                                                                       |
 | -------------------- | ----------------------------------------------------------------------------- |
-| `usage()`            | Pi's usage totals                                                             |
+| `usage`              | Spend by window (`summary(days)`) and call by call (`requests(page)`)         |
 | `wake()`, `resume()` | For hosts that pass `onWake`                                                  |
 | `closed`             | Settles on dismissal or a storage failure. A failed instance must be reopened |
 | `dismiss()`          | Close the workspace, its account, MCP connections and plugins                 |
