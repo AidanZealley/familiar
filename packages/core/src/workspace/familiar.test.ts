@@ -237,21 +237,22 @@ test("a plugin can't take the name of one of core's tools", async () => {
   )
 })
 
-test('usage totals the model spend of every reply', async () => {
-  const { faux, workspace, say } = await setup()
-  faux.setResponses([
-    fauxAssistantMessage('Hello.'),
-    fauxAssistantMessage('Hello again.'),
-  ])
+test("context splits what fills it beside the newest request as measured, under its model's limits", async () => {
+  const { faux, familiar, say } = await setup()
+  faux.setResponses([fauxAssistantMessage('Hello.')])
   await say('Hi')
-  const once = (await workspace.usage()).models['faux/faux-1']
-  await say('Hi again')
-  const twice = (await workspace.usage()).models['faux/faux-1']
-  expect(once.cacheWrite).toBeGreaterThan(0)
-  expect(twice.cacheRead + twice.cacheWrite).toBeGreaterThan(
-    once.cacheRead + once.cacheWrite,
+  const use = await familiar.context()
+  const tokens = (kind: string) =>
+    use.parts.find((part) => part.kind === kind)?.tokens ?? 0
+  expect(tokens('system')).toBeGreaterThan(0)
+  expect(tokens('tools')).toBe(await familiar.toolTokens())
+  expect(tokens('messages')).toBeGreaterThan(0)
+  expect(use.estimated).toBe(
+    use.parts.reduce((total, { tokens }) => total + tokens, 0),
   )
-  expect(twice.output).toBeGreaterThan(once.output)
+  expect(use.measured?.tokens).toBeGreaterThan(0)
+  expect(use.limits!.backgroundStart).toBeLessThan(use.limits!.limit)
+  expect(use.limits!.limit).toBeLessThan(use.limits!.contextWindow)
 })
 
 test('closed reports a storage failure so the host can reopen persisted state', async () => {

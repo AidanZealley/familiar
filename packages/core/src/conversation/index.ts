@@ -9,10 +9,16 @@ import {
   type ConversationWatch,
   type DocumentWatch,
   type Harness,
+  type ModelRef,
 } from '@earendil-works/pi-durable'
-import { CODEMODE_TOOL_NAME } from '@earendil-works/pi-durable/codemode'
-import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
-import { declarationTokens } from '../tools.ts'
+import type { ModelCompaction } from '../workspace/harness.ts'
+import {
+  conversationParts,
+  limitsOf,
+  measuredInput,
+  promptParts,
+  type ContextUse,
+} from './context.ts'
 import {
   findModelChoice,
   ModelError,
@@ -47,18 +53,26 @@ export type ConversationApi = {
    * Derived on each call, so it follows capabilities, modes and tool settings.
    */
   toolTokens(): Promise<number>
+  /**
+   * What fills its context now, in estimated tokens, beside its newest
+   * request's measured input and where its model compacts. Derived on
+   * each call.
+   */
+  context(): Promise<ContextUse>
 }
 
 const context = BACKGROUND_CONTEXT
 
 /**
- * `familiar`'s chat, which its ID names, offering `options`. Which model it
- * is on is the workspace's to set (see workspace/models.ts).
+ * `familiar`'s chat, which its ID names, offering `options`, whose models
+ * compact as `compactionOf` says. Which model it is on is the workspace's
+ * to set (see workspace/models.ts).
  */
 export async function installConversation(
   harness: Harness,
   familiar: FamiliarId,
   options: ModelOption[],
+  compactionOf: (model: ModelRef) => ModelCompaction | undefined,
 ): Promise<ConversationApi> {
   const conversation = await harness.conversation(familiar, context)
   if (!conversation) {
@@ -72,31 +86,41 @@ export async function installConversation(
     await tx.doc(InboxDoc, conversation.id)
   }, context)
 
+  const prompt = async () =>
+    promptParts(
+      await conversation.agent(context),
+      { conversationId: conversation.id, read: harness },
+      context,
+    )
+
   return {
     watch: () => conversation.watch(context),
     // Created above, so it exists.
     watchModel: async () =>
       (await harness.watchDoc(AgentDoc, familiar, context))!,
     models: () => options,
-    toolTokens: async () => {
+    toolTokens: async () =>
+      (await prompt())
+        .filter(({ kind }) => kind === 'tools' || kind === 'mcp')
+        .reduce((total, { tokens }) => total + tokens, 0),
+    context: async () => {
       const agent = await conversation.agent(context)
-      const codemode = await agent.sections
-        .find(({ key }) => key === CODEMODE_TOOL_NAME)
-        // Reads only the agent; the rest is what a request would pass.
-        ?.render(
-          {
-            conversationId: conversation.id,
-            agent,
-            env: undefined,
-            shown: {},
-            read: harness,
-          },
+      const view = await conversation.context(context)
+      const parts = [
+        ...(await promptParts(
+          agent,
+          { conversationId: conversation.id, read: harness },
           context,
-        )
-      return (
-        declarationTokens(agent.tools) +
-        (codemode ? estimateTextTokens(codemode) : 0)
-      )
+        )),
+        ...conversationParts(view),
+      ]
+      return {
+        model: agent.model ?? null,
+        parts,
+        estimated: parts.reduce((total, { tokens }) => total + tokens, 0),
+        measured: measuredInput(view),
+        limits: limitsOf(agent.model && compactionOf(agent.model)),
+      }
     },
     setThinkingLevel: async (level) => {
       await conversation.commit(async (tx) => {

@@ -13,6 +13,9 @@ export {
   type ModelDefaults,
   type ModelDefaultsChange,
   type Decide,
+  type DecisionAnswers,
+  type DecisionData,
+  type DecisionFor,
   type DecisionOption,
   type Workspace,
   type WorkspaceFamiliar,
@@ -20,12 +23,28 @@ export {
 } from './workspace/index.ts'
 export type {
   SessionEnd as FamiliarEnd,
-  UsageState as Usage,
   Wake,
   ModelRef,
   Storage,
 } from '@earendil-works/pi-durable'
 export type { ModelThinkingLevel } from '@earendil-works/pi-ai'
+export type {
+  LifetimeUsage,
+  RequestKind,
+  Spend,
+  Tokens,
+  Totals,
+  UsageApi,
+  UsageBin,
+  UsagePage,
+  UsageRequest,
+  UsageSummary,
+} from './usage/index.ts'
+export type {
+  ContextLimits,
+  ContextPart,
+  ContextUse,
+} from './conversation/context.ts'
 export type {
   AccountApi,
   AccountOptions,

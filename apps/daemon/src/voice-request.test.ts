@@ -26,7 +26,13 @@ test('one call chooses between the Familiars, the usual one meaning no one named
     await decidedUnderstanding(decide)('Ask Printy to pause', familiars, 1),
   ).toEqual({ familiar: 2, kind: 'act' })
   expect(decide).toHaveBeenCalledOnce()
-  const [context] = decide.mock.calls[0]!
+  const [context, , forFamiliar] = decide.mock.calls[0]!
+  // Charged to whoever answers: the one named, else the usual one.
+  if (typeof forFamiliar !== 'function') {
+    throw new Error('Charged before the answers were known.')
+  }
+  expect(forFamiliar(await decide.mock.results[0]!.value)).toBe(2)
+  expect(forFamiliar(undefined)).toBe(1)
   expect(Object.keys(context.questions.addressee!.criteria)).toEqual(['1', '2'])
   expect(Object.keys(context.questions.kind!.criteria)).toEqual([
     'act',

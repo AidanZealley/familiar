@@ -9,6 +9,7 @@ import { pluginRoutes } from '../plugins/http.ts'
 import { isWebSocketUpgrade } from '../plugins/websocket.ts'
 import { connectionRoutes } from '../connections/http.ts'
 import { fileRoutes, roomRoutes } from '../rooms/http.ts'
+import { usageRoutes } from '../usage/http.ts'
 import { defaultRoutes, familiarRoutes, meRoutes } from '../workspace/http.ts'
 import type { Workspace } from '../workspace/index.ts'
 import type { AccessEnv, Allow } from '../access.ts'
@@ -81,6 +82,7 @@ const routes = (workspace: Workspace, push: PushHost | undefined) =>
     .route('/defaults', defaultRoutes(workspace))
     .route('/rooms', roomRoutes(workspace.rooms, workspace.images))
     .route('/me', meRoutes(workspace))
+    .route('/usage', usageRoutes(workspace.usage))
     // Who the Familiars are, the rooms the person sees, who they are, and
     // the login.
     .get('/events', (c) =>

@@ -8,7 +8,6 @@ import {
   type ModelRef,
   type SessionEnd,
   type Storage,
-  type UsageState,
   type Wake,
   type WatchHandle,
 } from '@earendil-works/pi-durable'
@@ -42,7 +41,12 @@ import {
   type ModelChoice,
   type ModelOption,
 } from '../conversation/models.ts'
-import { DEFAULT_CONTEXT_BUDGET, harnessOptions } from './harness.ts'
+import {
+  compactionOf,
+  DEFAULT_CONTEXT_BUDGET,
+  harnessOptions,
+} from './harness.ts'
+import { createUsage, type UsageApi } from '../usage/index.ts'
 import { createMcp } from '../mcp/manager.ts'
 import type { McpApi, McpStdioFactory } from '../mcp/servers.ts'
 import { createMemory, type MemoryApi } from '../memory/index.ts'
@@ -119,7 +123,13 @@ export type {
 } from './capabilities.ts'
 export { CapabilityError } from './capabilities.ts'
 export type { ModelDefaults, ModelDefaultsChange } from './models.ts'
-export type { Decide, DecisionOption } from './decisions.ts'
+export type {
+  Decide,
+  DecisionAnswers,
+  DecisionData,
+  DecisionFor,
+  DecisionOption,
+} from './decisions.ts'
 
 export type WorkspaceOptions = {
   /**
@@ -431,7 +441,8 @@ export type Workspace = {
   questions: Pick<QuestionsApi, 'answer'>
   /** The plugins it was opened with, whose routes `createHttpApi` mounts. */
   plugins: readonly FamiliarPlugin[]
-  usage(): Promise<UsageState>
+  /** What Familiars' model calls cost: over a window, call by call, and in all. */
+  usage: UsageApi
   /**
    * When the workspace next needs a running process: `active` while work can
    * run now or is running, `at` for the earliest sleep. For hosts that pass
@@ -629,7 +640,12 @@ export async function openWorkspace(
     const open = async (id: FamiliarId) => {
       // Core as installed now, and what it chose.
       await harness.commit((tx) => reselect(tx, id, available()), context)
-      const conversation = await installConversation(harness, id, offered)
+      const conversation = await installConversation(
+        harness,
+        id,
+        offered,
+        compactionOf(options.models, budget),
+      )
       await harness.commit((tx) => settings.applyChatModels(tx, [id]), context)
       const familiar: WorkspaceFamiliar = {
         id,
@@ -814,7 +830,10 @@ export async function openWorkspace(
       ),
       questions: { answer: questions.answer },
       plugins: options.plugins ?? [],
-      usage: () => harness.usage(context),
+      usage: createUsage(harness, {
+        timeZone: options.timeZone,
+        now: options.now ?? Date.now,
+      }),
       // Settles once plugins have closed too, so hosts never cut their
       // clean-up short. A failed clean-up is reported by `dismiss()`.
       closed: harness.closed.then(async (end) => {

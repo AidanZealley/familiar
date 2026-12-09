@@ -29,6 +29,9 @@ import type {
   PageState,
   PushSubscriptionJson,
   RoomSummary,
+  ContextUse,
+  UsagePage,
+  UsageSummary,
 } from '@familiar-ai/core/http'
 
 /**
@@ -217,6 +220,24 @@ export const workspaceCommands = (api: Api) => ({
     setCapabilities: (change: CapabilitiesChange) =>
       succeed(api.defaults.capabilities.$put({ json: change })),
   },
+  /** What Familiars' model calls cost. */
+  usage: {
+    /**
+     * The last `days` days (1, 7, 30 or 90 in the web), by the day in the
+     * workspace's time zone or by the hour for one, with lifetime totals.
+     */
+    summary: (days: number): Promise<UsageSummary> =>
+      read(api.usage.summary.$get({ query: { days: String(days) } })),
+    /** Calls before `before`, or the newest, newest first; `next` continues. */
+    requests: (
+      query: { before?: number; limit?: number } = {},
+    ): Promise<UsagePage> =>
+      read(
+        api.usage.requests.$get({
+          query: query as { before?: UsagePage['next']; limit?: number },
+        }),
+      ),
+  },
   rooms: {
     /** Every named room and the signed-in person's own DMs. */
     list: (): Promise<RoomSummary[]> => read(api.rooms.$get()),
@@ -323,6 +344,11 @@ export const familiarCommands = (api: Api, id: number) => {
       tokens: async (): Promise<number> =>
         (await read(familiar['tool-tokens'].$get({ param }))).tokens,
     },
+    /**
+     * What fills its context now, in estimated tokens, beside its newest
+     * request's measured input and where its model compacts.
+     */
+    context: (): Promise<ContextUse> => read(familiar.context.$get({ param })),
   }
 }
 

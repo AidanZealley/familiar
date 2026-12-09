@@ -1,13 +1,20 @@
 import type { Context } from '@earendil-works/chord/context'
+import type { JsonRepresentation } from '@earendil-works/chord/json'
 import type {
   ClassifierAnswer,
   ClassifierApi,
   ClassifierContext,
   ClassifierModel,
   Models,
+  Usage,
 } from '@earendil-works/pi-ai'
-import type { Harness, ModelRef } from '@earendil-works/pi-durable'
+import {
+  defineEntry,
+  type Harness,
+  type ModelRef,
+} from '@earendil-works/pi-durable'
 import { modelKey } from '../conversation/models.ts'
+import { Familiars, type FamiliarId } from './familiars.ts'
 import { ChosenDefaults } from './models.ts'
 
 /**
@@ -25,15 +32,41 @@ import { ChosenDefaults } from './models.ts'
 /** A decision model the workspace may choose, as clients offer it. */
 export type DecisionOption = { model: ModelRef; name: string }
 
+export type DecisionAnswers = Record<string, ClassifierAnswer>
+
+/**
+ * Who a decision is for, so its call is charged to them: a Familiar, or how
+ * to tell which from the answers, undefined if there were none.
+ */
+export type DecisionFor =
+  FamiliarId | ((answers: DecisionAnswers | undefined) => FamiliarId)
+
 /**
  * Answers to `context`'s questions from the workspace's decision model, or
  * undefined if it has none, or the call failed or took longer than
- * `timeout` ms. Never rejects.
+ * `timeout` ms. Never rejects. A call made is recorded in the upkeep
+ * conversation of the Familiar it was `for` (see `DecisionEntry`).
  */
 export type Decide = (
   context: ClassifierContext,
   timeout: number,
-) => Promise<Record<string, ClassifierAnswer> | undefined>
+  forFamiliar: DecisionFor,
+) => Promise<DecisionAnswers | undefined>
+
+/** A decision call's spend: what it ran on, when, and its usage. */
+export type DecisionData = {
+  provider: string
+  model: string
+  /** When the call was made, in ms since the epoch. */
+  at: number
+  usage: JsonRepresentation<Usage>
+}
+
+/**
+ * The record of one decision call, in its Familiar's upkeep conversation.
+ * Display-only (no `model`), so no model ever sees it; only usage reads it.
+ */
+export const DecisionEntry = defineEntry<DecisionData>('familiar.decision')
 
 /**
  * The decision models `models` offers now, with a credential for each.
@@ -96,7 +129,23 @@ export function createDecide(
   choices: DecisionChoices,
   context: Context,
 ): Decide {
-  return async (question, timeout) => {
+  /** Appends the call's record to the upkeep of `familiar`, if it still has one. */
+  const record = async (familiar: FamiliarId, data: DecisionData) => {
+    const registry = await harness.snapshot(Familiars, context)
+    const upkeep = registry?.familiars[familiar]?.upkeep
+    if (upkeep === undefined) {
+      return
+    }
+    // Only `kind` and `data`, so Pi appends it at once, even mid-run.
+    await (
+      await harness.conversation(upkeep, context)
+    )?.submit(
+      { type: 'write', entry: { kind: DecisionEntry.kind, data } },
+      context,
+    )
+  }
+
+  return async (question, timeout, forFamiliar) => {
     try {
       const chosen = await harness.snapshot(ChosenDefaults, context)
       const model = choices.resolve(chosen?.decision)
@@ -107,7 +156,22 @@ export function createDecide(
         signal: AbortSignal.timeout(timeout),
       })
       // An error or abort comes back as a result, not a rejection.
-      return result.stopReason === 'stop' ? result.answers : undefined
+      const answers = result.stopReason === 'stop' ? result.answers : undefined
+      // Spend is only reported: a lost record never costs the answer.
+      if (result.usage) {
+        await record(
+          typeof forFamiliar === 'function'
+            ? forFamiliar(answers)
+            : forFamiliar,
+          {
+            provider: result.provider,
+            model: result.model,
+            at: result.timestamp,
+            usage: result.usage as JsonRepresentation<Usage>,
+          },
+        ).catch(() => {})
+      }
+      return answers
     } catch {
       return undefined
     }

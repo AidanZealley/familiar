@@ -71,6 +71,18 @@ export type {
   ToolSettings,
   ToolInfo,
   TurnActivity,
+  ContextLimits,
+  ContextPart,
+  ContextUse,
+  LifetimeUsage,
+  RequestKind,
+  Spend,
+  Tokens,
+  Totals,
+  UsageBin,
+  UsagePage,
+  UsageRequest,
+  UsageSummary,
 } from '@familiar-ai/core/http'
 export type { ModelThinkingLevel } from '@earendil-works/pi-ai'
 export type {

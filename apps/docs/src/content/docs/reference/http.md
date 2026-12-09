@@ -31,6 +31,7 @@ Operations `familiars.*`, `model.*`, `capabilities.*` and `questions.answer`, as
 | `GET …/capabilities`         | `capabilities.get`       |                                                                        | 200 `{ plugins, mcp }`  |
 | `PUT …/capabilities`         | `capabilities.set`       | `{ plugins?, mcp? }`                                                   | 204                     |
 | `GET …/tool-tokens`          | `capabilities.get`       |                                                                        | 200 `{ tokens }`        |
+| `GET …/context`              | `context.get`            |                                                                        | 200 `ContextUse`        |
 | `POST …/questions/:question` | `questions.answer`       | `Answer`                                                               | 204; 409 already gone   |
 
 - A model must be one of the workspace's `modelChoices`, or the request answers 400. A `memoryModel` may add a `thinkingLevel`. `null` returns a persona, avatar or model to the default.
@@ -124,6 +125,15 @@ Each answers 404 for no such subject, note or schedule. A month is `YYYY-MM`. A 
 | `PATCH /me` | `me.update` | `{ name }` | 204                |
 
 The name set here wins over the one `authenticate` gives, from the person's next message.
+
+## Usage
+
+| Route                                | Operation        | Answers            |
+| ------------------------------------ | ---------------- | ------------------ |
+| `GET /usage/summary?days=`           | `usage.summary`  | 200 `UsageSummary` |
+| `GET /usage/requests?before=&limit=` | `usage.requests` | 200 `UsagePage`    |
+
+Days are in the workspace's time zone. Compaction summaries have no time, so their spend is only in `lifetime`.
 
 ## Account
 
