@@ -160,3 +160,71 @@ const compactFormat = new Intl.NumberFormat(undefined, {
 /** An estimated token count, as a sentence says it: `about 20K tokens`. */
 export const formatTokens = (tokens: number) =>
   `about ${compactFormat.format(tokens)} tokens`
+
+/** A count of tokens, requests and the like, short: `84K`, `1.2M`. */
+export const formatCompact = (count: number) => compactFormat.format(count)
+
+const usdWhole = new Intl.NumberFormat(undefined, {
+  style: 'currency',
+  currency: 'USD',
+  maximumFractionDigits: 0,
+})
+const usdCents = new Intl.NumberFormat(undefined, {
+  style: 'currency',
+  currency: 'USD',
+})
+const usdMills = new Intl.NumberFormat(undefined, {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 3,
+})
+
+/**
+ * Money from a model's catalogue price: whole dollars from $100, cents from
+ * 10 cents, then to the tenth of a cent. Under that it reads `<$0.001`.
+ */
+export const formatUsd = (dollars: number) => {
+  if (dollars >= 100) {
+    return usdWhole.format(dollars)
+  }
+  if (dollars >= 0.0995) {
+    return usdCents.format(dollars)
+  }
+  return dollars > 0 && dollars < 0.0005 ? '<$0.001' : usdMills.format(dollars)
+}
+
+const percentFormat = new Intl.NumberFormat(undefined, {
+  style: 'percent',
+  maximumFractionDigits: 0,
+})
+
+/** A share, `0.93` as `93%`. */
+export const formatPercent = (share: number) => percentFormat.format(share)
+
+const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
+  day: 'numeric',
+  month: 'short',
+  hour: 'numeric',
+  minute: '2-digit',
+})
+
+/** A moment, `7 Dec, 14:05`. */
+export const formatDateTime = (ms: number) => dateTimeFormat.format(ms)
+
+/** A moment as a date, `7 Dec`. */
+export const formatDayAt = (ms: number) => formatDay(new Date(ms))
+
+/**
+ * An axis' dollars, all to the same digits so its ticks line up: whole
+ * dollars from 10, cents from 10 cents, else mills. `top` is its largest.
+ */
+export const formatUsdAxis = (top: number) => {
+  const digits = top >= 10 ? 0 : top >= 0.1 ? 2 : 3
+  const format = new Intl.NumberFormat(undefined, {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })
+  return (dollars: number) => format.format(dollars)
+}

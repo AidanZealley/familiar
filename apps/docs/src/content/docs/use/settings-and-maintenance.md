@@ -56,6 +56,12 @@ Each Familiar's **Profile** then has a **Voice**, chosen from the service's voic
 
 Recordings go to that service and its providers; Familiar keeps none. The microphone needs the web app's HTTPS address, or the computer Familiar runs on. `FAMILIAR_VOICE_URL`, with `FAMILIAR_VOICE_TOKEN`, sets your own service from the environment instead, as a development daemon might.
 
+### Usage and context
+
+**Usage**, above Settings in the sidebar, shows what your Familiars' model calls cost over a day, week, month or quarter, by model, Familiar and kind, and lists every request. Costs are the model catalogue's prices, so on a subscription login they show what the API would charge, not your bill. Compaction summaries have no time, so their spend appears only in the lifetime total.
+
+A Familiar's **Context** settings show what each request carries, against where its model compacts. The gap between the estimated parts and the last request's measured input is mostly recall notes.
+
 ## Your data
 
 | Platform | Data directory                           |

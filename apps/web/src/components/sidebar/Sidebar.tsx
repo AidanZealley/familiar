@@ -23,13 +23,14 @@ import { FamiliarRow } from './components/familiar-row'
 import { RoomRow } from './components/room-row'
 import { SectionHeading } from './components/section-heading'
 import { SettingsLink } from './components/settings-link'
+import { UsageLink } from './components/usage-link'
 import { useDialogs } from '@/lib/dialogs'
 import type { SidebarProps } from './types'
 
 /**
  * Every conversation, from the workspace's stream alone: each Familiar's
  * DM, the named rooms, and archived rooms folded away, each the most
- * recently active first, with each section's add button; then the one
+ * recently active first, with each section's add button; then Usage and the one
  * Settings. The workspace's stream carries every room's latest entry,
  * unread count and turns, so the sidebar opens no room's stream of its own. On a phone it is the home
  * screen, so it takes the page's background to match the browser's chrome.
@@ -126,7 +127,10 @@ export const Sidebar = ({ className }: SidebarProps) => {
         )}
       </div>
 
-      <SettingsLink />
+      <footer className="shrink-0 border-t p-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
+        <UsageLink />
+        <SettingsLink />
+      </footer>
     </nav>
   )
 }

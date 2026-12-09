@@ -10,12 +10,18 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as UsageRouteImport } from './routes/usage'
 import { Route as DmFamiliarRouteImport } from './routes/dm.$familiar'
 import { Route as RoomRoomRouteImport } from './routes/room.$room'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UsageRoute = UsageRouteImport.update({
+  id: '/usage',
+  path: '/usage',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DmFamiliarRoute = DmFamiliarRouteImport.update({
@@ -31,30 +37,34 @@ const RoomRoomRoute = RoomRoomRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/usage': typeof UsageRoute
   '/dm/$familiar': typeof DmFamiliarRoute
   '/room/$room': typeof RoomRoomRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/usage': typeof UsageRoute
   '/dm/$familiar': typeof DmFamiliarRoute
   '/room/$room': typeof RoomRoomRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/usage': typeof UsageRoute
   '/dm/$familiar': typeof DmFamiliarRoute
   '/room/$room': typeof RoomRoomRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/dm/$familiar' | '/room/$room'
+  fullPaths: '/' | '/usage' | '/dm/$familiar' | '/room/$room'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/dm/$familiar' | '/room/$room'
-  id: '__root__' | '/' | '/dm/$familiar' | '/room/$room'
+  to: '/' | '/usage' | '/dm/$familiar' | '/room/$room'
+  id: '__root__' | '/' | '/usage' | '/dm/$familiar' | '/room/$room'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  UsageRoute: typeof UsageRoute
   DmFamiliarRoute: typeof DmFamiliarRoute
   RoomRoomRoute: typeof RoomRoomRoute
 }
@@ -66,6 +76,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/usage': {
+      id: '/usage'
+      path: '/usage'
+      fullPath: '/usage'
+      preLoaderRoute: typeof UsageRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dm/$familiar': {
@@ -87,6 +104,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  UsageRoute: UsageRoute,
   DmFamiliarRoute: DmFamiliarRoute,
   RoomRoomRoute: RoomRoomRoute,
 }
