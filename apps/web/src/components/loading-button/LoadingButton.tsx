@@ -35,7 +35,7 @@ export const LoadingButton = ({
     {isLoading && (
       <span className="absolute inset-0 flex items-center justify-center">
         <HourglassSpinner
-          className={size && SMALL_SIZES.includes(size) ? 'size-3' : 'size-4'}
+          className={size && SMALL_SIZES.includes(size) ? 'size-2.5' : 'size-3'}
         />
       </span>
     )}

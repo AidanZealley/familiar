@@ -22,8 +22,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { workspace } from '@/lib/familiar'
 import { KIND_LABELS } from '@/lib/usage'
+import { usageRequestsQuery } from '@/lib/usage-queries'
 import { useFamiliars } from '@/lib/workspace'
 import { columns, features } from './columns'
 import { RequestFilter } from './components/request-filter'
@@ -54,12 +54,7 @@ const none: UsageRequest[] = []
  */
 export const RequestsTable = () => {
   const familiars = useFamiliars()
-  const requests = useInfiniteQuery({
-    queryKey: ['usage', 'requests'],
-    queryFn: ({ pageParam }) => workspace.usage.requests({ before: pageParam }),
-    initialPageParam: undefined as number | undefined,
-    getNextPageParam: (page) => page.next,
-  })
+  const requests = useInfiniteQuery(usageRequestsQuery)
   const data = useMemo(
     () => requests.data?.pages.flatMap((page) => page.requests) ?? none,
     [requests.data],
