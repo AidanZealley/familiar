@@ -1,7 +1,8 @@
 import { HandArrowUpIcon, HandGrabbingIcon } from '@phosphor-icons/react'
 import { useQuery } from '@tanstack/react-query'
 import { cn } from 'cn'
-import { LoadingButton } from '@/components/loading-button'
+import { HourglassSpinner } from '@/components/hourglass-spinner'
+import { Button } from '@/components/ui/button'
 import { handBack, takeOver, useComputerControl } from '@/lib/computer-control'
 import { computerQuery, computerDetailQuery } from '@/lib/computers'
 import type { TakeOverButtonProps } from './types'
@@ -32,20 +33,25 @@ export const TakeOverButton = ({
             : 'Take over'
 
   return (
-    <LoadingButton
+    <Button
       // A new key replays the animation.
       key={attention}
       variant={control === 'held' ? 'outline' : 'default'}
       size="sm"
-      isLoading={control === 'taking'}
       disabled={control === 'off' && (!usable || elsewhere)}
       onClick={() =>
         control === 'off' ? takeOver(familiar) : handBack(familiar.id)
       }
       className={cn(attention > 0 && 'animate-bounce', className)}
     >
-      {control === 'held' ? <HandArrowUpIcon /> : <HandGrabbingIcon />}
+      {control === 'held' ? (
+        <HandArrowUpIcon />
+      ) : control === 'taking' ? (
+        <HourglassSpinner />
+      ) : (
+        <HandGrabbingIcon />
+      )}
       {label}
-    </LoadingButton>
+    </Button>
   )
 }
