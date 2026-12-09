@@ -4,6 +4,7 @@ import { useTable } from '@tanstack/react-table'
 import type { UsageRequest } from '@familiar-ai/client'
 import { cn } from 'cn'
 import { useMemo } from 'react'
+import { HourglassSpinner } from '@/components/hourglass-spinner'
 import { LoadingLabel } from '@/components/loading-label'
 import { Button } from '@/components/ui/button'
 import {
@@ -27,16 +28,19 @@ import { useFamiliars } from '@/lib/workspace'
 import { columns, features } from './columns'
 import { RequestFilter } from './components/request-filter'
 
-/** How each column sits: wide screens show a column each; a phone folds a row to two lines. */
+/**
+ * How each column sits. Wide screens fix each column's width, so loading
+ * older rows never re-flows the table; a phone folds a row to two lines.
+ */
 const layout: Record<string, string> = {
-  time: 'max-md:hidden',
-  familiar: 'max-md:truncate',
-  kind: 'max-md:whitespace-normal',
-  model: 'max-md:hidden',
-  input: 'max-md:hidden text-right tabular-nums',
-  cached: 'max-md:hidden text-right tabular-nums',
-  output: 'max-md:hidden text-right tabular-nums',
-  cost: 'text-right tabular-nums',
+  time: 'max-md:hidden md:w-36',
+  familiar: 'max-md:truncate md:w-28 md:truncate',
+  kind: 'max-md:whitespace-normal md:w-32',
+  model: 'max-md:hidden md:truncate',
+  input: 'max-md:hidden md:w-16 text-right tabular-nums',
+  cached: 'max-md:hidden md:w-16 text-right tabular-nums',
+  output: 'max-md:hidden md:w-16 text-right tabular-nums',
+  cost: 'md:w-20 text-right tabular-nums',
   detail:
     'md:hidden max-md:col-span-3 max-md:pt-0 text-muted-foreground max-md:whitespace-normal',
 }
@@ -122,7 +126,7 @@ export const RequestsTable = () => {
           </div>
         ) : (
           <>
-            <Table>
+            <Table className="md:table-fixed">
               <TableHeader className="max-md:hidden">
                 {table.getHeaderGroups().map((group) => (
                   <TableRow key={group.id}>
@@ -163,14 +167,17 @@ export const RequestsTable = () => {
               </p>
             )}
             <div className="flex justify-center pt-3">
-              {requests.isFetchingNextPage ? (
-                <LoadingLabel label="Loading older…" />
-              ) : requests.hasNextPage ? (
+              {requests.hasNextPage ? (
+                // Stays in place while loading, so nothing below it moves.
                 <Button
                   variant="outline"
+                  disabled={requests.isFetchingNextPage}
                   onClick={() => requests.fetchNextPage()}
                 >
-                  Load older
+                  {requests.isFetchingNextPage && <HourglassSpinner />}
+                  {requests.isFetchingNextPage
+                    ? 'Loading older…'
+                    : 'Load older'}
                 </Button>
               ) : (
                 rows.length > 0 && (
