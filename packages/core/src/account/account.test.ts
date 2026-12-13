@@ -99,7 +99,7 @@ test('a browser sign-in takes the address it ended on, pasted from another devic
   api.signIn()
   api.signIn() // a second press joins the running sign-in
   await settled()
-  api.answer('http://localhost:1455/?code=abc')
+  api.answer('127.0.0.1:1455/?code=abc') // some browsers copy it without http://
   await settled()
 
   expect(states).toEqual([
@@ -109,7 +109,7 @@ test('a browser sign-in takes the address it ended on, pasted from another devic
     signingIn(false),
     { status: 'signed-in' },
   ])
-  expect(fake.received()).toBe('http://localhost:1455/?code=abc')
+  expect(fake.received()).toBe('http://127.0.0.1:1455/?code=abc')
   expect(fake.loginOptions()).toBe(login)
 })
 
