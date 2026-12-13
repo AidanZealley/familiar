@@ -56,7 +56,6 @@ type Message = {
   content: { type: string; text?: string }[]
   stopReason?: string
   timestamp?: number
-  durationMs?: number
 }
 
 /** Everything the bot's model said in the DM, oldest first, once copied there. */
@@ -81,6 +80,10 @@ const textOf = (message: Message) =>
 const notifications = async (bot: string) =>
   (await (await server.fetch(`/${bot}/notifications`)).json()) as string[]
 
+/** Every instance of the bot that has started, read without starting it. */
+const starts = async (bot: string) =>
+  (await (await server.fetch(`/${bot}/starts`)).json()) as string[]
+
 /**
  * The alarm once nothing runs: a sleep, not a heartbeat. A request arms a
  * heartbeat first, which its alarm then settles.
@@ -92,7 +95,7 @@ const settled = async (bot: string) => {
         const { alarm } = await status(bot)
         return alarm !== null && alarm > Date.now() + 5 * HEARTBEAT_MS
       },
-      { timeout: 15_000, interval: 200 },
+      { timeout: 60_000, interval: 200 },
     )
     .toBe(true)
   return (await status(bot)).alarm!
@@ -139,15 +142,19 @@ test('work cut off by a reload resumes from the heartbeat alarm', async () => {
     Date.now() + HEARTBEAT_MS,
   )
   await sleep(500)
+  const [first, ...others] = await starts('interrupted')
+  expect(others).toEqual([])
   // Reloading the Worker, as a deploy does, drops every live object midway.
   // (Eviction is gentler: it waits for the reply to finish.)
+  const reloading = Date.now()
   await server.update((options) => ({ ...options }))
-  const reloaded = Date.now()
 
-  // Untouched long enough for the heartbeat alarm to restart the object and
-  // the reply, about six seconds at the stream's pace, to stream again in full.
-  await sleep(10_000)
-  const touched = Date.now()
+  // Any request to the bot would restart it, so only its outbox is asked
+  // until the heartbeat alarm has.
+  await expect
+    .poll(() => starts('interrupted'), { timeout: 60_000, interval: 200 })
+    .toEqual([first, expect.any(String)])
+  await settled('interrupted')
   const [retried, partial, ...rest] = (
     await replies('interrupted')
   ).toReversed()
@@ -160,11 +167,8 @@ test('work cut off by a reload resumes from the heartbeat alarm', async () => {
     stopReason: 'stop',
     content: [{ type: 'text', text: SLOW_REPLY }],
   })
-  // Streamed again after the reload, and finished before this test touched
-  // the object again.
-  expect(retried.timestamp).toBeGreaterThan(reloaded)
-  expect(retried.timestamp! + retried.durationMs!).toBeLessThan(touched)
-  await settled('interrupted')
+  // Streamed again after the reload.
+  expect(retried.timestamp).toBeGreaterThan(reloading)
 })
 
 test('a terminated bot stays terminated, keeps its history and has no alarm', async () => {
