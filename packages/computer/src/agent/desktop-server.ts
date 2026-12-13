@@ -1,12 +1,12 @@
-import { mkdir, open, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { machine } from 'node:os'
-import { dirname, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { basename, dirname, resolve } from 'node:path'
 import { KEEP_TEXT } from '../shorten.ts'
-import { desktopAgentTools, FILE_CHUNK } from '../tools.ts'
+import { desktopAgentTools } from '../tools.ts'
 import type { Activity } from './activity.ts'
 import type { AgentControl } from './control.ts'
 import { writePart } from './import.ts'
+import { readPart } from './read-part.ts'
 import { installedOn, type Restoring } from './restore.ts'
 import { screen } from './screen.ts'
 import { agentServer, png, text } from './server.ts'
@@ -81,20 +81,7 @@ export const desktopServer = (
         if (!(await stat(source)).isFile()) {
           return text('Only a regular file can be exported.', true)
         }
-        const file = await open(source)
-        try {
-          const { buffer, bytesRead } = await file.read(
-            Buffer.alloc(FILE_CHUNK),
-            0,
-            FILE_CHUNK,
-            offset,
-          )
-          const blob = buffer.toString('base64', 0, bytesRead)
-          const uri = pathToFileURL(source).href
-          return { content: [{ type: 'resource', resource: { uri, blob } }] }
-        } finally {
-          await file.close()
-        }
+        return readPart(source, basename(source), offset)
       },
       import_file: async (part) => {
         const path = await writePart(resolve(home, 'Downloads'), part)

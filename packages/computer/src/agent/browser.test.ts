@@ -1,3 +1,4 @@
+import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -6,10 +7,14 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
-import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
+import {
+  Client,
+  InMemoryTransport,
+  type CallToolResult,
+} from '@modelcontextprotocol/client'
 import { chromium, type BrowserContext } from 'playwright'
 import { expect, onTestFinished, test, vi } from 'vitest'
-import { CONTROL_TOOL, SIGN_IN_TOOL } from '../tools.ts'
+import { CONTROL_TOOL, FILE_CHUNK, SIGN_IN_TOOL } from '../tools.ts'
 import { activity } from './activity.ts'
 import { browserServer } from './browser-server.ts'
 import { openBrowser } from './browser.ts'
@@ -37,8 +42,12 @@ const login = `<!doctype html><title>Log in</title>
     }
   </script>`
 
-/** A fake site: `/login` takes `?slow`, for a slow login, or `?wrong`. */
+/**
+ * A fake site: `/login` takes `?slow`, for a slow login, or `?wrong`.
+ * `/files` sends back as `/last`, a download, what was last attached.
+ */
 async function site() {
+  let last = Buffer.alloc(0)
   const server = createServer(async (request, response) => {
     const url = new URL(request.url!, 'http://localhost')
     if (url.pathname === '/session') {
@@ -49,7 +58,30 @@ async function site() {
       response.writeHead(ok ? 200 : 401, ok ? { 'set-cookie': 'sid=1' } : {})
       return response.end()
     }
+    if (url.pathname === '/last') {
+      if (request.method === 'PUT') {
+        last = Buffer.concat(await request.toArray())
+        return response.end()
+      }
+      response.setHeader('content-disposition', 'attachment; filename=a.bin')
+      return response.end(last)
+    }
     response.setHeader('content-type', 'text/html')
+    if (url.pathname === '/files') {
+      return response.end(`<input type="file" aria-label="Photo" hidden>
+        <button id="attach">Attach</button><button id="send">Send</button>
+        <a href="/last">Get it</a><p></p>
+        <script>
+          const input = document.querySelector('input')
+          const say = (text) => { document.querySelector('p').textContent = text }
+          input.onchange = () => say('Attached ' + input.files[0].name)
+          attach.onclick = () => input.click()
+          send.onclick = async () => {
+            await fetch('/last', { method: 'PUT', body: input.files[0] })
+            say('Sent')
+          }
+        </script>`)
+    }
     response.end(
       url.pathname === '/login'
         ? login
@@ -93,6 +125,8 @@ async function agent() {
       .map(({ type, text = type }) => text)
       .join('\n')
   }
+  const raw = async (name: string, args = {}) =>
+    (await client.callTool({ name, arguments: args })) as CallToolResult
   const ref = (snapshot: string, name: string) =>
     snapshot
       .split('\n')
@@ -100,6 +134,7 @@ async function agent() {
       .match(/\[ref=([^\]]+)\]/)![1]
   return {
     call,
+    raw,
     ref,
     /** Opens the login page at `address` and signs in on it, with `alongside` sent at once after. */
     signIn: async (address: string, alongside?: () => void) => {
@@ -235,6 +270,51 @@ test.skipIf(!existsSync(chromium.executablePath()))(
       /file chooser/,
     )
     expect(await call('browser_snapshot')).not.toMatch(/file chooser/)
+  },
+  60_000,
+)
+
+test.skipIf(!existsSync(chromium.executablePath()))(
+  'a file goes to a page that submits it later, and comes back as a download, byte for byte',
+  async () => {
+    const origin = await site()
+    const { call, raw, ref } = await agent()
+    const sent = randomBytes(FILE_CHUNK + 3)
+    const page = await call('browser_navigate', { url: `${origin}/files` })
+    const part = { ref: ref(page, 'Attach'), copy: randomUUID(), name: 'a.bin' }
+    for (const offset of [0, FILE_CHUNK]) {
+      const blob = sent.subarray(offset, offset + FILE_CHUNK).toString('base64')
+      await call('browser_upload', { ...part, offset, blob, done: false })
+    }
+    const attached = await call('browser_upload', {
+      ...part,
+      offset: sent.length,
+      blob: '',
+      done: true,
+    })
+    expect(attached).toContain('Attached a.bin')
+    expect(attached).not.toMatch(/file chooser/)
+    await call('browser_click', { ref: ref(attached, 'Send') })
+    await expect.poll(() => call('browser_snapshot')).toContain('Sent')
+
+    const listed = await call('browser_navigate', { url: `${origin}/last` })
+    const id = listed.match(/Download (\w+): a\.bin/)![1]
+    const got: Buffer[] = []
+    for (let offset = 0; ;) {
+      const { content } = await raw('browser_download', { id, offset })
+      const [{ resource }] = content as unknown as [
+        { resource: { blob: string } },
+      ]
+      if (!resource.blob) {
+        break
+      }
+      got.push(Buffer.from(resource.blob, 'base64'))
+      offset += got.at(-1)!.length
+    }
+    expect(Buffer.concat(got).equals(sent)).toBe(true)
+    expect(await call('browser_download', { id, offset: 0 })).toMatch(
+      /Download it again/,
+    )
   },
   60_000,
 )

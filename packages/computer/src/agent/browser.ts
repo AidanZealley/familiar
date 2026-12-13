@@ -1,13 +1,17 @@
+import { randomBytes } from 'node:crypto'
 import {
   chromium,
   type BrowserContext,
+  type Download,
   type Page,
   type Worker,
 } from 'playwright'
 import type { z } from 'zod'
 import { KEEP_TEXT } from '../shorten.ts'
 import type { signInControls } from '../tools.ts'
+import { aborted } from './control.ts'
 import { EXTENSION_DIR } from './layout.ts'
+import { readPart } from './read-part.ts'
 import { signIn, type SavedLogin } from './sign-in.ts'
 
 /** A page a saved password was filled into, as the document it then held. */
@@ -20,7 +24,7 @@ const NOT_WEB =
 const STARTED =
   'The browser has just started, so any pages opened before are gone.\n\n'
 const CHOOSER =
-  "That opened a file chooser, which was closed: the browser tools can't choose a file.\n\n"
+  "That opened a file chooser, which was closed: to give the page a file on the computer, use browser_upload with this element's ref.\n\n"
 
 /**
  * The computer's browser: full Chromium (`channel: 'chromium'`), visible on
@@ -44,6 +48,11 @@ export function openBrowser(
   let seal: Seal | undefined
   /** Whether the action under way has opened a file chooser. */
   let chooser = false
+  /**
+   * What's been downloaded and not collected, by an ID that's never used
+   * again. Chromium deletes the files as it closes.
+   */
+  const downloads = new Map<string, Download>()
 
   const launch = async () => {
     const proxy = process.env.HTTPS_PROXY ?? process.env.https_proxy
@@ -62,7 +71,11 @@ export function openBrowser(
     })
     context.on('close', () => {
       running = undefined
+      downloads.clear()
     })
+    context.on('download', (download) =>
+      downloads.set(randomBytes(4).toString('hex'), download),
+    )
     // Listening is what keeps Chromium's own file dialog from opening.
     const intercept = (page: Page) =>
       page.on('filechooser', () => {
@@ -118,6 +131,12 @@ export function openBrowser(
     return (
       (started ? STARTED : '') +
       (chooser ? CHOOSER : '') +
+      [...downloads]
+        .map(
+          ([id, download]) =>
+            `Download ${id}: ${download.suggestedFilename()}\n`,
+        )
+        .join('') +
       text.slice(0, KEEP_TEXT)
     )
   }
@@ -147,7 +166,22 @@ export function openBrowser(
         ? await open.context().newPage()
         : open
       chooser = false
-      await page.goto(url, { signal })
+      const settled = new AbortController()
+      const download = page.waitForEvent('download', {
+        signal: settled.signal,
+      })
+      download.catch(() => {})
+      try {
+        await page.goto(url, { signal })
+      } catch (error) {
+        // An address that's a file leaves the page as it was, and is listed.
+        if (!String(error).includes('Download is starting')) {
+          throw error
+        }
+        await download
+      } finally {
+        settled.abort()
+      }
       return snapshot(page, started)
     },
     /** A PNG of the shown page. */
@@ -178,6 +212,46 @@ export function openBrowser(
         },
         signal,
       )
+    },
+    /**
+     * Clicks `ref` and gives `file` to the chooser that opens, from memory,
+     * so nothing is deleted before the page submits it.
+     */
+    upload: async (
+      ref: string,
+      file: { name: string; buffer: Buffer },
+      signal: AbortSignal,
+    ) => {
+      const { page, started } = await current()
+      await allow(page)
+      const [opened] = await Promise.all([
+        page.waitForEvent('filechooser', { timeout: 10_000, signal }),
+        page.locator(`aria-ref=${ref}`).click({ signal }),
+      ])
+      // Playwright tells the type from the name.
+      await opened.setFiles({ ...file, mimeType: '' }, { signal })
+      chooser = false
+      return snapshot(page, started)
+    },
+    /**
+     * Part of a download, once it has finished: see `readPart`. It's deleted
+     * once its end has been read.
+     */
+    download: async (id: string, offset: number, signal: AbortSignal) => {
+      const download = downloads.get(id)
+      if (!download) {
+        throw new Error('That download has gone. Download it again.')
+      }
+      const path = await Promise.race([download.path(), aborted(signal)])
+      if (!path) {
+        throw signal.reason
+      }
+      const part = await readPart(path, download.suggestedFilename(), offset)
+      if (offset >= part.structuredContent.size) {
+        downloads.delete(id)
+        await download.delete()
+      }
+      return part
     },
     /** Its open pages, without starting it: none while it isn't running. */
     tabs: async () => {

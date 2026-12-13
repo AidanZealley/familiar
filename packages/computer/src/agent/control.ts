@@ -13,7 +13,7 @@ export type Outcome<T> =
   { ran: true; value: T; note?: string } | { ran: false; note: string }
 
 /** Settles when `signal` aborts. */
-const aborted = (signal: AbortSignal) =>
+export const aborted = (signal: AbortSignal) =>
   new Promise<void>((resolve) =>
     signal.aborted
       ? resolve()

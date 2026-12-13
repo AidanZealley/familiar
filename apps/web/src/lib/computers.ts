@@ -168,6 +168,8 @@ const calls: Record<string, (target?: string) => string> = {
   browser_key: (keys) => (keys ? `Pressing ${keys}` : 'Pressing keys'),
   browser_scroll: () => 'Scrolling the page',
   browser_sign_in: () => 'Signing in',
+  browser_upload: () => 'Uploading a file',
+  browser_download: () => 'Downloading a file',
   screen_screenshot: () => 'Looking at the screen',
   screen_click: () => 'Clicking on the screen',
   screen_type: () => 'Typing on the screen',

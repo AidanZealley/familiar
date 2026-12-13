@@ -21,6 +21,7 @@ import {
 } from '@familiar-ai/core/models/faux'
 import { MemoryStorage } from '@familiar-ai/core/storage/memory'
 import { expect, onTestFinished, test, vi } from 'vitest'
+import { chunks } from '../chunks.ts'
 import { computer } from '../index.ts'
 import { COMPUTER_IMAGE, dockerHost } from './index.ts'
 
@@ -522,7 +523,8 @@ test.skipIf(!hasImage)(
 /**
  * A stand-in for the host's proxy, as a Node script: a fake site at
  * http://localhost:8000, which the real one would refuse. `/login` takes a
- * second and a half to sign in, then keeps the person signed in.
+ * second and a half to sign in, then keeps the person signed in. `/files`
+ * attaches a file, and sends it when asked; `/last` downloads it.
  */
 const SITE = `
   const login = \`<title>Log in</title>
@@ -538,8 +540,23 @@ const SITE = `
         document.body.append('Welcome')
       }
     </script>\`
-  require('node:http').createServer((request, response) => {
+  const files = \`<input type="file" aria-label="Photo"><button>Send</button><script>
+    document.querySelector('button').onclick = async () => {
+      await fetch('/last', { method: 'PUT', body: document.querySelector('input').files[0] })
+      document.body.append('Sent it')
+    }
+    </script>\`
+  let last
+  require('node:http').createServer(async (request, response) => {
     const { pathname } = new URL(request.url)
+    if (pathname === '/last') {
+      if (request.method === 'PUT') {
+        last = Buffer.concat(await request.toArray())
+        return response.end()
+      }
+      response.setHeader('content-disposition', 'attachment; filename=photo.bin')
+      return response.end(last)
+    }
     if (pathname === '/session') {
       return setTimeout(() => {
         response.setHeader('set-cookie', 'sid=1; Max-Age=86400')
@@ -548,8 +565,7 @@ const SITE = `
     }
     response.setHeader('content-type', 'text/html')
     response.end(
-      pathname === '/login'
-        ? login
+      pathname === '/login' ? login : pathname === '/files' ? files
         : \`<title>Home</title>\${/sid=1/.test(request.headers.cookie) ? 'signed in' : 'signed out'}\`,
     )
   }).listen('/run/familiar-proxy/proxy.sock')`
@@ -682,6 +698,38 @@ test.skipIf(!hasImage)(
       `${desktop}-browser-home true`,
       `${socket} false`,
     ])
+
+    // A file goes from the computer to a page and back unchanged, with
+    // nothing in the browser's container for the computer to reach.
+    const copying = () =>
+      chunks(
+        host,
+        ada,
+        { details: async () => {} } as unknown as Parameters<typeof chunks>[2],
+        {} as Parameters<typeof chunks>[3],
+      )
+    await run('head -c 2500000 /dev/urandom > photo.bin')
+    const choose = await texts('browser_navigate', { url: `${origin}/files` })
+    const refOf = (name: string) =>
+      choose.match(new RegExp(`"${name}" \\[ref=(\\w+)\\]`))![1]!
+    const up = copying()
+    const photo = await up.read('export_file', { path: 'photo.bin' })
+    await up.write('browser_upload', photo.name, photo.parts, {
+      ref: refOf('Photo'),
+    })
+    await texts('browser_click', { ref: refOf('Send') })
+    await vi.waitFor(async () =>
+      expect(await texts('browser_snapshot')).toContain('Sent it'),
+    )
+    const listed = await texts('browser_navigate', { url: `${origin}/last` })
+    const down = copying()
+    const last = await down.read('browser_download', {
+      id: listed.match(/Download (\w+): photo\.bin/)![1]!,
+    })
+    await down.write('import_file', last.name, last.parts)
+    expect(await run('cmp photo.bin Downloads/photo.bin')).toMatch(
+      /Exit code 0/,
+    )
 
     // It sleeps while the computer works, and wakes still signed in.
     const working = run('sleep 12')

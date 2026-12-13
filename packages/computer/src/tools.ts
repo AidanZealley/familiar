@@ -18,7 +18,7 @@ export type ComputerTool = {
   keepsEnd?: true
 }
 
-const ref = z
+export const ref = z
   .string()
   .describe('The [ref=…] of the element, from the latest snapshot.')
 
@@ -59,7 +59,7 @@ const pagePoint = {
 const browserTools = {
   browser_snapshot: {
     description:
-      "The browser's open page as text: its title, address and elements, each with a ref to use in browser_click and browser_type. The browser runs apart from the computer, so its files and screen aren't there.",
+      "The browser's open page as text: its title, address and elements, each with a ref to use in browser_click and browser_type, and any downloads, each with an id to use in browser_download. The browser runs apart from the computer, so its files and screen aren't there.",
     input: z.object({}),
     reads: true,
   },
@@ -192,6 +192,18 @@ export const EXPORT_TOOL = 'export_file'
 /** The agent's half of the plugin's `import_file`. */
 export const IMPORT_TOOL = 'import_file'
 
+/** What a file read in parts says of itself, besides its bytes. */
+export type AgentFile = { name: string; size: number }
+
+/** The agent's half of the plugin's `browser_upload`. */
+export const UPLOAD_TOOL = 'browser_upload'
+
+/** A page's file chooser takes files smaller than this: Playwright's limit. */
+export const UPLOAD_LIMIT = 50 * 1024 * 1024
+
+/** The agent's half of the plugin's `browser_download`. */
+export const DOWNLOAD_TOOL = 'browser_download'
+
 /** The agent's half of the plugin's `sign_in`. */
 export const SIGN_IN_TOOL = 'browser_sign_in'
 
@@ -211,6 +223,15 @@ export const signInControls = z.union([
   }),
 ])
 
+/** One of the calls that write a file in parts: part of `copy`, at `offset`. */
+const filePart = {
+  copy: z.uuid(),
+  name: z.string(),
+  offset: z.number().int().min(0),
+  blob: z.string(),
+  done: z.boolean(),
+}
+
 /** What the browser's agent runs for a Familiar. */
 export const browserAgentTools = {
   ...browserTools,
@@ -222,6 +243,17 @@ export const browserAgentTools = {
       password: z.string(),
       controls: signInControls,
     }),
+  },
+  [UPLOAD_TOOL]: {
+    description:
+      'For the host: part of the file `copy` at `offset`, starting it at 0. Once `done`, clicks `ref` and gives the file to the chooser it opens.',
+    input: z.object({ ref, ...filePart }),
+  },
+  [DOWNLOAD_TOOL]: {
+    description:
+      'For the host: the bytes of a download from `offset`, once it has finished; none at its end, after which it has gone.',
+    input: z.object({ id: z.string(), offset: z.number().int().min(0) }),
+    reads: true,
   },
 } satisfies Record<string, ComputerTool>
 
@@ -240,13 +272,7 @@ export const desktopAgentTools = {
   [IMPORT_TOOL]: {
     description:
       'For the host: writes part of the file `copy` at `offset`, starting it at 0. Once `done`, names it in Downloads and answers its path.',
-    input: z.object({
-      copy: z.uuid(),
-      name: z.string(),
-      offset: z.number().int().min(0),
-      blob: z.string(),
-      done: z.boolean(),
-    }),
+    input: z.object(filePart),
   },
 } satisfies Record<string, ComputerTool>
 

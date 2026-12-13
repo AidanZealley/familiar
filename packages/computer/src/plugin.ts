@@ -8,6 +8,7 @@ import {
 import { Hono, type Context as HonoContext } from 'hono'
 import { z } from 'zod'
 import type { ComputerHost, ComputerPart } from './host.ts'
+import { browserFileTools } from './browser-files.ts'
 import { callComputer } from './call.ts'
 import { exportTool, type ComputerExports } from './export-tool.ts'
 import { importTool } from './import-tool.ts'
@@ -96,6 +97,7 @@ export function computer({ host, exports, files }: ComputerOptions) {
             ),
         }),
       ),
+      ...browserFileTools(host),
       ...(exports ? [exportTool(host, exports)] : []),
       ...(files ? [importTool(host, files)] : []),
       ...loginTools(host, logins),

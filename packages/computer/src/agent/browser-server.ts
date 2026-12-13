@@ -1,4 +1,4 @@
-import { browserAgentTools } from '../tools.ts'
+import { browserAgentTools, DOWNLOAD_TOOL } from '../tools.ts'
 import type { Activity } from './activity.ts'
 import type { Browser } from './browser.ts'
 import type { AgentControl } from './control.ts'
@@ -15,16 +15,19 @@ const WHEEL = {
 /**
  * The browser's agent: the browser tools, and nothing else that reaches its
  * machine. Every call uses the one page, so they run one at a time, and wait
- * while a person has it.
+ * while a person has it. A download doesn't use the page, so however long it
+ * takes, the others carry on.
  */
 export const browserServer = (
   browser: Browser,
   activity: Activity,
   control: AgentControl,
-) =>
-  agentServer({
+) => {
+  /** Each upload's bytes so far. One whose connection drops goes with it. */
+  const uploads = new Map<string, Buffer[]>()
+  return agentServer({
     tools: browserAgentTools,
-    kindOf: () => ({ display: true, private: true }),
+    kindOf: (tool) => ({ display: tool !== DOWNLOAD_TOOL, private: true }),
     activity,
     control,
     onTakeOver: browser.open,
@@ -87,5 +90,25 @@ export const browserServer = (
         const result = await browser.signIn(login, controls, signal)
         return text(result.text, result.isError)
       },
+      browser_upload: async (
+        { ref, copy, name, offset, blob, done },
+        signal,
+      ) => {
+        const parts = offset === 0 ? [] : uploads.get(copy)
+        if (!parts) {
+          throw new Error('The browser lost part of the file. Try again.')
+        }
+        uploads.set(copy, parts)
+        parts.push(Buffer.from(blob, 'base64'))
+        if (!done) {
+          return { content: [] }
+        }
+        uploads.delete(copy)
+        const buffer = Buffer.concat(parts)
+        return text(await browser.upload(ref, { name, buffer }, signal))
+      },
+      browser_download: async ({ id, offset }, signal) =>
+        browser.download(id, offset, signal),
     },
   })
+}

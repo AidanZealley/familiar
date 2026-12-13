@@ -27,30 +27,10 @@ export const exportTool = (host: ComputerHost, exports: ComputerExports) =>
     annotations: { destructiveHint: false },
     execute: async ({ path }: { path: string }, api, context) => {
       const id = await familiar(context).familiarId()
-      const { call, result } = chunks(host, id, EXPORT_TOOL, api, context)
-
-      async function* bytes() {
-        for (let offset = 0; ;) {
-          const { content } = await call({ path, offset })
-          const chunk = content.find(
-            (block) => block.type === 'resource',
-          )?.resource
-          if (!chunk || !('blob' in chunk)) {
-            throw new Error('The computer sent no file.')
-          }
-          if (!chunk.blob) {
-            return
-          }
-          const part = Uint8Array.from(atob(chunk.blob), (char) =>
-            char.charCodeAt(0),
-          )
-          offset += part.length
-          yield part
-        }
-      }
-
+      const { read, result } = chunks(host, id, api, context)
       try {
-        const saved = await exports.save(path.split('/').at(-1)!, bytes())
+        const { parts } = await read(EXPORT_TOOL, { path })
+        const saved = await exports.save(path.split('/').at(-1)!, parts)
         return result(`Exported to ${saved}`)
       } catch (error) {
         return result(`Not exported: ${reasonOf(error, context)}`, true)

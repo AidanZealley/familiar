@@ -427,3 +427,64 @@ test('import_file copies a sent file whole, in parts the agent takes, without as
     expect.stringMatching(/^Not imported: that file is no longer kept/),
   ])
 })
+
+test("a file goes from the computer to its browser and back whole, unless it's too big for a page", async () => {
+  const { host } = fakeHost(async () => '')
+  const size = 1024 * 1024 + 3
+  const bytes = Buffer.from(
+    Uint8Array.from({ length: size }, (_, index) => index % 251),
+  )
+  const written: Record<string, Buffer[]> = {}
+  host.call = async (_id, tool, args) => {
+    if (tool === 'export_file' || tool === 'browser_download') {
+      const offset = args.offset as number
+      const blob = bytes
+        .subarray(offset, offset + 1024 * 1024)
+        .toString('base64')
+      return {
+        content: [{ type: 'resource', resource: { uri: 'file:///a', blob } }],
+        structuredContent: {
+          name: 'a.bin',
+          size: args.path === 'big' ? 50 * 1024 * 1024 : size,
+        },
+      }
+    }
+    ;(written[tool] ??= []).push(Buffer.from(args.blob as string, 'base64'))
+    return {
+      content: args.done ? [{ type: 'text', text: 'Page: Photos' }] : [],
+      structuredContent: { path: `/home/Downloads/${args.name}` },
+    }
+  }
+  const { faux, workspace, dm } = await open(host)
+  onTestFinished(() => workspace.dismiss())
+  await workspace.connections.updateToolSettings(
+    { kind: 'plugin', name: 'computer' },
+    'browser_upload',
+    { askBeforeRunning: false },
+  )
+  const ada = await workspace.familiars.create({ name: 'Ada' })
+  const results: string[] = []
+  const then = (next: ReturnType<typeof call>) => (context: Context) => {
+    results.push(lastResult(context))
+    return next
+  }
+  faux.setResponses([
+    call('browser_upload', { ref: 'e1', path: 'big' }),
+    then(call('browser_upload', { ref: 'e1', path: 'a.bin' })),
+    then(call('browser_download', { id: 'd1' })),
+    then(fauxAssistantMessage('Done.')),
+  ])
+  const room = await dm(ada.id)
+  await replyTo(
+    room,
+    await room.post({ author: owner, text: 'Send it', requestId: 'files' }),
+  )
+  expect(results).toEqual([
+    'Not uploaded: the file is 50 MiB or more.',
+    'Page: Photos\n\nThe page has a.bin. It may still need submitting.',
+    expect.stringMatching(/Downloaded to \/home\/Downloads\/a\.bin$/),
+  ])
+  for (const tool of ['browser_upload', 'import_file']) {
+    expect(Buffer.concat(written[tool]!).equals(bytes)).toBe(true)
+  }
+})
