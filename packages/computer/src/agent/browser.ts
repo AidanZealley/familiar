@@ -141,16 +141,30 @@ export function openBrowser(
     )
   }
 
+  /**
+   * The snapshot after something was done to `page`. If it can't be had, as
+   * when that closed the page, it was still done: an error would have the
+   * Familiar do it again.
+   */
+  const after = (page: Page, started: boolean) =>
+    snapshot(page, started).catch(
+      (error: Error) =>
+        `Done, but the page can't be shown now: ${error.message}\n\nUse browser_snapshot to see what's open before doing it again.`,
+    )
+
   return {
     /** Starts the browser, or opens a tab, if needed, so a person finds one. */
     open: current,
     /** Does `act`, if anything, on the shown page, and answers with its snapshot after. */
-    use: async (act: (page: Page) => Promise<unknown> = async () => {}) => {
+    use: async (act?: (page: Page) => Promise<unknown>) => {
       const { page, started } = await current()
       await allow(page)
       chooser = false
+      if (!act) {
+        return snapshot(page, started)
+      }
       await act(page)
-      return snapshot(page, started)
+      return after(page, started)
     },
     /**
      * Opens `url` and answers with its snapshot: the way on from any page.
@@ -235,7 +249,7 @@ export function openBrowser(
       // Playwright tells the type from the name.
       await opened.setFiles({ ...file, mimeType: '' }, { signal })
       chooser = false
-      return snapshot(page, started)
+      return after(page, started)
     },
     /**
      * Part of a download, once it has finished: see `readPart`. It's deleted

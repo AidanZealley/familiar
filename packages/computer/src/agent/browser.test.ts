@@ -44,7 +44,8 @@ const login = `<!doctype html><title>Log in</title>
 
 /**
  * A fake site: `/login` takes `?slow`, for a slow login, or `?wrong`.
- * `/files` sends back as `/last`, a download, what was last attached.
+ * `/files` sends back as `/last`, a download, what was last attached, and
+ * opens `/picker`, which closes itself once given a file.
  */
 async function site() {
   let last = Buffer.alloc(0)
@@ -67,9 +68,14 @@ async function site() {
       return response.end(last)
     }
     response.setHeader('content-type', 'text/html')
+    if (url.pathname === '/picker') {
+      return response.end(`<input type="file" aria-label="Pick">
+        <script>document.querySelector('input').onchange = () => close()</script>`)
+    }
     if (url.pathname === '/files') {
       return response.end(`<input type="file" aria-label="Photo" hidden>
         <button id="attach">Attach</button><button id="send">Send</button>
+        <button onclick="window.open('/picker')">Open picker</button>
         <a href="/last">Get it</a><p></p>
         <script>
           const input = document.querySelector('input')
@@ -319,6 +325,31 @@ test.skipIf(!existsSync(chromium.executablePath()))(
     expect(await call('browser_download', { id, offset: 0 })).toMatch(
       /Download it again/,
     )
+  },
+  60_000,
+)
+
+test.skipIf(!existsSync(chromium.executablePath()))(
+  'an upload whose page then closes itself is not reported as failed',
+  async () => {
+    const origin = await site()
+    const { call, raw, ref } = await agent()
+    const page = await call('browser_navigate', { url: `${origin}/files` })
+    await call('browser_click', { ref: ref(page, 'Open picker') })
+    await expect.poll(() => call('browser_snapshot')).toContain('"Pick"')
+    const result = await raw('browser_upload', {
+      ref: ref(await call('browser_snapshot'), 'Pick'),
+      copy: randomUUID(),
+      name: 'a.bin',
+      offset: 0,
+      blob: btoa('hello'),
+      done: true,
+    })
+    expect(result).toMatchObject({
+      isError: false,
+      content: [{ text: expect.stringMatching(/^Done, but/) }],
+    })
+    expect(await call('browser_snapshot')).toContain('Open picker')
   },
   60_000,
 )
