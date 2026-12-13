@@ -15,7 +15,7 @@ export const SettingsLink = ({
     type="button"
     {...props}
     className={cn(
-      'flex h-10 w-full items-center gap-2.5 px-2 text-left text-sm hover:bg-muted aria-[current=page]:bg-muted md:h-8 md:text-xs',
+      'flex h-10 w-full items-center gap-2.5 px-2 text-left text-sm hover:bg-foreground/5 aria-[current=page]:bg-foreground/8 md:h-8 md:text-xs',
       item.danger && 'text-destructive',
       className,
     )}

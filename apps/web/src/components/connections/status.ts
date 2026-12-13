@@ -85,3 +85,10 @@ export const whereOf = (connection: ConnectionInfo) => {
     ? transport.url
     : [transport.command, ...transport.args].join(' ')
 }
+
+/** Whichever needs the owner soonest first, then by title. */
+export const sortConnections = (connections: ConnectionInfo[]) =>
+  connections.toSorted(
+    (a, b) =>
+      statusOf(a).rank - statusOf(b).rank || a.title.localeCompare(b.title),
+  )

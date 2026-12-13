@@ -1,9 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import {
-  CaretLeftIcon,
-  KeyIcon,
-  ArrowClockwiseIcon,
-} from '@phosphor-icons/react'
+import { KeyIcon, ArrowClockwiseIcon } from '@phosphor-icons/react'
 import { Badge } from '@/components/ui/badge'
 import { StatusDot } from '@/components/status-dot'
 import { LoadingButton } from '@/components/loading-button'
@@ -20,7 +16,6 @@ import type { ConnectionDetailProps } from './types'
 export const ConnectionDetail = ({
   connection,
   onEdit,
-  onBack,
 }: ConnectionDetailProps) => {
   const status = statusOf(connection)
   const reconnect = useMutation({
@@ -33,28 +28,14 @@ export const ConnectionDetail = ({
       aria-label={connection.title}
       className="flex min-w-0 flex-col gap-6"
     >
-      <Button
-        variant="ghost"
-        size="sm"
-        className="-mb-3 -ml-2.5 self-start"
-        onClick={onBack}
-      >
-        <CaretLeftIcon />
-        Connections
-      </Button>
       <header className="flex flex-col gap-3">
-        <div className="min-w-0">
-          <h2 className="font-heading text-lg font-medium wrap-break-word">
-            {connection.title}
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            {connection.kind === 'plugin'
-              ? 'Plugin'
-              : connection.transport.type === 'http'
-                ? 'MCP server over HTTP'
-                : 'MCP server run as a local command'}
-          </p>
-        </div>
+        <p className="text-xs text-muted-foreground">
+          {connection.kind === 'plugin'
+            ? 'Plugin'
+            : connection.transport.type === 'http'
+              ? 'MCP server over HTTP'
+              : 'MCP server run as a local command'}
+        </p>
         <div className="flex flex-wrap gap-2">
           {connection.secrets.length > 0 && (
             <Button variant="outline" onClick={onEdit}>

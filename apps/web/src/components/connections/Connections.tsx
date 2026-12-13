@@ -3,6 +3,7 @@ import { PlusIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { HourglassSpinner } from '@/components/hourglass-spinner'
+import { useDialogPage, useDialogs } from '@/lib/dialogs'
 import { AddServerForm } from './components/add-server-form'
 import { ConnectionDetail } from './components/connection-detail'
 import { ConnectionDrawer } from './components/connection-drawer'
@@ -10,17 +11,18 @@ import { ConnectionList } from './components/connection-list'
 import { ConnectionsError } from './components/connections-error'
 import { CredentialsForm } from './components/credentials-form'
 import { connectionsQuery } from './query'
-import { idOf, statusOf } from './status'
+import { idOf, sortConnections } from './status'
 import type { DrawerState } from './types'
 
 /**
- * Settings › Connections: the list, then the selected connection, whose
- * own back button returns to the list. A removed one is no longer found, so
- * the list shows again.
+ * Settings › Connections: the list, or the connection the dialog's page
+ * names. A removed one is no longer found, so the list shows again.
  */
 export const Connections = () => {
   const { data: connections, error, refetch } = useQuery(connectionsQuery)
-  const [id, setId] = useState<string>()
+  const id = useDialogPage()
+  const { showCategory } = useDialogs()
+  const show = (id: string) => void showCategory('connections', id)
   const [query, setQuery] = useState('')
   const [drawer, setDrawer] = useState<DrawerState>()
 
@@ -42,10 +44,7 @@ export const Connections = () => {
     drawer?.type === 'edit'
       ? connections.find((connection) => idOf(connection) === drawer.id)
       : undefined
-  const sorted = connections.toSorted(
-    (a, b) =>
-      statusOf(a).rank - statusOf(b).rank || a.title.localeCompare(b.title),
-  )
+  const sorted = sortConnections(connections)
   const selected = sorted.find((connection) => idOf(connection) === id)
 
   return (
@@ -55,7 +54,6 @@ export const Connections = () => {
           key={idOf(selected)}
           connection={selected}
           onEdit={() => setDrawer({ type: 'edit', id: idOf(selected) })}
-          onBack={() => setId(undefined)}
         />
       ) : (
         <div className="flex flex-col gap-4">
@@ -71,7 +69,7 @@ export const Connections = () => {
             connections={sorted}
             query={query}
             onQuery={setQuery}
-            onSelect={setId}
+            onSelect={show}
           />
         </div>
       )}
@@ -83,7 +81,7 @@ export const Connections = () => {
       >
         <AddServerForm
           onAdded={(name, tokenError) => {
-            setId(`mcp:${name}`)
+            show(`mcp:${name}`)
             // A token that failed to save leaves it waiting for one: ask again.
             setDrawer(
               tokenError

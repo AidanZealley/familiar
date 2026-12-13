@@ -10,12 +10,17 @@ export type DialogRef =
   | { kind: 'new-room' }
 
 /**
- * The open dialog and its category live in the URL's search, on any page:
- * `?dialog=familiar-66&category=memory`. A link opens one, and a phone's
+ * The open dialog, its category and the page open within that live in the
+ * URL's search, on any route: `?dialog=settings&category=connections&page=mcp:github`.
+ * A link opens one, and a phone's
  * Back closes it rather than leaving the page. A page's own links drop the
  * search, so moving to another page closes it.
  */
-export type DialogSearch = { dialog?: string; category?: string }
+export type DialogSearch = {
+  dialog?: string
+  category?: string
+  page?: string
+}
 
 declare module '@tanstack/react-router' {
   interface HistoryState {
@@ -32,6 +37,7 @@ export const dialogSearch = (
 ): DialogSearch => ({
   dialog: text(search.dialog),
   category: text(search.category),
+  page: text(search.page),
 })
 
 const encode = (dialog: DialogRef) =>
@@ -59,9 +65,13 @@ export const useOpenDialog = () => {
 export const useDialogCategory = () =>
   useSearch({ strict: false, select: (search) => search.category })
 
+/** The page open within the category, such as one connection, if any. */
+export const useDialogPage = () =>
+  useSearch({ strict: false, select: (search) => search.page })
+
 /**
  * Opens, closes and moves around dialogs. Opening pushes a history entry, so
- * Back closes the dialog; choosing a category replaces it. Closing goes back
+ * Back closes the dialog; choosing a category or page replaces it. Closing goes back
  * over the entry it pushed, or, for a dialog that arrived in the URL,
  * replaces the URL without it. `close` resolves once it has.
  */
@@ -78,13 +88,15 @@ export const useDialogs = () => {
             ...prev,
             dialog: encode(dialog),
             category: undefined,
+            page: undefined,
           }),
           state: { dialog: true },
         }),
-      showCategory: (category?: string) =>
+      /** A category, or a page within it; none is the list of categories. */
+      showCategory: (category?: string, page?: string) =>
         navigate({
           to: '.',
-          search: (prev) => ({ ...prev, category }),
+          search: (prev) => ({ ...prev, category, page }),
           state: (prev) => prev,
           replace: true,
         }),
@@ -96,6 +108,7 @@ export const useDialogs = () => {
               ...prev,
               dialog: undefined,
               category: undefined,
+              page: undefined,
             }),
             replace: true,
           })
