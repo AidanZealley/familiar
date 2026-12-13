@@ -27,7 +27,8 @@ export const ScreenControls = ({
     <div className={cn('flex justify-center', controlling && 'stacked:w-full')}>
       <ComputerTabs familiar={familiar} part={part} onChange={onPartChange} />
     </div>
-    {controlling && <ScreenKeys sendKey={sendKey} />}
+    {/* Keyed, so a latched key never goes to the other screen. */}
+    {controlling && <ScreenKeys key={part} sendKey={sendKey} />}
     <TakeOverButton
       familiar={familiar}
       part={part}

@@ -18,15 +18,18 @@ export const ComputerPopout = ({ familiar }: ComputerPopoutProps) => {
   return (
     <div className="absolute top-[calc(var(--chrome)+0.5rem)] right-2 w-48 bg-popover shadow-2xl ring-1 ring-foreground/15 md:right-4 md:w-80">
       {/* Controls on top: in a short window, a long draft may cover the
-          bottom of the screen, never these. */}
-      <div className="flex h-8 items-center gap-1 pr-0.5 pl-1.5 text-[11px]">
+          bottom of the screen, never these. On a phone, the tabs take a
+          row of their own. */}
+      <div className="flex h-8 items-center gap-1 pr-0.5 pl-1.5 text-[11px] max-md:h-auto max-md:flex-wrap">
         <ComputerActivity familiar={familiar} part={part} className="flex-1" />
-        <ComputerTabs
-          familiar={familiar}
-          part={part}
-          onChange={showPart}
-          className="h-7"
-        />
+        <div className="flex justify-center max-md:order-last max-md:w-full max-md:pb-0.5">
+          <ComputerTabs
+            familiar={familiar}
+            part={part}
+            onChange={showPart}
+            className="h-7"
+          />
+        </div>
         <Button
           variant="ghost"
           size="icon-sm"
