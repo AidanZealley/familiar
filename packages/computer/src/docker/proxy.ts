@@ -70,9 +70,6 @@ export function publicOnly(own: readonly string[] = []) {
   }
 }
 
-/** The only ports the proxy connects to: HTTP's and HTTPS's. */
-const WEB_PORTS = [80, 443]
-
 type Allows = ReturnType<typeof publicOnly>
 
 const notPublicError = (host: string) =>
@@ -114,11 +111,12 @@ function failed(error: Error) {
   return socket
 }
 
-/** A connection to `host:port`, only a web port and where `allows` says. */
+/** A connection to `host:port`, only where `allows` says. */
 function connectAllowed(host: string, port: number, allows: Allows) {
   const name = host.replace(/^\[|\]$/g, '')
-  if (!WEB_PORTS.includes(port)) {
-    return failed(new Error(`${port} isn't a web port.`))
+  // `connect` throws on a port it can't use.
+  if (!(port > 0 && port < 65536)) {
+    return failed(new Error(`${port} isn't a port.`))
   }
   // `connect` looks up names only, so an address is checked here.
   if (isIP(name) && !allows(name)) {
@@ -180,8 +178,8 @@ function join(from: Duplex, to: Socket) {
  * Docker computers' only way out, run beside them: an HTTP proxy (CONNECT
  * for HTTPS) listening on `listen`, a port or a Unix socket's path, to the
  * public internet only, never the Docker machine (its `own` addresses,
- * public ones included), the LAN or a tailnet, and only to web ports. Every
- * connection is recorded in `log`.
+ * public ones included), the LAN or a tailnet. Every connection is
+ * recorded in `log`.
  */
 export function startProxy({
   listen,

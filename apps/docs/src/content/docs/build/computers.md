@@ -71,7 +71,7 @@ Each computer may use 4 GB of memory, 2 CPUs and 512 processes, and its browser 
 
 ## Isolation
 
-Neither container has a network of its own. Their only way out is a proxy that refuses private and reserved addresses, such as your LAN, tailnet, loopback and the host machine's own addresses, and any port but 80 and 443. They can't reach each other either, so the computer's shell has no way to the browser's sessions, and the browser none to the computer's files. Two things stay reachable: ports forwarded through your router's public address, and a remote Docker engine's public addresses.
+Neither container has a network of its own. Their only way out is a proxy that refuses private and reserved addresses, such as your LAN, tailnet, loopback and the host machine's own addresses. They can't reach each other either, so the computer's shell has no way to the browser's sessions, and the browser none to the computer's files. Two things stay reachable: ports forwarded through your router's public address, and a remote Docker engine's public addresses.
 
 The proxy logs every connection, refused ones too: when it opened and closed, its host and port, and the bytes sent and received. It sees no page addresses or content, and doesn't say which Familiar connected. Logs are kept for 30 days, where no computer can reach them, and go when the last computer is removed. To read them:
 

@@ -79,22 +79,18 @@ test('the proxy refuses requests it can’t use and keeps serving', async () => 
   expect(
     await send(proxyPort, `CONNECT 203.0.113.7:443 HTTP/1.1\r\n${close}`),
   ).toMatch(/^HTTP\/1.1 403/)
-  // Only the web's ports, so no mail, SSH or other way out.
-  expect(
-    await send(proxyPort, `CONNECT 1.1.1.1:25 HTTP/1.1\r\n${close}`),
-  ).toMatch(/^HTTP\/1.1 403/)
   // What was refused is on the record too, with why.
   expect(logged.slice(-2)).toEqual([
-    { time: expect.any(String), event: 'open', host: '1.1.1.1', port: 25 },
+    { time: expect.any(String), event: 'open', host: own[0], port: 443 },
     {
       time: expect.any(String),
       event: 'close',
-      host: '1.1.1.1',
-      port: 25,
+      host: own[0],
+      port: 443,
       opened: logged.at(-2)!.time,
       up: 0,
       down: 0,
-      error: "25 isn't a web port.",
+      error: "203.0.113.7 isn't on the public internet.",
     },
   ])
 })
