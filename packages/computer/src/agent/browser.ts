@@ -224,10 +224,14 @@ export function openBrowser(
     ) => {
       const { page, started } = await current()
       await allow(page)
-      const [opened] = await Promise.all([
-        page.waitForEvent('filechooser', { timeout: 10_000, signal }),
-        page.locator(`aria-ref=${ref}`).click({ signal }),
-      ])
+      const opening = page.waitForEvent('filechooser', {
+        timeout: 10_000,
+        signal,
+      })
+      opening.catch(() => {})
+      // Awaited alone, so no click outlives the call and lands later.
+      await page.locator(`aria-ref=${ref}`).click({ timeout: 10_000, signal })
+      const opened = await opening
       // Playwright tells the type from the name.
       await opened.setFiles({ ...file, mimeType: '' }, { signal })
       chooser = false

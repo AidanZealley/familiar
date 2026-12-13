@@ -12,8 +12,8 @@ import { FILE_CHUNK, partOf, type AgentFile } from './tools.ts'
 /**
  * A file copied to or from a part of `familiar`'s computer, or between
  * them, in many calls, for the one tool result the Familiar sees. `call`
- * throws what a failed call says. `result` is the result, `said`, after
- * anything the computer said besides, such as that it just woke.
+ * throws what a failed call says. `result` is the result, `said`, then
+ * anything the computer said besides, such as that it just woke, or a page.
  */
 export function chunks(
   host: ComputerHost,
@@ -44,7 +44,7 @@ export function chunks(
       throw new Error(text)
     }
     if (text && !notes.includes(text)) {
-      notes = shorten(`${notes}${text}\n\n`, 'end')
+      notes = shorten(`${notes}${text}\n\n`, 'start')
     }
     return result
   }
@@ -107,7 +107,10 @@ export function chunks(
     },
     result: (said: string, isError = false) => ({
       output: [
-        { type: 'text' as const, text: shorten(`${notes}${said}`, 'end') },
+        {
+          type: 'text' as const,
+          text: shorten(`${said}\n\n${notes}`.trimEnd(), 'start'),
+        },
       ],
       isError,
     }),

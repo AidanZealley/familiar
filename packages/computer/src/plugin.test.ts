@@ -352,7 +352,7 @@ test("export_file saves every chunk in order without asking, and a failure is th
   )
   expect(saved).toEqual([{ name: 'part.gcode', text: file }])
   expect(results).toEqual([
-    'It just woke.\n\nExported to /exports/1/part.gcode',
+    'Exported to /exports/1/part.gcode\n\nIt just woke.',
     'Not exported: No file.',
   ])
 })
@@ -423,7 +423,7 @@ test('import_file copies a sent file whole, in parts the agent takes, without as
   expect(Buffer.compare(copied, sent)).toBe(0)
   expect(parts).toEqual([1024 * 1024, 1024 * 1024, 3, 0])
   expect(results).toEqual([
-    'It just woke.\n\nImported to /home/Downloads/bracket.stl',
+    'Imported to /home/Downloads/bracket.stl\n\nIt just woke.',
     expect.stringMatching(/^Not imported: that file is no longer kept/),
   ])
 })
@@ -481,8 +481,8 @@ test("a file goes from the computer to its browser and back whole, unless it's t
   )
   expect(results).toEqual([
     'Not uploaded: the file is 50 MiB or more.',
-    'Page: Photos\n\nThe page has a.bin. It may still need submitting.',
-    expect.stringMatching(/Downloaded to \/home\/Downloads\/a\.bin$/),
+    'The page has a.bin. It may still need submitting.\n\nPage: Photos',
+    expect.stringMatching(/^Downloaded to \/home\/Downloads\/a\.bin/),
   ])
   for (const tool of ['browser_upload', 'import_file']) {
     expect(Buffer.concat(written[tool]!).equals(bytes)).toBe(true)
