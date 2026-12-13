@@ -27,7 +27,7 @@ export const ComputerTabs = ({
               <span
                 role="img"
                 aria-label="You have control"
-                className="size-2 bg-primary"
+                className="absolute top-0.5 right-0.5 size-1.5 bg-primary"
               />
             )}
           </TabsTrigger>

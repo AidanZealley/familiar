@@ -2,8 +2,10 @@ import { KeyboardIcon } from '@phosphor-icons/react'
 import { cn } from 'cn'
 import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { COMPACT } from '../../compact'
 import type { ScreenKeysProps } from './types'
+
+/** On a phone held upright, where the screen is small: one short row. */
+const COMPACT = 'stacked:h-6 stacked:px-1.5 stacked:text-[11px]'
 
 /** X keysyms for the keys a phone's keyboard lacks. */
 const KEYS = [

@@ -1,8 +1,9 @@
 import type { FamiliarSummary } from '@familiar-ai/client'
 import type { ComputerPart } from '@familiar-ai/computer'
+import { useQueryClient } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
-import { partSocketUrl } from './computers'
+import { computerDetailQuery, partSocketUrl } from './computers'
 
 /**
  * Whether this tab has a part of a Familiar's computer: not, waking it and asking
@@ -36,7 +37,7 @@ const changed = () => listeners.forEach((listener) => listener())
 
 /**
  * Takes over a part of `familiar`'s computer, waking it if it sleeps, until
- * `handBack`, the tab closing or the connection dropping. Says why in a
+ * it's handed back, the tab closes or the connection drops. Says why in a
  * toast if it's refused or ends by itself.
  */
 export function takeOver(familiar: FamiliarSummary, part: ComputerPart) {
@@ -97,9 +98,20 @@ export function takeOver(familiar: FamiliarSummary, part: ComputerPart) {
   )
 }
 
-/** Hands the part of `familiar`'s computer back, if this tab has it or is taking it. */
-export function handBack(familiar: FamiliarSummary['id'], part: ComputerPart) {
-  controls.get(keyOf(familiar, part))?.end()
+/** Hands a part of a Familiar's computer back, if this tab has it or is taking it. */
+export function useHandBack() {
+  const queryClient = useQueryClient()
+  return async (familiar: FamiliarSummary['id'], part: ComputerPart) => {
+    controls.get(keyOf(familiar, part))?.end()
+    // What was last read says a person has it, which was this tab.
+    const { queryKey } = computerDetailQuery(familiar)
+    await queryClient.cancelQueries({ queryKey })
+    queryClient.setQueryData(
+      queryKey,
+      (read) =>
+        read && { ...read, control: { ...read.control, [part]: 'returned' } },
+    )
+  }
 }
 
 // Leaving the page hands back at once, rather than when the server notices.

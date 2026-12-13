@@ -1,7 +1,7 @@
 import { WrenchIcon } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { useFamiliars } from '@/lib/workspace'
-import { handBack, useComputerControl } from '@/lib/computer-control'
+import { useComputerControl, useHandBack } from '@/lib/computer-control'
 import { partNames } from '@/lib/computers'
 import { Activity } from '../activity'
 import { NestedCalls } from './components/nested-calls'
@@ -22,6 +22,7 @@ export const ToolCall = ({ call, familiar }: ToolCallProps) => {
       ? 'browser'
       : 'desktop'
   const held = useComputerControl(id, part) === 'held'
+  const handBack = useHandBack()
   // A script reads as itself, not as JSON with its newlines escaped.
   const script =
     call.name === 'codemode' && typeof call.arguments.code === 'string'
@@ -55,7 +56,7 @@ export const ToolCall = ({ call, familiar }: ToolCallProps) => {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => id !== undefined && handBack(id, part)}
+            onClick={() => id !== undefined && void handBack(id, part)}
           >
             Hand back
           </Button>
