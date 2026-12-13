@@ -515,3 +515,37 @@ test("the decision model leaves out exchanges it judges won't help, past search'
     ).toBeUndefined()
   }
 })
+
+test('when the decision model rates every exchange helpful, only the likeliest are kept', async () => {
+  const index = createMemoryIndex(TEST_ZONE)
+  for (let i = 1; i <= 30; i++) {
+    index.addExchange({
+      id: `x${i}`,
+      at: timeAt('2026-03-01 09:00') + i,
+      text: `Bike ride number ${i}.`,
+      input: `Bike ride number ${i}.`,
+      last: (i * 2) as EntryId,
+    })
+  }
+  const view = { ...index, viewStart: () => 100 as EntryId } as MemoryView
+  const now = timeAt('2026-03-10 09:00')
+  const found = recallHits(view, 'bike ride', now, TEST_ZONE)
+  // The further down search ranks one, the likelier it is to help.
+  const decide: Decide = async ({ questions }) =>
+    Object.fromEntries(
+      Object.keys(questions).map((id, rank) => [
+        id,
+        { type: 'bool', probability: 0.5 + rank / 100 },
+      ]),
+    )
+  const keep = await keptExchanges(
+    decide,
+    1 as FamiliarId,
+    found,
+    now,
+    TEST_ZONE,
+  )
+  expect(keep).toEqual(
+    new Set([...found.exchanges.slice(0, 5), ...found.exchanges.slice(-12)]),
+  )
+})
