@@ -266,6 +266,10 @@ test.skipIf(!existsSync(chromium.executablePath()))(
 
     const page = await call('browser_navigate', { url: origin })
     expect(page).toContain('Home')
+    // A ref is never more than one, such as a selector that outlives its page.
+    expect(
+      await call('browser_click', { ref: `${ref(page, 'Attach')} >> button` }),
+    ).toMatch(/Invalid/i)
     expect(await call('browser_click', { ref: ref(page, 'Attach') })).toMatch(
       /file chooser/,
     )

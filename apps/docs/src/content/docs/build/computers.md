@@ -97,7 +97,7 @@ While you hold control:
 A Familiar can sign in to websites with logins saved for it, one per site and username:
 
 - `saved_logins` lists sites and usernames, never passwords.
-- `request_login` asks the person for a login in a private form. It goes to the plugin, never into the chat or storage.
+- `request_login` asks the person for a login in a private form. It goes to the plugin, which keeps it in your `secrets` store, and never into the chat.
 - `sign_in` fills a saved login and submits it, asking first. It fills only where the page, frame and form target all match the saved origin exactly.
 
 Your settings UI can manage them with `GET`, `PUT` and `DELETE …/logins`. They need a `secrets` store in `openWorkspace`, or the routes answer 503.

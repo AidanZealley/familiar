@@ -18,8 +18,10 @@ export type ComputerTool = {
   keepsEnd?: true
 }
 
+/** Only a ref itself: Playwright would read anything more as a selector. */
 export const ref = z
   .string()
+  .regex(/^(f\d+)?e\d+$/)
   .describe('The [ref=…] of the element, from the latest snapshot.')
 
 /** The computer's initial display size in pixels. */
