@@ -58,6 +58,10 @@ type Account = {
   close(): void
 }
 
+/** The pasted `address`, with the `http://` some browsers leave out of a copied one. */
+const withScheme = (address: string) =>
+  /^https?:\/\//i.test(address) ? address : `http://${address}`
+
 /**
  * The owner's login with `provider`. It signs in through the same `models`
  * every request uses, so a new login applies without a restart.
@@ -191,7 +195,7 @@ export async function createAccount(
       return () => listeners.delete(listener)
     },
     signIn,
-    answer: (text) => answer?.(text),
+    answer: (text) => answer?.(withScheme(text)),
     cancelSignIn: () => signingIn?.abort(),
     signOut: async () => {
       if (closed) {

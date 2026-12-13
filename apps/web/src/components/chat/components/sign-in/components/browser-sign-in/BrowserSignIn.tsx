@@ -80,14 +80,14 @@ export const BrowserSignIn = ({ url, paste }: BrowserSignInProps) => {
         <h2 className="text-sm font-medium">Paste the address</h2>
         <p className="text-xs text-muted-foreground">
           {paste
-            ? "Paste the address of the page that wouldn't load. It starts with http://localhost."
+            ? "Paste the address of the page that wouldn't load. It starts with 127.0.0.1."
             : 'Signed in on this computer? Familiar carries on by itself.'}
         </p>
       </div>
       <Input
         value={address}
         onChange={(event) => setAddress(event.target.value)}
-        placeholder="http://localhost:1455/…"
+        placeholder="127.0.0.1:1455/…"
         aria-label="Address of the page that wouldn't load"
         autoComplete="off"
       />
