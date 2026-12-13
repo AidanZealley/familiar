@@ -61,12 +61,6 @@ const lastResult = (context: Context) =>
     ?.content.flatMap((block) => (block.type === 'text' ? [block.text] : []))
     .join('\n') ?? ''
 
-/** A page with a name field and a button that greets the name. */
-const GREETER = `data:text/html,${encodeURIComponent(`<!doctype html><title>Greeter</title>
-<label>Name <input></label>
-<button onclick="document.querySelector('p').textContent = 'Hello, ' + document.querySelector('input').value">Greet</button>
-<p></p>`)}`
-
 /** The element named `name` in the latest snapshot the model was given. */
 const ref = (context: Context, name: RegExp) =>
   lastResult(context).match(name)?.[1] ?? 'missing'
@@ -91,7 +85,7 @@ test.skipIf(!hasImage)(
       hostId,
       repository,
       tag: 'v1',
-      idleMs: 3000,
+      idleMs: 5000,
       maxComputers: () => maxComputers,
     })
     const labelled = (kind: string) =>
@@ -158,13 +152,11 @@ test.skipIf(!hasImage)(
       defaultCapabilities: { plugins: ['computer'] },
     })
     onTestFinished(() => workspace.dismiss())
-    for (const tool of ['browser_type', 'browser_click']) {
-      await workspace.connections.updateToolSettings(
-        { kind: 'plugin', name: 'computer' },
-        tool,
-        { askBeforeRunning: false },
-      )
-    }
+    await workspace.connections.updateToolSettings(
+      { kind: 'plugin', name: 'computer' },
+      'browser_click',
+      { askBeforeRunning: false },
+    )
 
     // Turning the capability on gives Ada a computer, asleep until used.
     const ada = await workspace.familiars.create({ name: 'Ada' })
@@ -183,22 +175,17 @@ test.skipIf(!hasImage)(
     )
     expect(await status()).toEqual({ state: 'asleep' })
 
-    // A browser task, through the workspace, wakes it.
+    // A browser task, through the workspace, wakes its browser alone.
     let final = ''
     faux.setResponses([
-      call('browser_navigate', { url: GREETER }),
-      (context: Context) =>
-        call('browser_type', {
-          ref: ref(context, /textbox "Name" \[ref=(\w+)\]/),
-          text: 'Ada',
-        }),
+      call('browser_navigate', { url: 'https://example.com/' }),
       (context: Context) =>
         call('browser_click', {
-          ref: ref(context, /button "Greet" \[ref=(\w+)\]/),
+          ref: ref(context, /link "[^"]*" \[ref=(\w+)\]/),
         }),
       (context: Context) => {
         final = lastResult(context)
-        return fauxAssistantMessage('It says hello.')
+        return fauxAssistantMessage('It leads to IANA.')
       },
     ])
     const dm = (await workspace.rooms.get(
@@ -206,10 +193,14 @@ test.skipIf(!hasImage)(
     ))!
     await replyTo(
       dm,
-      await dm.post({ author: owner, text: 'Greet Ada', requestId: 'greet' }),
+      await dm.post({
+        author: owner,
+        text: 'Follow the link',
+        requestId: 'follow',
+      }),
     )
-    expect(final).toContain('Hello, Ada')
-    expect(await status()).toEqual({ state: 'running' })
+    expect(final).toContain('iana.org')
+    expect(await status()).toEqual({ state: 'running', awake: ['browser'] })
 
     /** Runs `command` on `familiar`'s computer: its output and exit status. */
     const run = async (command: string, familiar: FamiliarId = ada.id) => {
@@ -222,7 +213,9 @@ test.skipIf(!hasImage)(
         .join('\n')
     }
 
-    // A file bigger than one message is exported whole.
+    // Its own first call wakes the desktop. A file bigger than one message is
+    // exported whole.
+    expect(await run('true')).toMatch(/was asleep/)
     const sum = await run(
       'head -c 20000000 /dev/urandom > big.gcode && sha256sum < big.gcode',
     )
@@ -330,23 +323,6 @@ test.skipIf(!hasImage)(
       interval: 100,
     })
 
-    // The browser tools act on the tab the screen shows, which the person
-    // or the screen tools may have switched to: here an untitled one, with
-    // a newer titled one behind it.
-    const texts = async (tool: string, args: JsonObject = {}) =>
-      JSON.stringify((await host.call(ada.id, tool, args)).content)
-    await screen('screen_key', { keys: 'alt+F4' })
-    await texts('browser_navigate', { url: 'data:text/html,<p>first</p>' })
-    await screen('screen_key', { keys: 'ctrl+t' })
-    await screen('screen_type', {
-      text: 'data:text/html,<title>Second</title><p>second</p>',
-    })
-    await screen('screen_key', { keys: 'Return' })
-    await screen('screen_key', { keys: 'ctrl+1' })
-    expect(await texts('browser_snapshot')).toContain('first')
-    await screen('screen_key', { keys: 'ctrl+2' })
-    expect(await texts('browser_snapshot')).toContain('second')
-
     // No network, only the proxy: the public internet, for the browser and
     // the shell, but nothing on the Docker host's addresses (its LAN,
     // tailnet and Docker's bridges), through the proxy or around it.
@@ -368,12 +344,12 @@ test.skipIf(!hasImage)(
     await vi.waitFor(
       async () =>
         expect(await host.inspect(ada.id)).toMatchObject({
-          status: { state: 'running' },
+          status: { state: 'running', awake: ['desktop', 'browser'] },
           doing: [{ tool: 'run_command', target: 'sleep 8' }],
           tabs: expect.arrayContaining([
             { title: 'Example Domain', url: 'https://example.com/' },
           ]),
-          memory: { used: expect.any(Number), limit: 4 * 2 ** 30 },
+          memory: { used: expect.any(Number), limit: 7 * 2 ** 30 },
         }),
       { timeout: 8000, interval: 100 },
     )
@@ -532,10 +508,173 @@ test.skipIf(!hasImage)(
         `familiar-${hostId}-${cy}`,
       ),
     ).toBe(v2)
+    // Each part is made again as it wakes, so its browser too.
+    await updated.call(cy, 'browser_snapshot', {})
     await vi.waitFor(() => expect(tags()).toEqual(['v2']), {
       timeout: 30_000,
       interval: 500,
     })
   },
   240_000,
+)
+
+/**
+ * A stand-in for the host's proxy, as a Node script: a fake site at
+ * http://localhost:8000, which the real one would refuse. `/login` takes a
+ * second and a half to sign in, then keeps the person signed in.
+ */
+const SITE = `
+  const login = \`<title>Log in</title>
+    <form>
+      <input aria-label="Username"><input aria-label="Password" type="password">
+      <button type="button" onclick="document.querySelector('[type=password]').type = 'text'">Show password</button>
+      <button>Sign in</button>
+    </form>
+    <script>
+      document.querySelector('form').onsubmit = async (event) => {
+        event.preventDefault()
+        await fetch('/session', { method: 'POST' })
+        document.body.append('Welcome')
+      }
+    </script>\`
+  require('node:http').createServer((request, response) => {
+    const { pathname } = new URL(request.url)
+    if (pathname === '/session') {
+      return setTimeout(() => {
+        response.setHeader('set-cookie', 'sid=1; Max-Age=86400')
+        response.end()
+      }, 1500)
+    }
+    response.setHeader('content-type', 'text/html')
+    response.end(
+      pathname === '/login'
+        ? login
+        : \`<title>Home</title>\${/sid=1/.test(request.headers.cookie) ? 'signed in' : 'signed out'}\`,
+    )
+  }).listen('/run/familiar-proxy/proxy.sock')`
+
+test.skipIf(!hasImage)(
+  "a Familiar's browser keeps its sign-ins across sleep and out of its computer's reach",
+  async () => {
+    const hostId = `test${randomBytes(3).toString('hex')}`
+    const [repository, tag] = BASE_IMAGE.split(/:(?=[^:]*$)/)
+    const ada = 1 as FamiliarId
+    const host = dockerHost({ hostId, repository, tag, idleMs: 4000 })
+    onTestFinished(async () => {
+      await host.sync([])
+      await host.close()
+    })
+    const desktop = `familiar-${hostId}-${ada}`
+    const texts = async (tool: string, args: JsonObject = {}) =>
+      (await host.call(ada, tool, args)).content
+        .map((block) => (block.type === 'text' ? block.text : block.type))
+        .join('\n')
+
+    // An earlier version's disk, with the browser's profile on it.
+    const label = [
+      '--label',
+      `familiar-ai.host=${hostId}`,
+      '--label',
+      `familiar-ai.familiar=${ada}`,
+    ]
+    docker('volume', 'create', ...label, `${desktop}-home`)
+    docker(
+      'run',
+      '--rm',
+      '--volume',
+      `${desktop}-home:/home/computer`,
+      '--entrypoint',
+      'sh',
+      BASE_IMAGE,
+      '-c',
+      'mkdir -p ~/.familiar-computer/browser && touch ~/.familiar-computer/browser/Cookies && echo mine > ~/kept',
+    )
+    await host.sync([ada])
+    const proxy = `familiar-${hostId}-proxy`
+    const socket = `familiar-${hostId}-proxy-socket`
+    docker('rm', '--force', proxy)
+    docker(
+      'run',
+      '--detach',
+      '--name',
+      proxy,
+      '--label',
+      `familiar-ai.host=${hostId}`,
+      '--init',
+      '--volume',
+      `${socket}:/run/familiar-proxy`,
+      '--entrypoint',
+      'node',
+      BASE_IMAGE,
+      '-e',
+      `require('node:fs').rmSync('/run/familiar-proxy/proxy.sock', { force: true })\n${SITE}`,
+    )
+
+    // Signed in with a saved login, whose page is never seen again, and
+    // whose slow login navigating on doesn't cancel.
+    const origin = 'http://localhost:8000'
+    const page = await texts('browser_navigate', { url: `${origin}/login` })
+    const field = (name: string) =>
+      page.match(new RegExp(`"${name}" \\[ref=(\\w+)\\]`))?.[1] ?? 'missing'
+    expect(
+      await texts('browser_sign_in', {
+        origin,
+        username: 'ada',
+        password: 'dummy-password',
+        controls: {
+          username: field('Username'),
+          password: field('Password'),
+          submit: field('Sign in'),
+        },
+      }),
+    ).toMatch(/^Submitted/)
+    for (const tool of ['browser_snapshot', 'browser_screenshot']) {
+      expect(await texts(tool)).toMatch(/hidden from you/)
+    }
+    await vi.waitFor(
+      async () =>
+        expect(await texts('browser_navigate', { url: origin })).toContain(
+          'signed in',
+        ),
+      { timeout: 10_000, interval: 500 },
+    )
+
+    // The shell, even as root, finds no browser: not its processes, profile,
+    // display or agent. What an earlier version kept there is gone.
+    const run = (command: string) => texts('run_command', { command })
+    expect(
+      await run(
+        'cat ~/kept; ls -d ~/.familiar-computer/browser; cat /proc/*/cmdline | grep -c ms-playwrigh[t]; sudo find / -xdev -name Cookies 2>/dev/null',
+      ),
+    ).toMatch(/mine\nls: cannot access [^\n]*\n0\n\s*Exit code/)
+    const mounts = (name: string) =>
+      (
+        JSON.parse(
+          docker('container', 'inspect', '--format', '{{json .Mounts}}', name),
+        ) as { Name: string; RW: boolean }[]
+      )
+        .map(({ Name, RW }) => `${Name} ${RW}`)
+        .sort()
+    expect(mounts(desktop)).toEqual([`${desktop}-home true`, `${socket} false`])
+    expect(mounts(`${desktop}-browser`)).toEqual([
+      `${desktop}-browser-home true`,
+      `${socket} false`,
+    ])
+
+    // It sleeps while the computer works, and wakes still signed in.
+    const working = run('sleep 12')
+    await vi.waitFor(
+      async () =>
+        expect(await host.status(ada)).toEqual({
+          state: 'running',
+          awake: ['desktop'],
+        }),
+      { timeout: 11_000, interval: 200 },
+    )
+    await working
+    expect(await texts('browser_navigate', { url: origin })).toMatch(
+      /just started.*signed in/s,
+    )
+  },
+  120_000,
 )

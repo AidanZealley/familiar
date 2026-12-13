@@ -33,7 +33,7 @@ const CHOOSER =
  * decides whether it may have it. It must be a web page, and not sealed:
  * from just before `signIn` fills a saved password, the document it's filled
  * into is never shown to the Familiar or acted on for it, until another
- * document replaces it or its page closes. `computerControl` runs its
+ * document replaces it or its page closes. `agentControl` runs its
  * methods one at a time, and never while a person has control.
  */
 export function openBrowser(

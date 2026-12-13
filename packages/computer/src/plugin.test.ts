@@ -80,7 +80,7 @@ function fakeHost(answer: (signal?: AbortSignal) => Promise<string>) {
       throw new Error('Not here.')
     },
     sync: async () => {},
-    status: async () => ({ state: 'running' }),
+    status: async () => ({ state: 'running', awake: ['desktop'] }),
     inspect: async (familiar) => ({ doing: [{ tool: `${familiar}'s` }] }),
     summary: async () => ({ computers: [] }),
     close: async () => {},

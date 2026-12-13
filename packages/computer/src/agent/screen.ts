@@ -20,7 +20,7 @@ const WHEEL = { up: '4', down: '5', left: '6', right: '7' }
 export const screen = {
   /**
    * Runs `input`, such as `screen.click`, waits for its effects to show,
-   * and gives a screenshot after. `computerControl` runs one at a time, so
+   * and gives a screenshot after. `agentControl` runs one at a time, so
    * two never mix their keys, pastes or pictures.
    */
   act: async (input: () => Promise<unknown>, signal: AbortSignal) => {

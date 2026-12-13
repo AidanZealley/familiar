@@ -1,4 +1,5 @@
 import type { FamiliarId } from '@familiar-ai/core'
+import type { ComputerPart } from '../host.ts'
 import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { McpServer } from '@modelcontextprotocol/server'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -9,7 +10,12 @@ import { dockerHost } from './index.ts'
 // `dockerResources`, and agents in memory in place of `docker exec`.
 
 const engine = vi.hoisted(() => {
-  type Thing = { name: string; familiar?: FamiliarId; running?: boolean }
+  type Thing = {
+    name: string
+    familiar?: FamiliarId
+    part?: ComputerPart
+    running?: boolean
+  }
   const containers = new Map<string, Thing>()
   const volumes = new Map<string, Thing>()
   const state = {
@@ -51,7 +57,8 @@ const engine = vi.hoisted(() => {
       busy = false
     }
   }
-  const container = (familiar: FamiliarId) => `computer-${familiar}`
+  const container = (familiar: FamiliarId, part: ComputerPart) =>
+    `${part}-${familiar}`
   const resources = {
     container,
     containers: async (familiar?: FamiliarId) =>
@@ -64,30 +71,28 @@ const engine = vi.hoisted(() => {
         volumes.set('socket', { name: 'socket' })
         containers.set('proxy', { name: 'proxy', running: true })
       }),
-    createComputer: (familiar: FamiliarId) =>
-      act(`create ${familiar}`, () => {
-        const disk = `${container(familiar)}-home`
-        volumes.set(disk, { name: disk, familiar })
-        containers.set(container(familiar), {
-          name: container(familiar),
-          familiar,
-          running: false,
-        })
+    createPart: (familiar: FamiliarId, part: ComputerPart) => {
+      const name = container(familiar, part)
+      return act(`create ${name}`, () => {
+        const disk = `${name}-home`
+        volumes.set(disk, { name: disk, familiar, part })
+        containers.set(name, { name, familiar, part, running: false })
+      })
+    },
+    start: (name: string) =>
+      act(`start ${name}`, () => {
+        containers.get(name)!.running = true
       }),
-    start: (familiar: FamiliarId) =>
-      act(`start ${familiar}`, () => {
-        containers.get(container(familiar))!.running = true
-      }),
-    stop: (familiar: FamiliarId) =>
-      act(`stop ${familiar}`, () => {
-        containers.get(container(familiar))!.running = false
+    stop: (name: string) =>
+      act(`stop ${name}`, () => {
+        containers.get(name)!.running = false
       }),
     remove: (kind: 'container' | 'volume', name: string) =>
       act(`rm ${name}`, () => {
         ;(kind === 'container' ? containers : volumes).delete(name)
       }),
     outdated: async () => false,
-    agentCommand: (familiar: FamiliarId) => [String(familiar)],
+    agentCommand: (name: string) => [name],
   }
   return { state, resources }
 })
@@ -109,7 +114,7 @@ vi.mock('@modelcontextprotocol/client/stdio', () => ({
   // dead computer's `docker exec` would.
   StdioClientTransport: function ({ args }: { args: [string] }) {
     engine.state.connections++
-    const { running } = engine.state.containers.get(`computer-${args[0]}`) ?? {}
+    const { running } = engine.state.containers.get(args[0]) ?? {}
     if (engine.state.reachable.shift() === false || !running) {
       return {
         start: async () => {
@@ -121,9 +126,11 @@ vi.mock('@modelcontextprotocol/client/stdio', () => ({
     }
     const [agentSide, hostSide] = InMemoryTransport.createLinkedPair()
     const agent = new McpServer({ name: 'agent', version: '1.0.0' })
-    agent.registerTool('ping', { inputSchema: z.object({}) }, async () => ({
-      content: [{ type: 'text' as const, text: 'pong' }],
-    }))
+    for (const tool of ['ping', 'browser_snapshot']) {
+      agent.registerTool(tool, { inputSchema: z.object({}) }, async () => ({
+        content: [{ type: 'text' as const, text: `pong from ${args[0]}` }],
+      }))
+    }
     void agent.connect(agentSide)
     return hostSide
   },
@@ -142,6 +149,10 @@ beforeEach(() => {
   engine.state.volumes.clear()
 })
 
+const pong = {
+  type: 'text',
+  text: expect.stringMatching(/^pong/) as string,
+}
 const ada = 1 as FamiliarId
 const bo = 2 as FamiliarId
 
@@ -162,14 +173,16 @@ test('the latest sync wins, and no two Docker changes ever run at once', async (
   const host = dockerHost()
   await host.sync([ada, bo])
   expect([...engine.state.containers.keys()].sort()).toEqual([
-    'computer-1',
-    'computer-2',
+    'browser-1',
+    'browser-2',
+    'desktop-1',
+    'desktop-2',
     'proxy',
   ])
 
   // An older sync's pass is removing Ada's computer when a newer one wants
   // Bo's alone, and a call wants Ada's.
-  const removing = holding('rm computer-1')
+  const removing = holding('rm desktop-1')
   const older = host.sync([])
   await removing.started
   const newer = host.sync([bo])
@@ -179,11 +192,13 @@ test('the latest sync wins, and no two Docker changes ever run at once', async (
   await newer
 
   expect([...engine.state.containers.keys()].sort()).toEqual([
-    'computer-2',
+    'browser-2',
+    'desktop-2',
     'proxy',
   ])
   expect([...engine.state.volumes.keys()].sort()).toEqual([
-    'computer-2-home',
+    'browser-2-home',
+    'desktop-2-home',
     'socket',
   ])
   expect(JSON.stringify(await call)).toMatch(/couldn't start.*turned off/)
@@ -192,9 +207,11 @@ test('the latest sync wins, and no two Docker changes ever run at once', async (
 test('before the first sync, a call waits and nothing is removed', async () => {
   // Ada's and Bo's computers and disks, left by the last process.
   for (const familiar of [ada, bo]) {
-    const name = `computer-${familiar}`
-    engine.state.containers.set(name, { name, familiar, running: false })
-    engine.state.volumes.set(`${name}-home`, { name: `${name}-home`, familiar })
+    const name = `desktop-${familiar}`
+    const part = 'desktop' as const
+    engine.state.containers.set(name, { name, familiar, part, running: false })
+    const disk = `${name}-home`
+    engine.state.volumes.set(disk, { name: disk, familiar, part })
   }
   const host = dockerHost()
 
@@ -204,20 +221,48 @@ test('before the first sync, a call waits and nothing is removed', async () => {
   expect(engine.state.log).toEqual([])
 
   await host.sync([ada, bo])
-  expect((await call).content).toContainEqual({ type: 'text', text: 'pong' })
-  expect(engine.state.log).toEqual(['proxy', 'start 1'])
+  expect((await call).content).toContainEqual(pong)
+  // Each also gets the browser an earlier version didn't make.
+  expect(engine.state.log).toEqual([
+    'proxy',
+    'start desktop-1',
+    'create browser-1',
+    'create browser-2',
+  ])
   expect([...engine.state.volumes.keys()].sort()).toEqual([
-    'computer-1-home',
-    'computer-2-home',
+    'browser-1-home',
+    'browser-2-home',
+    'desktop-1-home',
+    'desktop-2-home',
     'socket',
   ])
+})
+
+test('each call wakes and reaches only the part that runs its tool, and one Familiar counts once', async () => {
+  const host = dockerHost({ maxComputers: 1 })
+  await host.sync([ada])
+  engine.state.log = []
+  expect((await host.call(ada, 'browser_snapshot', {})).content).toEqual([
+    { type: 'text', text: 'pong from browser-1' },
+  ])
+  expect(engine.state.log).toEqual(['start browser-1'])
+  expect(await host.status(ada)).toEqual({
+    state: 'running',
+    awake: ['browser'],
+  })
+  expect((await host.call(ada, 'ping', {})).content).toContainEqual({
+    type: 'text',
+    text: 'pong from desktop-1',
+  })
+  await host.sync([ada, bo])
+  expect(await host.status(bo)).toMatchObject({ state: 'unavailable' })
 })
 
 test('callers that meet a dead connection share one restart', async () => {
   const host = dockerHost()
   await host.sync([ada])
   // Running, but its agent can't be reached, once.
-  engine.state.containers.get('computer-1')!.running = true
+  engine.state.containers.get('desktop-1')!.running = true
   engine.state.reachable = [false, true]
   engine.state.log = []
 
@@ -226,9 +271,9 @@ test('callers that meet a dead connection share one restart', async () => {
     host.call(ada, 'ping', {}),
   ])
   for (const result of results) {
-    expect(result.content).toContainEqual({ type: 'text', text: 'pong' })
+    expect(result.content).toContainEqual(pong)
   }
-  expect(engine.state.log).toEqual(['stop 1', 'start 1'])
+  expect(engine.state.log).toEqual(['stop desktop-1', 'start desktop-1'])
   // The dead connection and the restart's, shared by both callers.
   expect(engine.state.connections).toBe(2)
 })
@@ -238,14 +283,14 @@ test('a call made while a pass runs is answered by the next pass', async () => {
   await host.sync([ada, bo])
 
   // The pass waking Ada's computer has taken what calls were waiting for.
-  const starting = holding('start 1')
+  const starting = holding('start desktop-1')
   const first = host.call(ada, 'ping', {})
   await starting.started
   const second = host.call(bo, 'ping', {})
   starting.release()
 
   for (const result of await Promise.all([first, second])) {
-    expect(result.content).toContainEqual({ type: 'text', text: 'pong' })
+    expect(result.content).toContainEqual(pong)
   }
   // Each connected first time: Bo's call didn't need its retry to run.
   expect(engine.state.connections).toBe(2)
@@ -254,19 +299,21 @@ test('a call made while a pass runs is answered by the next pass', async () => {
 test('a failing Docker command answers every waiting call, and later ones still run', async () => {
   const host = dockerHost()
   await host.sync([ada])
-  engine.state.fail = 'start 1'
+  engine.state.fail = 'start desktop-1'
 
   const results = await Promise.all([
     host.call(ada, 'ping', {}),
     host.call(ada, 'ping', {}),
   ])
   for (const result of results) {
-    expect(JSON.stringify(result)).toMatch(/couldn't start.*start 1 failed/)
+    expect(JSON.stringify(result)).toMatch(
+      /couldn't start.*start desktop-1 failed/,
+    )
   }
 
   engine.state.fail = undefined
   const later = await host.call(ada, 'ping', {})
-  expect(later.content).toContainEqual({ type: 'text', text: 'pong' })
+  expect(later.content).toContainEqual(pong)
 })
 
 test('once closed, a host wakes and connects to nothing, even for a call already under way', async () => {
@@ -277,7 +324,7 @@ test('once closed, a host wakes and connects to nothing, even for a call already
   // A call is waiting on the pass starting Ada's computer when the host
   // closes. Its connection then fails, so it would try a restart.
   engine.state.reachable = [false]
-  const starting = holding('start 1')
+  const starting = holding('start desktop-1')
   const call = host.call(ada, 'ping', {})
   await starting.started
   const closed = host.close()
@@ -285,6 +332,6 @@ test('once closed, a host wakes and connects to nothing, even for a call already
   await closed
 
   expect(JSON.stringify(await call)).toMatch(/couldn't start.*closed/)
-  expect(engine.state.log).toEqual(['start 1'])
+  expect(engine.state.log).toEqual(['start desktop-1'])
   expect(engine.state.connections).toBe(1)
 })

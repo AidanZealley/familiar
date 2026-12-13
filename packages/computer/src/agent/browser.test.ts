@@ -11,9 +11,9 @@ import { chromium, type BrowserContext } from 'playwright'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { CONTROL_TOOL, SIGN_IN_TOOL } from '../tools.ts'
 import { activity } from './activity.ts'
+import { browserServer } from './browser-server.ts'
 import { openBrowser } from './browser.ts'
-import { computerControl } from './control.ts'
-import { computerServer } from './server.ts'
+import { agentControl } from './control.ts'
 
 // The browser tools over the agent's server, on a real Chromium and a fake
 // site whose login form has a "show password" button.
@@ -79,12 +79,10 @@ async function agent() {
     launch.mockRestore()
   })
   const [agentSide, hostSide] = InMemoryTransport.createLinkedPair()
-  await computerServer(
+  await browserServer(
     browser,
-    tmpdir(),
     activity(undefined, () => {}),
-    computerControl(),
-    { done: Promise.resolve(), takeNote: () => undefined },
+    agentControl('browser'),
   ).connect(agentSide)
   const client = new Client({ name: 'test', version: '1.0.0' })
   await client.connect(hostSide)
@@ -143,6 +141,10 @@ async function expectHidden({ call }: Awaited<ReturnType<typeof agent>>) {
     ['browser_screenshot', {}],
     ['browser_click', { ref: 'e5' }],
     ['browser_type', { ref: 'e5', text: 'x' }],
+    ['browser_type', { text: 'x' }],
+    ['browser_key', { keys: 'Tab' }],
+    ['browser_click_at', { x: 5, y: 5 }],
+    ['browser_scroll', { direction: 'down' }],
   ] as const) {
     expect(await call(name, args)).toMatch(/hidden from you/)
   }

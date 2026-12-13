@@ -1,5 +1,5 @@
 import type { CallToolResult, Client } from '@modelcontextprotocol/client'
-import type { ComputerDetail } from '../host.ts'
+import type { ComputerDetail, Usage } from '../host.ts'
 import { INFO_TOOL, type ComputerInfo } from '../tools.ts'
 import { docker, HOME } from './resources.ts'
 
@@ -46,27 +46,66 @@ export const inspectContainers = async (names: string[]) =>
       ) as Inspected[])
     : []
 
-/** When a container last started, or while stopped, when it stopped. */
-export const sinceOf = ({ State }: Inspected) =>
-  timeOf(State.Running ? State.StartedAt : State.FinishedAt)
+/**
+ * When a computer, of the containers of its parts, last started, or if all
+ * are stopped, when it stopped.
+ */
+export const sinceOf = (parts: Inspected[]) => {
+  const running = parts.filter(({ State }) => State.Running)
+  return running.length
+    ? running
+        .flatMap(({ State }) => timeOf(State.StartedAt) ?? [])
+        .sort()
+        .at(0)
+    : parts
+        .flatMap(({ State }) => timeOf(State.FinishedAt) ?? [])
+        .sort()
+        .at(-1)
+}
+
+/** Amounts in use together, their limit only if each has one. */
+const sum = (usages: Usage[]): Usage | undefined =>
+  usages.length
+    ? {
+        used: usages.reduce((total, { used }) => total + used, 0),
+        limit: usages.every(({ limit }) => limit)
+          ? usages.reduce((total, { limit }) => total + limit!, 0)
+          : undefined,
+      }
+    : undefined
 
 /**
- * What Docker can tell of a computer's container, all read at once: about
- * a second, as `docker stats` samples its CPU. A stopped one is only
- * inspected, which never starts it. Anything Docker can't answer is left out.
+ * What Docker can tell of a computer, from the containers of its parts
+ * together, all read at once: about a second, as `docker stats` samples its
+ * CPU. A stopped one is only inspected, which never starts it. Anything
+ * Docker can't answer is left out.
  */
 export async function dockerDetail(
-  name: string,
+  names: string[],
 ): Promise<Omit<ComputerDetail, 'status' | 'doing' | 'lastUsed'>> {
-  const [container] = await inspectContainers([name])
-  if (!container) {
-    return {}
+  const parts = await inspectContainers(names)
+  const used = await Promise.all(
+    parts.filter(({ State }) => State.Running).map(usageOf),
+  )
+  const all = <T>(values: (T | undefined)[]) =>
+    values.filter((value) => value !== undefined)
+  const programs = all(used.map(({ programs }) => programs)).flat()
+  return {
+    since: sinceOf(parts),
+    cpu: sum(all(used.map(({ cpu }) => cpu))),
+    processes: sum(all(used.map(({ processes }) => processes))),
+    memory: sum(all(used.map(({ memory }) => memory))),
+    disk: sum(all(used.map(({ disk }) => disk))),
+    programs: programs.length
+      ? programs.sort((a, b) => b.memory - a.memory).slice(0, PROGRAMS_MAX)
+      : undefined,
   }
+}
+
+/** What one running container uses, and the programs in it. */
+async function usageOf(container: Inspected) {
+  const name = container.Name.slice(1)
   const limits = container.HostConfig
-  const since = sinceOf(container)
-  if (!container.State.Running) {
-    return { since }
-  }
   const optional = <T>(read: Promise<T>) => read.catch(() => undefined)
   const [stats, top, disk] = await Promise.all([
     optional(
@@ -96,25 +135,26 @@ export async function dockerDetail(
   const memory = stats && bytesOf(stats.MemUsage.split('/')[0]!)
   const diskUsed = disk ? Number.parseInt(disk, 10) : Number.NaN
   return {
-    since,
-    ...(stats && {
-      cpu: { used: Number.parseFloat(stats.CPUPerc) / 100, limit: cpus },
-      processes: {
-        used: Number(stats.PIDs),
-        limit: limits.PidsLimit || undefined,
-      },
-    }),
-    ...(memory !== undefined && {
-      memory: { used: memory, limit: limits.Memory || undefined },
-    }),
-    ...(Number.isFinite(diskUsed) && { disk: { used: diskUsed } }),
-    ...(top && { programs: programsOf(top) }),
+    cpu: stats && {
+      used: Number.parseFloat(stats.CPUPerc) / 100,
+      limit: cpus,
+    },
+    processes: stats && {
+      used: Number(stats.PIDs),
+      limit: limits.PidsLimit || undefined,
+    },
+    memory:
+      memory === undefined
+        ? undefined
+        : { used: memory, limit: limits.Memory || undefined },
+    disk: Number.isFinite(diskUsed) ? { used: diskUsed } : undefined,
+    programs: top ? programsOf(top) : undefined,
   }
 }
 
 /**
- * `docker top`'s `pid,rss,args` rows as programs, the most memory first
- * (ps's CPU is an average over each process's life, not what it uses now).
+ * `docker top`'s `pid,rss,args` rows as programs (ps's CPU is an average
+ * over each process's life, not what it uses now).
  */
 function programsOf(top: string) {
   return top
@@ -134,14 +174,11 @@ function programsOf(top: string) {
           ]
         : []
     })
-    .sort((a, b) => b.memory - a.memory)
-    .slice(0, PROGRAMS_MAX)
 }
 
 /**
- * What a computer's agent tells of it (what it's doing, its tabs and
- * system), only over a connection the host already has: a look never wakes
- * a computer, and the agent doesn't count it as use. An agent too old to
+ * What a part's agent tells of it, only over a connection the host already
+ * has: a look never wakes it, and the agent doesn't count it as use. An agent too old to
  * have the tool, or not answering, tells nothing.
  */
 export async function agentInfo(

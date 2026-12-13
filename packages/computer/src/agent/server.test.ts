@@ -21,22 +21,16 @@ import {
   PERSON_USED,
 } from '../tools.ts'
 import { activity } from './activity.ts'
-import { computerControl } from './control.ts'
-import type { Browser } from './browser.ts'
-import { computerServer } from './server.ts'
+import { agentControl } from './control.ts'
+import { desktopServer } from './desktop-server.ts'
 
 test('the agent sleeps once idle, never during a call or for a look, then runs nothing', async () => {
   let slept = false
-  const browser = {
-    tabs: async () => [],
-  } as unknown as Browser
   const [agentSide, hostSide] = InMemoryTransport.createLinkedPair()
-  await computerServer(
-    browser,
+  await desktopServer(
     '/',
     activity(200, () => (slept = true)),
-    computerControl(),
-    { done: Promise.resolve(), takeNote: () => undefined },
+    agentControl('computer'),
   ).connect(agentSide)
   const client = new Client({ name: 'test', version: '1.0.0' })
   await client.connect(hostSide)
@@ -67,16 +61,11 @@ test('the agent sleeps once idle, never during a call or for a look, then runs n
 test('a person holds control as long as their call: actions wait and never run, and the Familiar is told', async () => {
   let slept = false
   const home = mkdtempSync(join(tmpdir(), 'familiar-control-'))
-  const browser = {
-    tabs: async () => [],
-  } as unknown as Browser
   const [agentSide, hostSide] = InMemoryTransport.createLinkedPair()
-  await computerServer(
-    browser,
+  await desktopServer(
     home,
     activity(200, () => (slept = true)),
-    computerControl(),
-    { done: Promise.resolve(), takeNote: () => undefined },
+    agentControl('computer'),
   ).connect(agentSide)
   const client = new Client({ name: 'test', version: '1.0.0' })
   await client.connect(hostSide)
@@ -146,7 +135,7 @@ test('a person holds control as long as their call: actions wait and never run, 
 })
 
 test('a take-over waits for calls on the display already running, and no action starts meanwhile', async () => {
-  const control = computerControl()
+  const control = agentControl('computer')
   const never = new AbortController().signal
   let finish!: (value: string) => void
   // A look counts too: a browser read may be starting the browser.
@@ -181,7 +170,7 @@ test('a take-over waits for calls on the display already running, and no action 
 })
 
 test('calls on the display run one at a time, and a take-over or a stop lets none queued start', async () => {
-  const control = computerControl()
+  const control = agentControl('computer')
   const never = new AbortController().signal
   const ran: string[] = []
   const running = new Map<string, () => void>()
@@ -229,12 +218,10 @@ test('the agent exports only regular files, never waiting on a pipe, and nothing
   writeFileSync(join(home, 'part'), 'G28')
   execFileSync('mkfifo', [join(home, 'pipe')])
   const [agentSide, hostSide] = InMemoryTransport.createLinkedPair()
-  await computerServer(
-    {} as Browser,
+  await desktopServer(
     home,
     activity(undefined, () => {}),
-    computerControl(),
-    { done: Promise.resolve(), takeNote: () => undefined },
+    agentControl('computer'),
   ).connect(agentSide)
   const client = new Client({ name: 'test', version: '1.0.0' })
   await client.connect(hostSide)
@@ -255,12 +242,10 @@ test('the agent exports only regular files, never waiting on a pipe, and nothing
 test('an import is named only once complete, and replaces nothing', async () => {
   const home = mkdtempSync(join(tmpdir(), 'familiar-import-'))
   const [agentSide, hostSide] = InMemoryTransport.createLinkedPair()
-  await computerServer(
-    {} as Browser,
+  await desktopServer(
     home,
     activity(undefined, () => {}),
-    computerControl(),
-    { done: Promise.resolve(), takeNote: () => undefined },
+    agentControl('computer'),
   ).connect(agentSide)
   const client = new Client({ name: 'test', version: '1.0.0' })
   await client.connect(hostSide)

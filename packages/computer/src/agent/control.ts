@@ -1,14 +1,7 @@
-import type { ComputerCall } from '../host.ts'
+import type { ComputerCall, ComputerControl } from '../host.ts'
 
 /**
- * Who has the computer: the Familiar, a person (who took it over, or is
- * taking it), or the Familiar again but not yet told (the person handed it
- * back). Only this module changes it.
- */
-export type Control = 'familiar' | 'person' | 'returned'
-
-/**
- * What a Familiar's call does to the computer: whether it only looks,
+ * What a Familiar's call does: whether it only looks,
  * whether it uses the display, so runs alone there, and whether it's
  * `private`, so even a look waits while a person has control, as every
  * browser tool does: they may be typing a password.
@@ -19,14 +12,6 @@ export type CallKind = { reads: boolean; display: boolean; private: boolean }
 export type Outcome<T> =
   { ran: true; value: T; note?: string } | { ran: false; note: string }
 
-const USING =
-  'A person has taken over your computer and is using it now, so the screen may change under you.'
-const WAITED =
-  "A person took over your computer while this waited, so it didn't run. Look at the screen again before acting."
-const USED =
-  'A person used your computer since your last call, so the screen may have changed.'
-const USED_NOT_RUN = `${USED} This didn't run: look again before acting.`
-
 /** Settles when `signal` aborts. */
 const aborted = (signal: AbortSignal) =>
   new Promise<void>((resolve) =>
@@ -36,7 +21,7 @@ const aborted = (signal: AbortSignal) =>
   )
 
 /**
- * The agent's `Control`, the one place it changes, and the one place that
+ * Who has the agent's part, the one place it changes, and the one place that
  * admits the Familiar's calls, deciding as each is about to run, not as it's
  * asked for. Calls on the display run one at a time, in the order they came.
  *
@@ -48,8 +33,12 @@ const aborted = (signal: AbortSignal) =>
  * The first call after the hand back carries a note, so a take-over between
  * calls is reported too.
  */
-export function computerControl() {
-  let state: Control = 'familiar'
+export function agentControl(thing: 'computer' | 'browser') {
+  const using = `A person has taken over your ${thing} and is using it now, so the screen may change under you.`
+  const used = `A person used your ${thing} since your last call, so the screen may have changed.`
+  const waited = `A person took over your ${thing} while this waited, so it didn't run. Look at the screen again before acting.`
+
+  let state: ComputerControl = 'familiar'
   /** How many times a person has handed back. */
   let handBacks = 0
   /** Settles when the person hands back. */
@@ -61,7 +50,7 @@ export function computerControl() {
 
   return {
     /**
-     * Gives a person the computer until `signal` aborts, calling `onHeld`
+     * Gives a person control until `signal` aborts, calling `onHeld`
      * once they have it, or answers why not: someone else has it.
      */
     hold: async (
@@ -69,7 +58,7 @@ export function computerControl() {
       onHeld: () => void,
     ): Promise<string | undefined> => {
       if (state === 'person') {
-        return 'Someone else is using this computer.'
+        return `Someone else is using this ${thing}.`
       }
       if (signal.aborted) {
         return undefined
@@ -122,16 +111,19 @@ export function computerControl() {
       }
       // Admitted: nothing below waits before `act` starts, so a take-over
       // either came first and stopped it, or waits for it.
-      let note = state === 'person' ? USING : undefined
+      let note = state === 'person' ? using : undefined
       const returned = state === 'returned'
       if (returned) {
         state = 'familiar'
-        note = USED
+        note = used
       }
       if (!kind.reads && (returned || handBacks !== asked)) {
         return {
           ran: false,
-          note: handBacks === asked ? USED_NOT_RUN : WAITED,
+          note:
+            handBacks === asked
+              ? `${used} This didn't run: look again before acting.`
+              : waited,
         }
       }
       const result = act()
@@ -150,4 +142,4 @@ export function computerControl() {
   }
 }
 
-export type ComputerControl = ReturnType<typeof computerControl>
+export type AgentControl = ReturnType<typeof agentControl>

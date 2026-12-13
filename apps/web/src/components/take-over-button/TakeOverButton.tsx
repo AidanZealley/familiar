@@ -19,7 +19,7 @@ export const TakeOverButton = ({
   const control = useComputerControl(familiar.id)
   const { data: status } = useQuery(computerQuery(familiar.id))
   const { data: detail } = useQuery(computerDetailQuery(familiar.id))
-  const elsewhere = control === 'off' && detail?.control === 'person'
+  const elsewhere = control === 'off' && detail?.control?.desktop === 'person'
   const usable = status?.state === 'running' || status?.state === 'asleep'
   const label =
     control === 'held'

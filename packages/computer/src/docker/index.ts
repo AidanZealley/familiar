@@ -7,9 +7,16 @@ import type {
   ByteStream,
   ComputerDetail,
   ComputerHost,
+  ComputerPart,
   ComputerStatus,
 } from '../host.ts'
-import { ASLEEP, CONTROL_TOOL, PERSON_USED, PROGRESS_MS } from '../tools.ts'
+import {
+  ASLEEP,
+  CONTROL_TOOL,
+  partOf,
+  PERSON_USED,
+  PROGRESS_MS,
+} from '../tools.ts'
 import imageJson from '../../image.json' with { type: 'json' }
 import manifest from '../../package.json' with { type: 'json' }
 import { coalesce } from './coalesce.ts'
@@ -23,6 +30,7 @@ import {
 import {
   DOCKER_CWD,
   dockerResources,
+  PARTS,
   reasonOf,
   type Owned,
 } from './resources.ts'
@@ -83,7 +91,10 @@ const CONTROL_SILENCE_MS = 3 * PROGRESS_MS
 /** How a call found its computer, if it started it. */
 type Started = 'woke' | 'replaced'
 
-/** What the Familiar is told when its call started the computer. */
+/**
+ * What the Familiar is told when its call started its desktop. The browser's
+ * agent says itself when it has just started.
+ */
 const STARTED: Record<Started, string> = {
   woke: 'Your computer was asleep, so it has just started: its files are as they were, but programs that were running have stopped.',
   replaced:
@@ -103,14 +114,16 @@ const textOf = ({ content }: CallToolResult) =>
 
 /**
  * Familiars' computers as Docker containers on this machine's engine (or
- * `DOCKER_HOST`'s), one each, through the `docker` CLI. Each computer's
- * agent owns when it sleeps: it ends itself after `idleMs` without a call,
- * stopping its container, whose disk is a volume (see `dockerResources`).
+ * `DOCKER_HOST`'s), through the `docker` CLI: two each, its desktop and, as
+ * a sidecar the desktop can't reach, its browser. Each one's agent owns when
+ * it sleeps: it ends itself after `idleMs` without a call, stopping its
+ * container, whose disk is a volume (see `dockerResources`). Below, a part
+ * is named by its container, which says whose it is and which.
  *
  * Everything else this host changes in Docker, one `reconcile` pass does,
  * one pass at a time, making what's wanted true. What's wanted is two
  * values: `wanted`, the Familiars that should have computers, which only
- * `sync` sets, and `awake`, the computers calls are waiting to run, which
+ * `sync` sets, and `awake`, the parts calls are waiting to run, which
  * only `call` adds to. Nothing else makes, starts, stops or removes
  * anything, so no two changes ever cross. Until the first `sync`, who
  * should have a computer isn't known (not "nobody"), so the first pass
@@ -143,8 +156,8 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
   let wanted = new Promise<ReadonlySet<FamiliarId>>(
     (resolve) => (known = resolve),
   )
-  /** Each computer a call is waiting to run: whether to restart it. */
-  let awake = new Map<FamiliarId, boolean>()
+  /** Each part a call is waiting to run: whose, and whether to restart it. */
+  let awake = new Map<string, { familiar: FamiliarId; restart: boolean }>()
   /**
    * The host's lifetime, which only `close` ends. A pass after it changes
    * nothing, so no call, or retry of one, wakes or connects to a computer.
@@ -156,13 +169,14 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
 
   const maxNow = () =>
     typeof maxComputers === 'function' ? maxComputers() : maxComputers
-  /** Why this host can't make another computer, if it's full. */
-  const full = async () => {
+  /** Why this host can't give `familiar` a computer, if it's full without. */
+  const full = async (familiar: FamiliarId) => {
     const max = maxNow()
-    const count = (await resources.containers()).filter(
-      (owned) => owned.familiar !== undefined,
-    ).length
-    return count >= max
+    const having = new Set(
+      (await resources.containers()).flatMap((owned) => owned.familiar ?? []),
+    )
+    const count = having.size
+    return !having.has(familiar) && count >= max
       ? `This machine allows ${max} computer${max === 1 ? '' : 's'} at most, and Familiars have ${count}. Remove another Familiar's computer, or raise the limit.`
       : undefined
   }
@@ -172,20 +186,20 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
 
   /**
    * Makes what's wanted at its start true, once it's known. `answers`, for
-   * each computer a call waits on: how it started it, if it did, or why it
+   * each part a call waits on: how it started it, if it did, or why it
    * can't run. `failed`: what Docker failed to do, if anything.
    */
   const pass = async () => {
     const wantedNow = wanted
     const waiting = awake
     awake = new Map()
-    const answers = new Map<FamiliarId, { started?: Started } | string>()
+    const answers = new Map<string, { started?: Started } | string>()
     // Before the first sync, the list it will give: never "nobody". Once
     // the host has closed, nothing.
     const want = await Promise.race([wantedNow, closing])
     if (!want || life.signal.aborted) {
-      for (const familiar of waiting.keys()) {
-        answers.set(familiar, 'This computer host has closed.')
+      for (const name of waiting.keys()) {
+        answers.set(name, 'This computer host has closed.')
       }
       return { answers, failed: undefined }
     }
@@ -193,41 +207,42 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
     let failed: unknown
 
     /**
-     * Makes `familiar`'s computer if it's missing and, if a call waits on it
+     * Makes `familiar`'s `part` if it's missing and, if a call waits on it
      * (`restart` is set), runs it. One from an earlier image is made again,
      * on the same disk, as it wakes.
      */
-    const converge = async (familiar: FamiliarId, restart?: boolean) => {
-      if (!want.has(familiar)) {
-        return "This Familiar's computer is turned off."
-      }
-      if (!ready) {
-        return "This Familiar's computer is still being set up."
-      }
-      let found: Owned | undefined = (await resources.containers(familiar))[0]
+    const converge = async (
+      familiar: FamiliarId,
+      part: ComputerPart,
+      restart?: boolean,
+    ) => {
+      const name = resources.container(familiar, part)
+      let found: Owned | undefined = (
+        await resources.containers(familiar)
+      ).find((owned) => owned.part === part)
       const outdated =
         restart !== undefined &&
         found &&
         !found.running &&
-        (await resources.outdated(familiar))
+        (await resources.outdated(name))
       if (outdated) {
-        await resources.remove('container', found.name)
+        await resources.remove('container', name)
         found = undefined
       }
       if (!found) {
-        const reason = await full()
+        const reason = await full(familiar)
         if (reason) {
           return reason
         }
-        await resources.createComputer(familiar)
+        await resources.createPart(familiar, part)
       }
       if (restart === undefined || (found?.running && !restart)) {
         return {}
       }
       if (found?.running) {
-        await resources.stop(familiar)
+        await resources.stop(name)
       }
-      await resources.start(familiar)
+      await resources.start(name)
       if (outdated) {
         void image.removeOld()
       }
@@ -250,19 +265,31 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
         await resources.remakeProxy()
         proxyMade = true
       }
-      for (const familiar of new Set([...want, ...waiting.keys()])) {
-        const answer = await converge(familiar, waiting.get(familiar)).catch(
-          (error: unknown) => {
+      for (const [name, { familiar }] of waiting) {
+        if (!want.has(familiar)) {
+          answers.set(name, "This Familiar's computer is turned off.")
+        } else if (!ready) {
+          answers.set(name, "This Familiar's computer is still being set up.")
+        }
+      }
+      for (const familiar of ready ? want : []) {
+        for (const part of PARTS) {
+          const name = resources.container(familiar, part)
+          const answer = await converge(
+            familiar,
+            part,
+            waiting.get(name)?.restart,
+          ).catch((error: unknown) => {
             failed ??= error
             return reasonOf(error)
-          },
-        )
-        answers.set(familiar, answer)
+          })
+          answers.set(name, answer)
+        }
       }
     } catch (error) {
       failed = error
-      for (const familiar of waiting.keys()) {
-        answers.set(familiar, reasonOf(error))
+      for (const name of waiting.keys()) {
+        answers.set(name, reasonOf(error))
       }
     }
     return { answers, failed }
@@ -277,10 +304,13 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
     }
   }
 
-  /** Waits for the pass that runs the computer: how it started it, if it did. */
-  const wake = async (familiar: FamiliarId, restart: boolean) => {
-    awake.set(familiar, restart || (awake.get(familiar) ?? false))
-    const answer = (await reconcile()).answers.get(familiar)!
+  /** Waits for the pass that runs the part: how it started it, if it did. */
+  const wake = async (familiar: FamiliarId, name: string, restart: boolean) => {
+    awake.set(name, {
+      familiar,
+      restart: restart || (awake.get(name)?.restart ?? false),
+    })
+    const answer = (await reconcile()).answers.get(name)!
     if (typeof answer === 'string') {
       throw new Error(answer)
     }
@@ -293,36 +323,35 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
     gone: Promise<void>
   }
   /**
-   * Each awake computer's connection, shared by every call so a computer is
-   * woken or restarted once for all of them. Only an entry's own end
+   * Each awake part's connection, shared by every call so it's woken or restarted once for all of them. Only an entry's own end
    * removes it: failing to connect, before its awaiters hear why, or its
    * exec ending, before its `gone` settles.
    */
-  const clients = new Map<FamiliarId, Promise<Connection>>()
-  const open = (familiar: FamiliarId, restart: boolean) => {
-    const connection = wake(familiar, restart).then(async (started) => {
-      const { client, closed } = await connect(familiar)
+  const clients = new Map<string, Promise<Connection>>()
+  const open = (familiar: FamiliarId, name: string, restart: boolean) => {
+    const connection = wake(familiar, name, restart).then(async (started) => {
+      const { client, closed } = await connect(name)
       return {
         client,
         started,
-        gone: closed.then(() => void clients.delete(familiar)),
+        gone: closed.then(() => void clients.delete(name)),
       }
     })
     const entry = connection.catch((error: unknown) => {
-      clients.delete(familiar)
+      clients.delete(name)
       throw error
     })
-    clients.set(familiar, entry)
+    clients.set(name, entry)
     return entry
   }
-  const connect = async (familiar: FamiliarId) => {
+  const connect = async (name: string) => {
     const client = new Client({ name: 'familiar', version: '1.0.0' })
     const closed = new Promise<void>((resolve) => (client.onclose = resolve))
     try {
       await client.connect(
         new StdioClientTransport({
           command: 'docker',
-          args: resources.agentCommand(familiar),
+          args: resources.agentCommand(name),
           env: process.env as Record<string, string>,
           cwd: DOCKER_CWD,
         }),
@@ -333,9 +362,11 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
     }
     return { client, closed }
   }
-  /** The client for looking at `familiar`'s computer, if it's connected. */
-  const looking = (familiar: FamiliarId) =>
-    clients.get(familiar)?.then(({ client }) => client)
+  /** The client for looking at a part, if it's connected. */
+  const looking = (familiar: FamiliarId, part: ComputerPart) =>
+    clients
+      .get(resources.container(familiar, part))
+      ?.then(({ client }) => client)
 
   type CallOptions = {
     signal?: AbortSignal
@@ -352,6 +383,7 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
    */
   const attempt = async (
     familiar: FamiliarId,
+    part: ComputerPart,
     restart: boolean,
     tool: string,
     args: Record<string, unknown>,
@@ -359,8 +391,9 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
   ): Promise<
     { result: CallToolResult; started?: Started } | { retry: string }
   > => {
-    const cached = clients.get(familiar)
-    const connected = await (cached ?? open(familiar, restart)).then(
+    const name = resources.container(familiar, part)
+    const cached = clients.get(name)
+    const connected = await (cached ?? open(familiar, name, restart)).then(
       (connection) => ({ connection }),
       (error: unknown) => ({ retry: reasonOf(error) }),
     )
@@ -381,11 +414,12 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
   }
 
   /**
-   * Runs `tool` on the familiar's computer, making or waking it first, or
+   * Runs `tool` on the familiar's `part`, making or waking it first, or
    * answers why it couldn't, having run nothing.
    */
   const run = async (
     familiar: FamiliarId,
+    part: ComputerPart,
     tool: string,
     args: Record<string, unknown>,
     options: CallOptions,
@@ -406,18 +440,45 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
       }
     }
     // Once more on a restarted computer, unless another call connected.
-    const first = await attempt(familiar, false, tool, args, options)
+    const first = await attempt(familiar, part, false, tool, args, options)
     const answer =
       'retry' in first
-        ? await attempt(familiar, true, tool, args, options)
+        ? await attempt(familiar, part, true, tool, args, options)
         : first
     return 'retry' in answer
       ? {
           failed: failed(
-            `Your computer couldn't start, so nothing ran: ${answer.retry}`,
+            `Your ${part === 'browser' ? 'browser' : 'computer'} couldn't start, so nothing ran: ${answer.retry}`,
           ),
         }
       : answer
+  }
+
+  /** What the agents of `familiar`'s running `parts` tell of it, together. */
+  const partsInfo = async (
+    familiar: FamiliarId,
+    parts: ComputerPart[],
+  ): Promise<ComputerDetail> => {
+    const told = await Promise.all(
+      parts.map(async (part) => ({
+        part,
+        info: await agentInfo(looking(familiar, part)),
+      })),
+    )
+    const doing = told.flatMap(({ info }) => info.doing ?? [])
+    return {
+      ...Object.assign({}, ...told.map(({ info }) => info)),
+      doing: doing.length ? doing : undefined,
+      lastUsed: doing.length
+        ? undefined
+        : told
+            .flatMap(({ info }) => info.lastUsed ?? [])
+            .sort()
+            .at(-1),
+      control: Object.fromEntries(
+        told.map(({ part, info }) => [part, info.control]),
+      ),
+    }
   }
 
   const status = async (familiar: FamiliarId): Promise<ComputerStatus> => {
@@ -426,11 +487,17 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
       return state
     }
     try {
-      const [found] = await resources.containers(familiar)
-      if (found) {
-        return { state: found.running ? 'running' : 'asleep' }
+      const found = await resources.containers(familiar)
+      const awake = PARTS.filter((part) =>
+        found.some((owned) => owned.part === part && owned.running),
+      )
+      if (awake.length) {
+        return { state: 'running', awake }
       }
-      const reason = await full()
+      if (found.length) {
+        return { state: 'asleep' }
+      }
+      const reason = await full(familiar)
       return reason ? { state: 'unavailable', reason } : { state: 'none' }
     } catch (error) {
       return { state: 'unavailable', reason: reasonOf(error) }
@@ -440,7 +507,8 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
   return {
     call: async (familiar, tool, args, signal, onWait) => {
       let waiting = false
-      const answer = await run(familiar, tool, args, {
+      const part = partOf(tool)
+      const answer = await run(familiar, part, tool, args, {
         signal,
         timeout: CALL_MAX_MS,
         // Only a call waiting for a person to hand back gets progress.
@@ -458,13 +526,14 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
       // A person who used the computer meanwhile is news enough, unless it
       // was replaced: what changed in it is news to them too.
       const told =
-        started === 'replaced' ||
-        (started === 'woke' && !result._meta?.[PERSON_USED])
+        part === 'desktop' &&
+        (started === 'replaced' ||
+          (started === 'woke' && !result._meta?.[PERSON_USED]))
       return told
         ? {
             ...result,
             content: [
-              { type: 'text', text: STARTED[started] },
+              { type: 'text', text: STARTED[started!] },
               ...result.content,
             ],
           }
@@ -480,6 +549,7 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
       )
       const call = run(
         familiar,
+        'desktop',
         CONTROL_TOOL,
         {},
         {
@@ -505,11 +575,14 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
       // the exec also ends by itself when the computer stops, since Docker
       // ends an exec with its container.
       const watching = AbortSignal.any([signal, life.signal])
-      const [found] = await resources.containers(familiar, watching)
+      const name = resources.container(familiar, 'desktop')
+      const found = (await resources.containers(familiar, watching)).find(
+        (owned) => owned.name === name,
+      )
       if (!found?.running || watching.aborted) {
         return undefined
       }
-      const exec = spawn('docker', resources.screenCommand(familiar), {
+      const exec = spawn('docker', resources.screenCommand(name), {
         cwd: DOCKER_CWD,
         stdio: ['pipe', 'pipe', 'ignore'],
         signal: watching,
@@ -528,9 +601,11 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
       const list = new Set(familiars)
       wanted = Promise.resolve(list)
       known(list)
+      // Read first: the image may arrive during the pass, too late for it.
+      const ready = image.state.state === 'ready'
       await checkedPass()
       // Computers are made once their image is here.
-      if (familiars.length && image.state.state !== 'ready') {
+      if (familiars.length && !ready) {
         await image.ready
         await checkedPass()
       }
@@ -543,11 +618,13 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
       if (current.state !== 'running' && current.state !== 'asleep') {
         return { status: current }
       }
+      const running = current.state === 'running' ? current.awake : []
       const [detail, info] = await Promise.all([
-        dockerDetail(resources.container(familiar)).catch(
-          (): ComputerDetail => ({}),
-        ),
-        current.state === 'running' ? agentInfo(looking(familiar)) : {},
+        resources
+          .containers(familiar)
+          .then((found) => dockerDetail(found.map(({ name }) => name)))
+          .catch((): ComputerDetail => ({})),
+        partsInfo(familiar, running),
       ])
       return { status: current, ...detail, ...info }
     },
@@ -555,27 +632,31 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
     summary: async () => {
       let owned, inspected
       try {
-        owned = (await resources.containers()).filter(
-          (container) => container.familiar !== undefined,
-        )
+        owned = await resources.containers()
         inspected = await inspectContainers(owned.map(({ name }) => name))
       } catch (error) {
         throw new Error(reasonOf(error), { cause: error })
       }
+      const familiars = new Set(owned.flatMap(({ familiar }) => familiar ?? []))
       return {
         max: maxNow(),
         computers: await Promise.all(
-          owned.map(async ({ name, familiar, running }) => {
-            const container = inspected.find(
-              (found) => found.Name === `/${name}`,
+          [...familiars].map(async (familiar) => {
+            const parts = owned.filter((part) => part.familiar === familiar)
+            const running = parts.flatMap((owned) =>
+              owned.running ? owned.part : [],
             )
-            const { doing, lastUsed } = running
-              ? await agentInfo(looking(familiar!))
-              : {}
+            const { doing, lastUsed } = await partsInfo(familiar, running)
             return {
-              familiar: familiar!,
-              state: running ? ('running' as const) : ('asleep' as const),
-              since: container && sinceOf(container),
+              familiar,
+              state: running.length
+                ? ('running' as const)
+                : ('asleep' as const),
+              since: sinceOf(
+                inspected.filter((found) =>
+                  parts.some(({ name }) => found.Name === `/${name}`),
+                ),
+              ),
               doing,
               lastUsed,
             }

@@ -73,13 +73,27 @@ export type ComputerHost = {
 }
 
 /**
- * A Familiar's computer: running, asleep (stopped, its disk kept), being set
+ * A Familiar's computer is two machines, each with its own screen, which
+ * sleep and wake apart: its desktop, with its shell and files, and its
+ * browser, which the desktop can't reach.
+ */
+export type ComputerPart = 'desktop' | 'browser'
+
+/**
+ * Who has a part: the Familiar, a person (who took it over, or is taking
+ * it), or the Familiar again but not yet told (the person handed it back).
+ */
+export type ComputerControl = 'familiar' | 'person' | 'returned'
+
+/**
+ * A Familiar's computer: running (with the parts that are), asleep (stopped, its disk kept), being set
  * up (its image downloading), none, or unavailable on this host and why,
  * such as Docker not being installed or the host having as many computers
  * as it allows.
  */
 export type ComputerStatus =
-  | { state: 'running' | 'asleep' | 'setting-up' | 'none' }
+  | { state: 'running'; awake: ComputerPart[] }
+  | { state: 'asleep' | 'setting-up' | 'none' }
   | { state: 'unavailable'; reason: string }
 
 /** Bytes both ways, such as a computer's screen. */
@@ -104,7 +118,8 @@ export type ComputerCall = { tool: string; target?: string; waiting?: true }
  * Times are ISO 8601.
  */
 export type ComputerDetail = {
-  control?: 'familiar' | 'person' | 'returned'
+  /** Who has each part that's running. */
+  control?: Partial<Record<ComputerPart, ComputerControl>>
   status?: ComputerStatus
   /** The calls running on it now, oldest first. */
   doing?: ComputerCall[]

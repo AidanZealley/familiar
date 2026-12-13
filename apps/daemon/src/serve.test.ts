@@ -362,7 +362,7 @@ test("a computer's screen streams over its socket, which owns it", async () => {
       throw new Error('Not here.')
     },
     sync: async () => {},
-    status: async () => ({ state: 'running' }),
+    status: async () => ({ state: 'running', awake: ['desktop'] }),
     inspect: async () => ({}),
     summary: async () => ({ computers: [] }),
     close: async () => {},
@@ -438,7 +438,7 @@ test("a person's control lasts as long as their socket", async () => {
     screen: async () => undefined,
     call: async () => ({ content: [] }),
     sync: async () => {},
-    status: async () => ({ state: 'running' }),
+    status: async () => ({ state: 'running', awake: ['desktop'] }),
     inspect: async () => ({}),
     summary: async () => ({ computers: [] }),
     close: async () => {},

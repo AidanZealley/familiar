@@ -17,7 +17,7 @@ export const ControlBanner = ({ familiar }: ControlBannerProps) => {
   const { data: detail } = useQuery({
     ...computerDetailQuery(familiar.id),
   })
-  const elsewhere = !held && detail?.control === 'person'
+  const elsewhere = !held && detail?.control?.desktop === 'person'
   if (!held && !elsewhere) {
     return null
   }

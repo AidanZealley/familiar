@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<!--
+  The browser's screen: its windows and a taskbar to switch between them,
+  with nothing to start anything else.
+-->
+<JWM>
+    <Tray x="0" y="-1" height="32" autohide="off">
+        <TaskList maxwidth="225"/>
+    </Tray>
+
+    <Include>/usr/share/familiar-desktop/style.jwmrc</Include>
+</JWM>

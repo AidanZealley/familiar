@@ -28,7 +28,7 @@ export const ComputerActivity = ({
     !controlling &&
     !unreachable &&
     status?.state === 'running' &&
-    detail?.control === 'person'
+    detail?.control?.desktop === 'person'
   // A failed poll keeps the last answer, which may be stale.
   const state = unreachable
     ? { label: 'Not connected', tone: 'off' as const }
