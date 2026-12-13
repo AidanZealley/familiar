@@ -6,7 +6,8 @@
 # socket the host reaches with `docker exec … socat`, and Xvnc on another
 # beside it. The same image runs the host's egress proxy (`/agent/proxy.js`),
 # which listens on a socket in /run/familiar-proxy, a volume shared with
-# every computer. Paths the agent and host rely on are in src/agent/layout.ts.
+# every computer, and logs to /var/log/familiar-proxy, a volume only it
+# mounts. Paths the agent and host rely on are in src/agent/layout.ts.
 #
 # scripts/image-key.ts stages this image's build context and names the image
 # by its hash: `pnpm image` builds it for this machine's platform, and CI
@@ -37,6 +38,7 @@ RUN cd /agent && npm install --omit=dev --no-audit --no-fund && rm -rf /root/.np
   && chmod 0440 /etc/sudoers.d/computer \
   && visudo -cf /etc/sudoers.d/computer \
   && install -d -o computer -g computer /run/familiar /run/familiar-proxy \
+    /var/log/familiar-proxy \
   && install -d -m 1777 /tmp/.X11-unix
 # The desktop's look (JWM's configs, Familiar's fonts, wallpaper, launcher
 # icon and terminal), and Chrome's policy: no incognito windows, as the

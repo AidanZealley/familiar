@@ -1,5 +1,9 @@
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
-import { expect, onTestFinished, test } from 'vitest'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, onTestFinished, test, vi } from 'vitest'
+import { proxyLog, type ProxyLogEntry } from './proxy-log.ts'
 import { publicOnly, startProxy } from './proxy.ts'
 
 /** Addresses of a Docker machine that has public ones. */
@@ -52,7 +56,12 @@ const send = (port: number, request: string) =>
 // One proxy serves every computer, so no request may bring it down.
 test('the proxy refuses requests it can’t use and keeps serving', async () => {
   const proxyPort = await freePort()
-  const proxy = startProxy({ listen: proxyPort, own })
+  const logged: ProxyLogEntry[] = []
+  const proxy = startProxy({
+    listen: proxyPort,
+    own,
+    log: (entry) => void logged.push(entry),
+  })
   onTestFinished(() => void proxy.close())
   const close = 'Host: x\r\nConnection: close\r\n\r\n'
   expect(await send(proxyPort, `GET http://[ HTTP/1.1\r\n${close}`)).toMatch(
@@ -70,4 +79,56 @@ test('the proxy refuses requests it can’t use and keeps serving', async () => 
   expect(
     await send(proxyPort, `CONNECT 203.0.113.7:443 HTTP/1.1\r\n${close}`),
   ).toMatch(/^HTTP\/1.1 403/)
+  // Only the web's ports, so no mail, SSH or other way out.
+  expect(
+    await send(proxyPort, `CONNECT 1.1.1.1:25 HTTP/1.1\r\n${close}`),
+  ).toMatch(/^HTTP\/1.1 403/)
+  // What was refused is on the record too, with why.
+  expect(logged.slice(-2)).toEqual([
+    { time: expect.any(String), event: 'open', host: '1.1.1.1', port: 25 },
+    {
+      time: expect.any(String),
+      event: 'close',
+      host: '1.1.1.1',
+      port: 25,
+      opened: logged.at(-2)!.time,
+      up: 0,
+      down: 0,
+      error: "25 isn't a web port.",
+    },
+  ])
+})
+
+test('a connection that can’t be logged is refused', async () => {
+  const proxyPort = await freePort()
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+  onTestFinished(() => errors.mockRestore())
+  const proxy = startProxy({
+    listen: proxyPort,
+    log: () => {
+      throw new Error('disk full')
+    },
+  })
+  onTestFinished(() => void proxy.close())
+  const close = 'Host: x\r\nConnection: close\r\n\r\n'
+  for (const request of ['CONNECT 1.1.1.1:443', 'GET http://1.1.1.1/']) {
+    expect(await send(proxyPort, `${request} HTTP/1.1\r\n${close}`)).toMatch(
+      /^HTTP\/1.1 403/,
+    )
+  }
+  expect(errors).toHaveBeenCalledTimes(2)
+})
+
+test('the log keeps 30 days', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'familiar-proxy-log-'))
+  onTestFinished(() => rmSync(dir, { recursive: true }))
+  for (const day of ['2026-11-13', '2026-11-14']) {
+    writeFileSync(join(dir, `${day}.jsonl`), '')
+  }
+  const time = '2026-12-13T12:00:00.000Z'
+  proxyLog(dir)({ time, event: 'open', host: 'example.com', port: 443 })
+  expect(readdirSync(dir).sort()).toEqual([
+    '2026-11-14.jsonl',
+    '2026-12-13.jsonl',
+  ])
 })

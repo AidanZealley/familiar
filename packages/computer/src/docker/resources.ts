@@ -10,6 +10,7 @@ import {
   PROXY_ENTRY,
   PROXY_PORT,
 } from '../agent/layout.ts'
+import { PROXY_LOG_DIR } from './proxy-log.ts'
 import { OWN_ADDRESSES, PROXY_SOCKET } from './proxy.ts'
 
 /**
@@ -98,7 +99,7 @@ const LIMITS: Record<ComputerPart, string[]> = {
 /**
  * What one host ID has on the Docker engine, and how each piece is made:
  * for each Familiar, a container and a home volume for each part of its
- * computer, and the shared proxy with its socket's volume. The browser's
+ * computer, and the shared proxy with its socket's and log's volumes. The browser's
  * home holds its profile, and no other container mounts it. Everything is named and labelled with the host ID, and
  * found only by its labels, never by name, so nothing another host or
  * person made is used or removed. It keeps no state: Docker is the record.
@@ -111,6 +112,8 @@ export function dockerResources(
   const proxy = `${prefix}-proxy`
   /** The volume that holds the proxy's socket. */
   const proxyDir = `${prefix}-proxy-socket`
+  /** The volume that holds the proxy's log, which only the proxy mounts. */
+  const proxyLogs = `${prefix}-proxy-log`
   const container = (familiar: FamiliarId, part: ComputerPart) =>
     `${prefix}-${familiar}${part === 'browser' ? '-browser' : ''}`
   /** This host's labels, and `familiar`'s, if given. */
@@ -190,12 +193,13 @@ export function dockerResources(
     volumes: () => list('volume'),
 
     /**
-     * Makes the proxy again, and its socket's volume if missing, so it runs
+     * Makes the proxy again, and its volumes if missing, so it runs
      * this host's image and knows this machine's current addresses (with
      * `DOCKER_HOST` on another machine, this one's, not the engine's).
      */
     remakeProxy: async () => {
       await ensureVolume(proxyDir)
+      await ensureVolume(proxyLogs)
       if ((await list('container')).some(({ name }) => name === proxy)) {
         await docker('rm', '--force', proxy)
       }
@@ -215,6 +219,8 @@ export function dockerResources(
         // socket, so nothing there can use it.
         '--volume',
         `${proxyDir}:${dirname(PROXY_SOCKET)}`,
+        '--volume',
+        `${proxyLogs}:${PROXY_LOG_DIR}`,
         '--env',
         `${OWN_ADDRESSES}=${own.join(',')}`,
         '--entrypoint',

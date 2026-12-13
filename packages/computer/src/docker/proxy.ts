@@ -2,6 +2,7 @@ import { lookup } from 'node:dns'
 import { createServer, request, type IncomingMessage } from 'node:http'
 import { BlockList, connect, isIP, Socket, type LookupFunction } from 'node:net'
 import type { Duplex } from 'node:stream'
+import type { ProxyLog } from './proxy-log.ts'
 
 /**
  * Where the proxy listens in its container, for HTTP and HTTPS (CONNECT) to
@@ -69,6 +70,9 @@ export function publicOnly(own: readonly string[] = []) {
   }
 }
 
+/** The only ports the proxy connects to: HTTP's and HTTPS's. */
+const WEB_PORTS = [80, 443]
+
 type Allows = ReturnType<typeof publicOnly>
 
 const notPublicError = (host: string) =>
@@ -110,18 +114,56 @@ function failed(error: Error) {
   return socket
 }
 
-/** A connection to `host:port`, only where `allows` says. */
+/** A connection to `host:port`, only a web port and where `allows` says. */
 function connectAllowed(host: string, port: number, allows: Allows) {
   const name = host.replace(/^\[|\]$/g, '')
-  // `connect` throws on a port it can't use.
-  if (!(port > 0 && port < 65536)) {
-    return failed(new Error(`${port} isn't a port.`))
+  if (!WEB_PORTS.includes(port)) {
+    return failed(new Error(`${port} isn't a web port.`))
   }
   // `connect` looks up names only, so an address is checked here.
   if (isIP(name) && !allows(name)) {
     return failed(notPublicError(host))
   }
   return connect({ host: name, port, lookup: checkedLookup(allows) })
+}
+
+/**
+ * `connectAllowed`, recorded in `log`. Without its `open` line it isn't
+ * made, so a computer can't go unseen by filling the disk.
+ */
+function connectLogged(
+  host: string,
+  port: number,
+  allows: Allows,
+  log: ProxyLog,
+) {
+  const opened = new Date().toISOString()
+  try {
+    log({ time: opened, event: 'open', host, port })
+  } catch (error) {
+    console.error("Can't write the log, so refusing connections:", error)
+    return failed(error as Error)
+  }
+  const socket = connectAllowed(host, port, allows)
+  let failure: string | undefined
+  socket.on('error', (error) => (failure = error.message))
+  socket.on('close', () => {
+    try {
+      log({
+        time: new Date().toISOString(),
+        event: 'close',
+        host,
+        port,
+        opened,
+        up: socket.bytesWritten,
+        down: socket.bytesRead,
+        error: failure,
+      })
+    } catch (error) {
+      console.error(`Can't log the end of a connection to ${host}:`, error)
+    }
+  })
+  return socket
 }
 
 const refuse = (socket: Duplex, status: string) =>
@@ -138,14 +180,17 @@ function join(from: Duplex, to: Socket) {
  * Docker computers' only way out, run beside them: an HTTP proxy (CONNECT
  * for HTTPS) listening on `listen`, a port or a Unix socket's path, to the
  * public internet only, never the Docker machine (its `own` addresses,
- * public ones included), the LAN or a tailnet.
+ * public ones included), the LAN or a tailnet, and only to web ports. Every
+ * connection is recorded in `log`.
  */
 export function startProxy({
   listen,
   own = [],
+  log,
 }: {
   listen: number | string
   own?: readonly string[]
+  log: ProxyLog
 }) {
   const allows = publicOnly(own)
   const proxy = createServer((incoming, outgoing) => {
@@ -161,7 +206,7 @@ export function startProxy({
         path: url.pathname + url.search,
         headers: withoutProxyHeaders(incoming),
         createConnection: () =>
-          connectAllowed(url.hostname, Number(url.port || 80), allows),
+          connectLogged(url.hostname, Number(url.port || 80), allows, log),
       },
       (response) => {
         const status = response.statusCode ?? 0
@@ -182,6 +227,8 @@ export function startProxy({
       }
       outgoing.end()
     })
+    // Ends one its computer gave up on, which also logs it.
+    outgoing.on('close', () => onward.destroy())
     incoming.pipe(onward)
   })
   proxy.on('connect', (incoming: IncomingMessage, socket: Duplex, head) => {
@@ -191,7 +238,12 @@ export function startProxy({
     if (!target?.port) {
       return refuse(socket, '400 Bad Request')
     }
-    const onward = connectAllowed(target.hostname, Number(target.port), allows)
+    const onward = connectLogged(
+      target.hostname,
+      Number(target.port),
+      allows,
+      log,
+    )
     onward.once('connect', () => {
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
       onward.write(head)

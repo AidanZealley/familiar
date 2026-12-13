@@ -24,6 +24,7 @@ import { expect, onTestFinished, test, vi } from 'vitest'
 import { chunks } from '../chunks.ts'
 import { computer } from '../index.ts'
 import { COMPUTER_IMAGE, dockerHost } from './index.ts'
+import type { ProxyLogEntry } from './proxy-log.ts'
 
 // Familiars' Docker computers end to end, on this machine's Docker with the
 // image built (`pnpm image`), or the one `COMPUTER_TEST_IMAGE` names.
@@ -359,6 +360,25 @@ test.skipIf(!hasImage)(
     expect(
       await run('curl -sS -o /dev/null -w "%{http_code}" https://example.com/'),
     ).toMatch(/^200/)
+    // The proxy recorded it, where the computer can't look.
+    const proxyLog = docker(
+      'exec',
+      `familiar-${hostId}-proxy`,
+      'sh',
+      '-c',
+      'cat /var/log/familiar-proxy/*.jsonl',
+    )
+      .split('\n')
+      .map((line) => JSON.parse(line) as ProxyLogEntry)
+    const fetched = proxyLog.findLast(
+      (entry) => entry.event === 'close' && entry.host === 'example.com',
+    )
+    expect(fetched).toMatchObject({ port: 443 })
+    expect(fetched).toHaveProperty('up', expect.any(Number))
+    expect((fetched as { down: number }).down).toBeGreaterThan(500)
+    expect(await run('ls -A /var/log/familiar-proxy')).toMatch(
+      /^\s*Exit code 0/,
+    )
     const listening = createServer((_, response) => response.end('reached'))
     listening.listen(0, '0.0.0.0')
     await once(listening, 'listening')
