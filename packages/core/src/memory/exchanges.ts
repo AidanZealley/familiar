@@ -61,6 +61,8 @@ export type Exchange = {
   at: number
   /** Author snapshot, or creator when this exchange was scheduled. */
   author?: Author
+  /** Whether a schedule's prompt started it, rather than someone's message. */
+  scheduled?: true
   /** The room it came from, if any. */
   room?: RoomId
   /** The input's text, then the replies. */
@@ -114,6 +116,7 @@ export function transcriptReader(familiar: FamiliarId) {
               : said.role === 'scheduled' && said.creator
                 ? { author: said.creator }
                 : {}),
+            ...(said.role === 'scheduled' && { scheduled: true }),
             ...(room !== undefined && { room }),
             text: inputText(said),
             input: inputText(said),

@@ -516,6 +516,35 @@ test("the decision model leaves out exchanges it judges won't help, past search'
   }
 })
 
+test('recall finds only a few scheduled runs, and nothing for a message with no words to search on', () => {
+  const index = createMemoryIndex(TEST_ZONE)
+  for (let i = 1; i <= 10; i++) {
+    const text =
+      i === 10 ? 'The dehumidifier is in the car.' : 'Check the dehumidifier.'
+    index.addExchange({
+      id: `x${i}`,
+      at: timeAt('2026-03-01 09:00') + i,
+      ...(i < 10 && { scheduled: true as const }),
+      text,
+      input: text,
+      last: (i * 2) as EntryId,
+    })
+  }
+  const view = { ...index, viewStart: () => 100 as EntryId } as MemoryView
+  const noteFor = (query: string) =>
+    recallNote(
+      view,
+      query,
+      timeAt('2026-03-10 09:00'),
+      { rooms: {} },
+      TEST_ZONE,
+    )
+  const note = noteFor('Is the dehumidifier on?')!
+  expect(note).toContain('the best 4 of 10 matches')
+  expect(note).toContain('x10,')
+  expect(noteFor('Can you?')).toBeNull()
+})
+
 test('when the decision model rates every exchange helpful, only the likeliest are kept', async () => {
   const index = createMemoryIndex(TEST_ZONE)
   for (let i = 1; i <= 30; i++) {
