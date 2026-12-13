@@ -1,9 +1,12 @@
 import type { FamiliarSummary } from '@familiar-ai/client'
+import type { ComputerPart } from '@familiar-ai/computer'
+import { useQueryClient } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
+import { computerDetailQuery, partSocketUrl } from './computers'
 
 /**
- * Whether this tab has a Familiar's computer: not, waking it and asking
+ * Whether this tab has a part of a Familiar's computer: not, waking it and asking
  * for it, or held, so what's typed and clicked on its screen reaches it.
  */
 export type ControlState = 'off' | 'taking' | 'held'
@@ -22,42 +25,36 @@ type Control = {
 }
 
 /**
- * Each Familiar's control socket in this tab, the one owner of whether the
- * tab has control: control lasts exactly as long as its socket. Every view
- * of the screen reads it.
+ * The control socket of each part of a Familiar's computer in this tab, the
+ * one owner of whether the tab has control: control lasts exactly as long as
+ * its socket. Every view of the screen reads it.
  */
-const controls = new Map<FamiliarSummary['id'], Control>()
+const controls = new Map<string, Control>()
+const keyOf = (familiar: FamiliarSummary['id'], part: ComputerPart) =>
+  `${familiar} ${part}`
 const listeners = new Set<() => void>()
 const changed = () => listeners.forEach((listener) => listener())
 
-const controlUrl = (familiar: FamiliarSummary['id']) => {
-  const url = new URL(
-    `/api/plugins/computer/familiars/${familiar}/control`,
-    window.location.href,
-  )
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-  return url.href
-}
-
 /**
- * Takes over `familiar`'s computer, waking it if it sleeps, until
- * `handBack`, the tab closing or the connection dropping. Says why in a
+ * Takes over a part of `familiar`'s computer, waking it if it sleeps, until
+ * it's handed back, the tab closes or the connection drops. Says why in a
  * toast if it's refused or ends by itself.
  */
-export function takeOver(familiar: FamiliarSummary) {
-  if (controls.has(familiar.id)) {
+export function takeOver(familiar: FamiliarSummary, part: ComputerPart) {
+  const key = keyOf(familiar.id, part)
+  if (controls.has(key)) {
     return
   }
-  const socket = new WebSocket(controlUrl(familiar.id))
+  const socket = new WebSocket(partSocketUrl(familiar.id, part, 'control'))
   let silence: ReturnType<typeof setTimeout> | undefined
   const control: Control = {
     state: 'taking',
     end: (why) => {
-      if (controls.get(familiar.id) !== control) {
+      if (controls.get(key) !== control) {
         return
       }
       clearTimeout(silence)
-      controls.delete(familiar.id)
+      controls.delete(key)
       changed()
       // A dead connection may take a while to close: it's over already.
       socket.close()
@@ -65,15 +62,15 @@ export function takeOver(familiar: FamiliarSummary) {
         return
       }
       if (control.state === 'taking') {
-        toast.error(`Couldn't take over ${familiar.name}'s computer.`, {
+        toast.error(`Couldn't take over ${familiar.name}'s ${part}.`, {
           description: why,
         })
       } else {
-        toast(`${familiar.name} has the computer back.`, { description: why })
+        toast(`${familiar.name} has the ${part} back.`, { description: why })
       }
     },
   }
-  controls.set(familiar.id, control)
+  controls.set(key, control)
   changed()
 
   const lost = 'The connection was lost.'
@@ -84,7 +81,7 @@ export function takeOver(familiar: FamiliarSummary) {
   heard()
   socket.addEventListener('message', ({ data }) => {
     // Nothing more once it's over, such as a `held` after cancelling.
-    if (controls.get(familiar.id) !== control) {
+    if (controls.get(key) !== control) {
       return
     }
     heard()
@@ -101,23 +98,35 @@ export function takeOver(familiar: FamiliarSummary) {
   )
 }
 
-/** Hands `familiar`'s computer back, if this tab has it or is taking it. */
-export function handBack(familiar: FamiliarSummary['id']) {
-  controls.get(familiar)?.end()
+/** Hands a part of a Familiar's computer back, if this tab has it or is taking it. */
+export function useHandBack() {
+  const queryClient = useQueryClient()
+  return async (familiar: FamiliarSummary['id'], part: ComputerPart) => {
+    controls.get(keyOf(familiar, part))?.end()
+    // What was last read says a person has it, which was this tab.
+    const { queryKey } = computerDetailQuery(familiar)
+    await queryClient.cancelQueries({ queryKey })
+    queryClient.setQueryData(
+      queryKey,
+      (read) =>
+        read && { ...read, control: { ...read.control, [part]: 'returned' } },
+    )
+  }
 }
 
 // Leaving the page hands back at once, rather than when the server notices.
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => {
-    for (const familiar of controls.keys()) {
-      handBack(familiar)
+    for (const control of controls.values()) {
+      control.end()
     }
   })
 }
 
-/** Whether this tab has `familiar`'s computer. */
+/** Whether this tab has the part of `familiar`'s computer. */
 export const useComputerControl = (
   familiar: FamiliarSummary['id'] | undefined,
+  part: ComputerPart,
 ) =>
   useSyncExternalStore(
     (listener) => {
@@ -125,5 +134,7 @@ export const useComputerControl = (
       return () => listeners.delete(listener)
     },
     (): ControlState =>
-      familiar === undefined ? 'off' : (controls.get(familiar)?.state ?? 'off'),
+      familiar === undefined
+        ? 'off'
+        : (controls.get(keyOf(familiar, part))?.state ?? 'off'),
   )

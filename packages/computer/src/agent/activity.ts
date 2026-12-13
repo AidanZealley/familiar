@@ -3,7 +3,7 @@ import { targetOf, type ComputerInfo } from '../tools.ts'
 
 /**
  * The agent's calls in flight, and when it sleeps: once `idleMs` pass with
- * none, it calls `sleep`, which ends the agent and so stops its computer.
+ * none, it calls `sleep`, which ends the agent and so stops its container.
  * From then on it runs nothing more. Without `idleMs` it never sleeps.
  */
 export function activity(idleMs: number | undefined, sleep: () => void) {

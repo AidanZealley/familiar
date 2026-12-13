@@ -13,9 +13,6 @@ const SETTLE_MS = 300
 const BUTTONS = { left: '1', middle: '2', right: '3' }
 const WHEEL = { up: '4', down: '5', left: '6', right: '7' }
 
-/** The latest action on the screen; each waits for the one before. */
-let acting: Promise<unknown> = Promise.resolve()
-
 /**
  * The display as the screen tools see and use it, through `maim` and
  * `xdotool` on `DISPLAY`, in display pixels from the top left.
@@ -23,19 +20,13 @@ let acting: Promise<unknown> = Promise.resolve()
 export const screen = {
   /**
    * Runs `input`, such as `screen.click`, waits for its effects to show,
-   * and gives a screenshot after. One action at a time: the next waits until
-   * this one's screenshot is taken, so two never mix their keys, pastes or
-   * pictures.
+   * and gives a screenshot after. `agentControl` runs one at a time, so
+   * two never mix their keys, pastes or pictures.
    */
-  act: (input: () => Promise<unknown>, signal: AbortSignal) => {
-    const run = async () => {
-      await input()
-      await wait(SETTLE_MS, undefined, { signal })
-      return screen.screenshot(signal)
-    }
-    const result = acting.then(run, run)
-    acting = result.catch(() => {})
-    return result
+  act: async (input: () => Promise<unknown>, signal: AbortSignal) => {
+    await input()
+    await wait(SETTLE_MS, undefined, { signal })
+    return screen.screenshot(signal)
   },
 
   /** The whole screen as a PNG. */
@@ -69,9 +60,8 @@ export const screen = {
    * put in the desktop's clipboard and primary selection (which Xvnc never
    * sends to a viewer), then pasted with shift+Insert, which browsers and
    * terminals both take. An app reads a paste when it gets to the key, so
-   * one paste per action, with the queue (`act`) holding the next action
-   * back until this one's screenshot, keeps pastes from replacing each
-   * other.
+   * one paste per action, with the next action held back until this
+   * one's screenshot, keeps pastes from replacing each other.
    */
   type: async (text: string, signal: AbortSignal) => {
     if (/^[\0-\x7f]*$/.test(text)) {

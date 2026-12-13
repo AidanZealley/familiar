@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ComputerScreen, type ScreenHandle } from '@/components/computer-screen'
 import { useComputerControl } from '@/lib/computer-control'
+import { useComputerView } from '@/lib/computer-view'
 import { ScreenControls } from './components/screen-controls'
 import type { ComputerPaneProps } from './types'
 
@@ -14,7 +15,8 @@ import type { ComputerPaneProps } from './types'
  * on a phone. A click on the watched screen points to Take over.
  */
 export const ComputerPane = ({ familiar }: ComputerPaneProps) => {
-  const controlling = useComputerControl(familiar.id) === 'held'
+  const { part, showPart } = useComputerView()
+  const controlling = useComputerControl(familiar.id, part) === 'held'
   const screen = useRef<ScreenHandle>(null)
   // Bumped by a click on the watched screen, to point to Take over.
   const [attention, setAttention] = useState(0)
@@ -36,6 +38,7 @@ export const ComputerPane = ({ familiar }: ComputerPaneProps) => {
         <ComputerScreen
           ref={screen}
           familiar={familiar}
+          part={part}
           size="large"
           // Above the chat, at most 40% of the window's height, so the chat
           // keeps room; beside it, as big as fits above the controls.
@@ -44,6 +47,8 @@ export const ComputerPane = ({ familiar }: ComputerPaneProps) => {
       </div>
       <ScreenControls
         familiar={familiar}
+        part={part}
+        onPartChange={showPart}
         controlling={controlling}
         sendKey={(...key) => screen.current?.sendKey(...key)}
         attention={attention}

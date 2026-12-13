@@ -1,0 +1,70 @@
+<?xml version="1.0"?>
+<!-- What the desktop's and the browser's screens share: Familiar's colours and fonts. -->
+<JWM>
+    <Desktops width="1" height="1">
+        <Background type="image">/usr/share/familiar-desktop/wallpaper.png</Background>
+    </Desktops>
+
+    <WindowStyle decorations="flat">
+        <Font>Geist-12</Font>
+        <Width>2</Width>
+        <Height>30</Height>
+        <Corner>5</Corner>
+        <Foreground>#daddec</Foreground>
+        <Background>#252739</Background>
+        <Outline>#4a4d63</Outline>
+        <Active>
+            <Foreground>#ffffff</Foreground>
+            <Background>#2f335f</Background>
+            <Outline>#7c86ff</Outline>
+        </Active>
+    </WindowStyle>
+    <TrayStyle decorations="flat">
+        <Font>Geist-12</Font>
+        <Background>#181a28</Background>
+        <Foreground>#f0f3ff</Foreground>
+    </TrayStyle>
+    <TrayButtonStyle>
+        <Font>JetBrains Mono-11</Font>
+        <Foreground>#dae0ff</Foreground>
+        <Background>#262a4a</Background>
+    </TrayButtonStyle>
+    <TaskListStyle list="all" group="false">
+        <Font>Geist-12</Font>
+        <Foreground>#dcdfef</Foreground>
+        <Background>#181a28</Background>
+        <Active>
+            <Foreground>#ffffff</Foreground>
+            <Background>#2f335f</Background>
+        </Active>
+    </TaskListStyle>
+    <MenuStyle decorations="flat">
+        <Font>Geist-12</Font>
+        <Foreground>#f0f3ff</Foreground>
+        <Background>#252739</Background>
+        <Active>
+            <Foreground>#ffffff</Foreground>
+            <Background>#372aac</Background>
+        </Active>
+    </MenuStyle>
+    <ClockStyle>
+        <Font>JetBrains Mono-11</Font>
+        <Foreground>#dcdfef</Foreground>
+    </ClockStyle>
+
+    <FocusModel>click</FocusModel>
+    <SnapMode distance="10">border</SnapMode>
+    <MoveMode>opaque</MoveMode>
+    <ResizeMode>opaque</ResizeMode>
+
+    <Key mask="A" key="Tab">nextstacked</Key>
+    <Key mask="A" key="F4">close</Key>
+    <Key mask="A" key="F2">window</Key>
+    <Key mask="A" key="F10">maximize</Key>
+    <Key key="Up">up</Key>
+    <Key key="Down">down</Key>
+    <Key key="Left">left</Key>
+    <Key key="Right">right</Key>
+    <Key key="Return">select</Key>
+    <Key key="Escape">escape</Key>
+</JWM>

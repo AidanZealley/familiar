@@ -3,6 +3,7 @@ import type {
   ComputerCall,
   ComputerLogin,
   ComputerDetail,
+  ComputerPart,
   ComputerStatus,
   ComputersSummary,
 } from '@familiar-ai/computer'
@@ -67,13 +68,23 @@ export const computerQuery = (familiar: FamiliarSummary['id']) =>
       query.state.data?.state === 'setting-up' ? 1000 : 5000,
   })
 
+/** What each part of a computer is called. */
+export const partNames: Record<ComputerPart, string> = {
+  desktop: 'Desktop',
+  browser: 'Browser',
+}
+
 /**
- * Where a Familiar's screen streams: a WebSocket of its display's VNC, for
- * noVNC, on this page's own origin.
+ * A WebSocket of a part of a Familiar's computer, on this page's own origin:
+ * its `screen`, as its display's VNC for noVNC, or `control` of it.
  */
-export const screenUrl = (familiar: FamiliarSummary['id']) => {
+export const partSocketUrl = (
+  familiar: FamiliarSummary['id'],
+  part: ComputerPart,
+  socket: 'screen' | 'control',
+) => {
   const url = new URL(
-    `/api/plugins/computer/familiars/${familiar}/screen`,
+    `/api/plugins/computer/familiars/${familiar}/${socket}?part=${part}`,
     window.location.href,
   )
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -152,7 +163,13 @@ const calls: Record<string, (target?: string) => string> = {
   browser_snapshot: () => 'Reading the page',
   browser_screenshot: () => 'Looking at the page',
   browser_click: () => 'Clicking on the page',
+  browser_click_at: () => 'Clicking on the page',
   browser_type: () => 'Typing on the page',
+  browser_key: (keys) => (keys ? `Pressing ${keys}` : 'Pressing keys'),
+  browser_scroll: () => 'Scrolling the page',
+  browser_sign_in: () => 'Signing in',
+  browser_upload: () => 'Uploading a file',
+  browser_download: () => 'Downloading a file',
   screen_screenshot: () => 'Looking at the screen',
   screen_click: () => 'Clicking on the screen',
   screen_type: () => 'Typing on the screen',
@@ -167,9 +184,9 @@ const calls: Record<string, (target?: string) => string> = {
 }
 
 /** What a call is doing, in words: `Opening example.com`. */
-export const describeCall = ({ tool, target, waiting }: ComputerCall) =>
+export const describeCall = ({ tool, target, waiting, part }: ComputerCall) =>
   waiting
-    ? 'Waiting for the computer to be handed back'
+    ? `Waiting for the ${part === 'browser' ? 'browser' : 'computer'} to be handed back`
     : (calls[tool]?.(target) ?? (target ? `${tool}: ${target}` : tool))
 
 /**

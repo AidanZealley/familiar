@@ -5,9 +5,10 @@ import {
   type FileStore,
   type PluginEnv,
 } from '@familiar-ai/core'
-import { Hono } from 'hono'
+import { Hono, type Context as HonoContext } from 'hono'
 import { z } from 'zod'
-import type { ComputerHost } from './host.ts'
+import type { ComputerHost, ComputerPart } from './host.ts'
+import { browserFileTools } from './browser-files.ts'
 import { callComputer } from './call.ts'
 import { exportTool, type ComputerExports } from './export-tool.ts'
 import { importTool } from './import-tool.ts'
@@ -25,6 +26,10 @@ import { annotationsOf, computerTools } from './tools.ts'
  * computer stopping: the server closes the socket with why.
  */
 export const CONTROL_PROTOCOL = { held: 'held', ping: 'ping' } as const
+/** Which part `GET /screen` and `GET /control` are for: `?part=browser`, or the desktop. */
+const partIn = (c: HonoContext): ComputerPart =>
+  c.req.query('part') === 'browser' ? 'browser' : 'desktop'
+
 const PING_MS = 5000
 const SILENT_MS = 15_000
 /** `text` as a WebSocket close reason, which is at most 123 bytes. */
@@ -63,7 +68,8 @@ export type ComputerOptions = {
  * WebSocket of its screen's VNC (RFB) bytes, for a viewer such as noVNC:
  * closed at once if the computer isn't running, and when it stops.
  * `GET /control` is a WebSocket a person holds to take the computer over:
- * see `CONTROL_PROTOCOL`.
+ * see `CONTROL_PROTOCOL`. Both are for its desktop, or with `?part=browser`
+ * its browser, which are watched and taken over apart.
  */
 export function computer({ host, exports, files }: ComputerOptions) {
   const logins = computerLogins()
@@ -91,6 +97,7 @@ export function computer({ host, exports, files }: ComputerOptions) {
             ),
         }),
       ),
+      ...browserFileTools(host),
       ...(exports ? [exportTool(host, exports)] : []),
       ...(files ? [importTool(host, files)] : []),
       ...loginTools(host, logins),
@@ -117,6 +124,7 @@ export function computer({ host, exports, files }: ComputerOptions) {
         '/screen',
         upgradeWebSocket((c) => {
           const id = c.get('familiar')
+          const part = partIn(c)
           // The socket owns the stream: it ends when the socket closes.
           const viewer = new AbortController()
           let writer:
@@ -125,7 +133,7 @@ export function computer({ host, exports, files }: ComputerOptions) {
             onOpen: async (_event, ws) => {
               // Not running, or no telling (Docker failing, the socket gone).
               const screen = await host
-                .screen(id, viewer.signal)
+                .screen(id, part, viewer.signal)
                 .catch(() => undefined)
               if (!screen) {
                 return ws.close(1000, "The computer isn't running.")
@@ -156,6 +164,7 @@ export function computer({ host, exports, files }: ComputerOptions) {
         '/control',
         upgradeWebSocket((c) => {
           const id = c.get('familiar')
+          const part = partIn(c)
           // Control lasts as long as this: aborted, with the timers stopped,
           // when the socket closes or goes silent, whichever is first.
           const person = new AbortController()
@@ -190,7 +199,7 @@ export function computer({ host, exports, files }: ComputerOptions) {
               pings = setInterval(() => ws.send(CONTROL_PROTOCOL.ping), PING_MS)
               let ended
               try {
-                ;({ ended } = await host.control(id, person.signal))
+                ;({ ended } = await host.control(id, part, person.signal))
               } catch (error) {
                 return end(
                   4000,

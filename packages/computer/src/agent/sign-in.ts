@@ -2,7 +2,8 @@ import type { Locator, Page } from 'playwright'
 import type { z } from 'zod'
 import type { signInControls } from '../tools.ts'
 
-type Login = { origin: string; username: string; password: string }
+/** A saved login, as the host sends it for one sign-in. */
+export type SavedLogin = { origin: string; username: string; password: string }
 
 /** What the page scripts read of a control; the package has no DOM types. */
 type Control = {
@@ -17,6 +18,7 @@ type Control = {
     checkValidity(): boolean
   } | null
   readonly formAction?: string
+  readonly type?: string
   hasAttribute(name: string): boolean
   removeAttribute(name: string): void
 }
@@ -25,6 +27,10 @@ type Result = { text: string; isError?: boolean }
 const TIMEOUT = 5000
 
 const failed = (text: string): Result => ({ text, isError: true })
+
+/** What every result says once the page is sealed. */
+const HIDDEN =
+  "This page stays hidden from you from now on, as it held the password. Use browser_navigate to carry on: it opens the address in a new tab. If the site needs the person, such as for a code, ask them to take over the browser and finish in the login's tab."
 
 /**
  * Fills a saved login into the page and submits it, only where the
@@ -38,16 +44,19 @@ const failed = (text: string): Result => ({ text, isError: true })
  * read what's typed into its page and send it anywhere, so the checks stop
  * the form's declared destination, not a hostile page.
  *
- * Never retried here, since submitting may navigate. Stopping before the
- * click means no click. A form the browser wouldn't send, with a required
- * field empty, isn't submitted. A login that wasn't submitted is cleared from the
- * field. Its results are fixed text, never an error's, which could hold the
- * login.
+ * Once those checks pass, it calls `seal` just before it fills anything, so
+ * the Familiar never sees the page again, however this ends: the login
+ * stays filled in for the person to finish. Never retried here, since
+ * submitting may navigate. A form the browser wouldn't send, with a
+ * required field empty, isn't submitted. Nothing says whether the site took
+ * the login, so its results don't either. They're fixed text, never an
+ * error's, which could hold the login.
  */
 export async function signIn(
   page: Page,
-  login: Login,
+  login: SavedLogin,
   controls: z.infer<typeof signInControls>,
+  seal: () => Promise<void>,
   signal: AbortSignal,
 ): Promise<Result> {
   const pageOrigin = URL.parse(page.url())?.origin
@@ -64,10 +73,11 @@ export async function signIn(
       : page.getByRole('button', { name: controls.submitLabel, exact: true })
 
   const secure = () =>
-    secureForm(login.origin, password, username, submit).catch(
+    secureForm(login.origin, password, username, submit, signal).catch(
       () => 'controls' as const,
     )
   const before = await secure()
+  signal.throwIfAborted()
   if (before === 'controls') {
     return failed(
       "Couldn't use those controls. Take a fresh browser snapshot and pass the username and password fields and the Log In button.",
@@ -79,43 +89,44 @@ export async function signIn(
     )
   }
 
-  let submitted = false
+  await seal()
+  const timeout = TIMEOUT
   try {
-    try {
-      await username.fill(login.username, { timeout: TIMEOUT })
-      await password.fill(login.password, { timeout: TIMEOUT })
-    } catch {
-      return failed(
-        "Couldn't fill the login. Take a fresh browser snapshot and try again.",
-      )
-    }
-    try {
-      // Waits until it can be clicked, as once a form's own checks pass.
-      await submit.click({ trial: true, timeout: TIMEOUT })
-    } catch {
-      return failed(
-        "Filled the login, but the Log In button couldn't be clicked. Check the page for a missing field or a challenge.",
-      )
-    }
-    const after = await secure()
-    if (after === 'destination' || after === 'controls') {
-      return failed(
-        "The form changed after the login was filled, so it wasn't submitted.",
-      )
-    }
-    if (after === 'incomplete') {
-      return failed(
-        "Filled the login, but the form isn't complete. Check the page for a missing field.",
-      )
-    }
-    signal.throwIfAborted()
-    await submit.click({ timeout: 1000 })
-    submitted = true
-    return { text: 'Submitted the login. Check the browser for the outcome.' }
-  } finally {
-    if (!submitted) {
-      await password.fill('', { timeout: 1000 }).catch(() => {})
-    }
+    await username.fill(login.username, { timeout, signal })
+    await password.fill(login.password, { timeout, signal })
+  } catch {
+    return failed(`Couldn't fill the login. ${HIDDEN}`)
+  }
+  try {
+    // Waits until it can be clicked, as once a form's own checks pass.
+    await submit.click({ trial: true, timeout, signal })
+  } catch {
+    return failed(
+      `Filled the login, but the Log In button couldn't be clicked. ${HIDDEN}`,
+    )
+  }
+  const after = await secure()
+  signal.throwIfAborted()
+  if (after === 'destination' || after === 'controls') {
+    return failed(
+      `The form changed after the login was filled, so it wasn't submitted. ${HIDDEN}`,
+    )
+  }
+  if (after === 'incomplete') {
+    return failed(
+      `Filled the login, but the form has another required field, so it wasn't submitted. ${HIDDEN}`,
+    )
+  }
+  try {
+    // Without waiting for where it leads, which a slow site would time out.
+    await submit.click({ timeout: 1000, noWaitAfter: true, signal })
+  } catch {
+    return failed(
+      `Filled the login, but it may not have been submitted. ${HIDDEN}`,
+    )
+  }
+  return {
+    text: `Submitted the login, but whether the site accepted it isn't known. ${HIDDEN}`,
   }
 }
 
@@ -131,10 +142,11 @@ async function secureForm(
   password: Locator,
   username: Locator,
   submit: Locator,
+  signal: AbortSignal,
 ) {
   const others = [
-    await username.elementHandle({ timeout: TIMEOUT }),
-    await submit.elementHandle({ timeout: TIMEOUT }),
+    await username.elementHandle({ timeout: TIMEOUT, signal }),
+    await submit.elementHandle({ timeout: TIMEOUT, signal }),
   ]
   return password.evaluate(
     (element, [user, button, origin]) => {
@@ -159,8 +171,10 @@ async function secureForm(
       // `elements` leaves out image buttons, which submit it all the same;
       // they're found in the form's own document or shadow root.
       const submitters = [
-        ...Array.from(form.elements).filter((control) =>
-          control.matches('button:not([type]), [type=submit]'),
+        ...Array.from(form.elements).filter(
+          (control) =>
+            // Not its attribute, as a button's type is submit unless it says.
+            control.type === 'submit',
         ),
         ...Array.from(
           field!.getRootNode().querySelectorAll('input[type=image]'),
@@ -182,6 +196,6 @@ async function secureForm(
       return form.checkValidity() ? 'ready' : 'incomplete'
     },
     [...others, origin] as const,
-    { timeout: TIMEOUT },
+    { timeout: TIMEOUT, signal },
   )
 }

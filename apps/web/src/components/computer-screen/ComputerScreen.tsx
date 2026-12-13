@@ -7,7 +7,7 @@ import {
   computerDetailQuery,
   computerQuery,
   computerStates,
-  screenUrl,
+  partSocketUrl,
 } from '@/lib/computers'
 import { StatusDot } from '@/components/status-dot'
 import { formatAgo } from '@/lib/format'
@@ -17,10 +17,10 @@ import type { ComputerScreenProps, ScreenHandle } from './types'
 const RETRY_MS = 2000
 
 /**
- * Each Familiar's last whole frame, as each viewer's connection ended, kept while the app is open so a sleeping computer still shows what
+ * Each screen's last whole frame, as each viewer's connection ended, kept while the app is open so a sleeping computer still shows what
  * it last showed.
  */
-const lastFrames = new Map<number, string>()
+const lastFrames = new Map<string, string>()
 
 /**
  * Whether every pixel of `canvas` has been drawn. noVNC's canvas starts
@@ -75,7 +75,7 @@ const withoutCursor = (url: string) => {
 }
 
 /**
- * A Familiar's screen, live and fitted. While watching, nothing typed or
+ * The screen of a part of a Familiar's computer, live and fitted. While watching, nothing typed or
  * clicked here reaches it, and its pointer is drawn where the Familiar's
  * is. While this tab has control (`computer-control`), the screen takes
  * the mouse, keys and touches, ringed, and the pointer follows the
@@ -88,6 +88,7 @@ const withoutCursor = (url: string) => {
  */
 export const ComputerScreen = ({
   familiar,
+  part,
   size = 'small',
   input = true,
   className,
@@ -98,11 +99,13 @@ export const ComputerScreen = ({
     computerQuery(familiar.id),
   )
   const { data: detail } = useQuery(computerDetailQuery(familiar.id))
-  const held = useComputerControl(familiar.id) === 'held'
+  const held = useComputerControl(familiar.id, part) === 'held'
   /** Whether this view takes the person's input. */
   const controlling = held && input
   // A failed poll keeps the last answer, which may be stale. Held, it runs.
-  const running = (status?.state === 'running' || held) && !unreachable
+  const awake = status?.state === 'running' && status.awake.includes(part)
+  const running = (awake || held) && !unreachable
+  const frameKey = `${familiar.id} ${part}`
   const target = useRef<HTMLDivElement>(null)
   const rfbRef = useRef<RFB>(undefined)
   const [live, setLive] = useState(false)
@@ -114,7 +117,7 @@ export const ComputerScreen = ({
       return
     }
     // Controlling, noVNC's own cursor follows the mouse, to show input reaches it.
-    const url = screenUrl(familiar.id)
+    const url = partSocketUrl(familiar.id, part, 'screen')
     const rfb = new RFB(
       target.current!,
       controlling ? url : withoutCursor(url),
@@ -138,7 +141,7 @@ export const ComputerScreen = ({
      */
     const keepFrame = () => {
       if (canvas && fullyDrawn(canvas)) {
-        lastFrames.set(familiar.id, canvas.toDataURL('image/jpeg', 0.85))
+        lastFrames.set(frameKey, canvas.toDataURL('image/jpeg', 0.85))
       }
     }
     rfb.addEventListener('connect', () => {
@@ -167,15 +170,17 @@ export const ComputerScreen = ({
       rfbRef.current = undefined
       setLive(false)
     }
-  }, [familiar.id, running, controlling, attempt, queryClient])
+  }, [familiar.id, part, frameKey, running, controlling, attempt, queryClient])
 
   useImperativeHandle(ref, (): ScreenHandle => ({
     sendKey: (keysym, code, down) =>
       rfbRef.current?.sendKey(keysym, code, down),
   }))
 
-  const asleep = status?.state === 'asleep'
-  const frame = live ? undefined : lastFrames.get(familiar.id)
+  // The other part may be awake.
+  const asleep =
+    status?.state === 'asleep' || (status?.state === 'running' && !awake)
+  const frame = live ? undefined : lastFrames.get(frameKey)
   const note = live
     ? undefined
     : unreachable
@@ -200,7 +205,7 @@ export const ComputerScreen = ({
   return (
     <div
       role="img"
-      aria-label={`${familiar.name}'s screen${note ? `: ${note[0]}` : ''}`}
+      aria-label={`${familiar.name}'s ${part}${note ? `: ${note[0]}` : ''}`}
       className={cn(
         'relative aspect-[16/10] overflow-hidden bg-black',
         className,

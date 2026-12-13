@@ -4,6 +4,12 @@
 /** The agent's Chrome extension, which its browser loads. */
 export const EXTENSION_DIR = '/agent/extension'
 
+/** The window manager's config for each part's screen. */
+export const JWMRC = {
+  desktop: '/usr/share/familiar-desktop/jwmrc',
+  browser: '/usr/share/familiar-desktop/browser.jwmrc',
+}
+
 /** The proxy's entry point, which `dockerHost` runs in the proxy container. */
 export const PROXY_ENTRY = '/agent/proxy.js'
 

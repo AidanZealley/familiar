@@ -1,3 +1,4 @@
+import type { ComputerPart } from '@familiar-ai/computer'
 import { useMatch, useNavigate, useRouter } from '@tanstack/react-router'
 import { useMemo } from 'react'
 
@@ -15,14 +16,21 @@ declare module '@tanstack/react-router' {
   }
 }
 
-/** The DM route's `validateSearch`: its view of the computer, if any. */
+/** The part shown first: where a Familiar mostly works. */
+export const defaultPart: ComputerPart = 'browser'
+
+/**
+ * The DM route's `validateSearch`: its view of the computer, if any, and
+ * which part's screen its views show.
+ */
 export const computerViewSearch = (
   search: Record<string, unknown>,
-): { computer?: ComputerView } => ({
+): { computer?: ComputerView; part?: ComputerPart } => ({
   computer:
     search.computer === 'pop' || search.computer === 'full'
       ? search.computer
       : undefined,
+  part: search.part === 'desktop' ? 'desktop' : undefined,
 })
 
 /**
@@ -30,15 +38,18 @@ export const computerViewSearch = (
  * (`?computer=full`), as dialogs do: only a DM's, so the parameter means
  * nothing anywhere else. Going full screen pushes a history
  * entry, so a phone's Back leaves it; every other change replaces the URL.
+ * Which part's screen it shows, the person's choice, is there too, so each
+ * view of it shows the same one.
  */
 export const useComputerView = () => {
   const router = useRouter()
   const navigate = useNavigate()
-  const view = useMatch({
-    from: '/dm/$familiar',
-    shouldThrow: false,
-    select: (match) => match.search.computer,
-  })
+  const { computer: view, part = defaultPart } =
+    useMatch({
+      from: '/dm/$familiar',
+      shouldThrow: false,
+      select: (match) => match.search,
+    }) ?? {}
 
   const show = useMemo(() => {
     const go = (next: ComputerView | undefined) =>
@@ -61,5 +72,15 @@ export const useComputerView = () => {
       router.history.back()
     }
   }, [router, navigate])
-  return { view, show }
+  const showPart = (next: ComputerPart) =>
+    void navigate({
+      to: '.',
+      search: (prev) => ({
+        ...prev,
+        part: next === defaultPart ? undefined : next,
+      }),
+      replace: true,
+      state: (prev) => prev,
+    })
+  return { view, part, show, showPart }
 }

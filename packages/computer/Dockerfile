@@ -1,6 +1,8 @@
-# A Familiar's computer, for `dockerHost`: a desktop (TigerVNC's Xvnc and
-# the JWM window manager), Chromium and the agent, run as an unprivileged
-# user whose home is the computer's disk. The agent listens on a Unix
+# Both parts of a Familiar's computer, for `dockerHost`, each its own
+# container: a desktop, and a browser (Chromium) the desktop can't reach. Each
+# has a display (TigerVNC's Xvnc and the JWM window manager) and the agent,
+# which `--part` tells which it is, run as an unprivileged user whose home is
+# the container's disk. The agent listens on a Unix
 # socket the host reaches with `docker exec … socat`, and Xvnc on another
 # beside it. The same image runs the host's egress proxy (`/agent/proxy.js`),
 # which listens on a socket in /run/familiar-proxy, a volume shared with
@@ -36,13 +38,14 @@ RUN cd /agent && npm install --omit=dev --no-audit --no-fund && rm -rf /root/.np
   && visudo -cf /etc/sudoers.d/computer \
   && install -d -o computer -g computer /run/familiar /run/familiar-proxy \
   && install -d -m 1777 /tmp/.X11-unix
-# The desktop's look (JWM's config, Familiar's fonts, wallpaper, launcher
+# The desktop's look (JWM's configs, Familiar's fonts, wallpaper, launcher
 # icon and terminal), and Chrome's policy: no incognito windows, as the
-# agent finds the shown tab through its own extension, which can't see them.
+# agent finds the shown tab through its own extension, which can't see them;
+# nothing saved or filled in by Chrome itself, as the host keeps the logins;
+# and a blank tab on start, so no earlier page comes back by itself.
 COPY desktop /usr/share/familiar-desktop
 RUN install -D -m 644 -t /usr/local/share/fonts/familiar /usr/share/familiar-desktop/fonts/* \
   && fc-cache -f \
-  && ln -sf /usr/share/familiar-desktop/jwmrc /etc/jwm/system.jwmrc \
   && install -D -m 644 /usr/share/familiar-desktop/chrome-policy.json \
     /etc/opt/chrome_for_testing/policies/managed/familiar.json
 # sudo clears proxy environment variables. Apt uses the agent's loopback

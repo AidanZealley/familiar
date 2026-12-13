@@ -2,7 +2,7 @@ import { defineTool, familiar, type FileStore } from '@familiar-ai/core'
 import { z } from 'zod'
 import { chunks, reasonOf } from './chunks.ts'
 import type { ComputerHost } from './host.ts'
-import { FILE_CHUNK, IMPORT_TOOL } from './tools.ts'
+import { IMPORT_TOOL } from './tools.ts'
 
 /** The tool that copies a file a person sent onto the Familiar's computer. */
 export const importTool = (host: ComputerHost, files: FileStore) =>
@@ -15,10 +15,9 @@ export const importTool = (host: ComputerHost, files: FileStore) =>
     replay: 'safe',
     annotations: { destructiveHint: false },
     execute: async ({ id }: { id: string }, api, context) => {
-      const { call, result } = chunks(
+      const { write, result } = chunks(
         host,
         await familiar(context).familiarId(),
-        IMPORT_TOOL,
         api,
         context,
       )
@@ -30,24 +29,11 @@ export const importTool = (host: ComputerHost, files: FileStore) =>
             true,
           )
         }
-        const { name } = file
-        const copy = crypto.randomUUID()
-        let offset = 0
-        for await (const bytes of file.bytes) {
-          for (let at = 0; at < bytes.length; at += FILE_CHUNK) {
-            const part = bytes.subarray(at, at + FILE_CHUNK)
-            const blob = toBase64(part)
-            await call({ copy, name, offset, blob, done: false })
-            offset += part.length
-          }
-        }
-        const { structuredContent } = await call({
-          copy,
-          name,
-          offset,
-          blob: '',
-          done: true,
-        })
+        const { structuredContent } = await write(
+          IMPORT_TOOL,
+          file.name,
+          file.bytes,
+        )
         return result(
           `Imported to ${(structuredContent as { path: string }).path}`,
         )
@@ -56,12 +42,3 @@ export const importTool = (host: ComputerHost, files: FileStore) =>
       }
     },
   })
-
-/** A piece at a time, as a call takes only so many arguments. */
-function toBase64(bytes: Uint8Array) {
-  let text = ''
-  for (let at = 0; at < bytes.length; at += 32_768) {
-    text += String.fromCharCode(...bytes.subarray(at, at + 32_768))
-  }
-  return btoa(text)
-}

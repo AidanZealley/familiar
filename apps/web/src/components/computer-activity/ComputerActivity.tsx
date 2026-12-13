@@ -11,33 +11,39 @@ import {
 import type { ComputerActivityProps } from './types'
 
 /**
- * What a Familiar's computer is doing, in a line under its screen: its
+ * What a part of a Familiar's computer is doing, in a line by its screen: its
  * latest call while one runs, or its state. The state is the status poll's,
  * as the screen's is; a look in detail adds the call only while it agrees.
  */
 export const ComputerActivity = ({
   familiar,
+  part,
   className,
 }: ComputerActivityProps) => {
   const { data: status, isError: unreachable } = useQuery(
     computerQuery(familiar.id),
   )
   const { data: detail } = useQuery(computerDetailQuery(familiar.id))
-  const controlling = useComputerControl(familiar.id) === 'held'
+  const controlling = useComputerControl(familiar.id, part) === 'held'
   const elsewhere =
     !controlling &&
     !unreachable &&
     status?.state === 'running' &&
-    detail?.control === 'person'
+    detail?.control?.[part] === 'person'
   // A failed poll keeps the last answer, which may be stale.
   const state = unreachable
     ? { label: 'Not connected', tone: 'off' as const }
-    : status && computerStates[status.state]
+    : status &&
+      computerStates[
+        status.state === 'running' && !status.awake.includes(part)
+          ? 'asleep'
+          : status.state
+      ]
   const call =
     !unreachable &&
     status?.state === 'running' &&
     detail?.status?.state === 'running'
-      ? detail.doing?.at(-1)
+      ? detail.doing?.findLast((call) => call.part === part)
       : undefined
 
   return (

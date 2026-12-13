@@ -27,15 +27,16 @@ export type ComputerHost = {
     onWait?: () => void,
   ): Promise<CallToolResult>
   /**
-   * Gives a person control of the Familiar's computer, making or waking it
-   * first: resolves once they have it, with `ended`, which settles when
-   * control has ended. It ends when `signal` aborts, the computer stops or
-   * stops answering, or the host closes. While it lasts the computer stays
-   * awake and the Familiar's actions wait. Rejects, saying why, if someone
-   * else has control or the computer can't run.
+   * Gives a person control of a part of the Familiar's computer, making or
+   * waking it first: resolves once they have it, with `ended`, which settles when
+   * control has ended. It ends when `signal` aborts, the part stops or stops
+   * answering, or the host closes. While it lasts the part stays awake and
+   * the Familiar's actions there wait, as do its looks at the browser.
+   * Rejects, saying why, if someone else has control or it can't run.
    */
   control(
     familiar: FamiliarId,
+    part: ComputerPart,
     signal: AbortSignal,
   ): Promise<{ ended: Promise<void> }>
   /**
@@ -45,14 +46,15 @@ export type ComputerHost = {
    */
   sync(familiars: readonly FamiliarId[]): Promise<void>
   /**
-   * The Familiar's screen as it is now, for a person watching: the display's
+   * The part's screen as it is now, for a person watching: the display's
    * VNC (RFB) bytes both ways, which a viewer such as noVNC speaks, or
-   * undefined if the computer isn't running. Never wakes the computer or
-   * keeps it awake. Ends when the computer stops, the host closes or
+   * undefined if it isn't running. Never wakes it or keeps it awake. Ends
+   * when the part stops, the host closes or
    * `signal` aborts; each call is its own stream.
    */
   screen(
     familiar: FamiliarId,
+    part: ComputerPart,
     signal: AbortSignal,
   ): Promise<ByteStream | undefined>
   /** Cheap enough to poll. */
@@ -73,13 +75,27 @@ export type ComputerHost = {
 }
 
 /**
- * A Familiar's computer: running, asleep (stopped, its disk kept), being set
+ * A Familiar's computer is two machines, each with its own screen, which
+ * sleep and wake apart: its desktop, with its shell and files, and its
+ * browser, which the desktop can't reach.
+ */
+export type ComputerPart = 'desktop' | 'browser'
+
+/**
+ * Who has a part: the Familiar, a person (who took it over, or is taking
+ * it), or the Familiar again but not yet told (the person handed it back).
+ */
+export type ComputerControl = 'familiar' | 'person' | 'returned'
+
+/**
+ * A Familiar's computer: running (with the parts that are), asleep (stopped, its disk kept), being set
  * up (its image downloading), none, or unavailable on this host and why,
  * such as Docker not being installed or the host having as many computers
  * as it allows.
  */
 export type ComputerStatus =
-  | { state: 'running' | 'asleep' | 'setting-up' | 'none' }
+  | { state: 'running'; awake: ComputerPart[] }
+  | { state: 'asleep' | 'setting-up' | 'none' }
   | { state: 'unavailable'; reason: string }
 
 /** Bytes both ways, such as a computer's screen. */
@@ -96,7 +112,13 @@ export type Usage = { used: number; limit?: number }
  * URL or command, and whether it's waiting for a person to hand the
  * computer back.
  */
-export type ComputerCall = { tool: string; target?: string; waiting?: true }
+export type ComputerCall = {
+  tool: string
+  target?: string
+  waiting?: true
+  /** Which part runs it, as the host tells it. */
+  part?: ComputerPart
+}
 
 /**
  * A Familiar's computer in detail. Every field is optional: each host fills
@@ -104,9 +126,10 @@ export type ComputerCall = { tool: string; target?: string; waiting?: true }
  * Times are ISO 8601.
  */
 export type ComputerDetail = {
-  control?: 'familiar' | 'person' | 'returned'
+  /** Who has each part that's running. */
+  control?: Partial<Record<ComputerPart, ComputerControl>>
   status?: ComputerStatus
-  /** The calls running on it now, oldest first. */
+  /** The calls running on it now, each part's oldest first. */
   doing?: ComputerCall[]
   /** When it last started, or while asleep, when it went to sleep. */
   since?: string

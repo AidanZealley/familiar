@@ -7,8 +7,9 @@ import { DISPLAY_SOCKET } from './layout.ts'
 const DISPLAY = ':1'
 
 /**
- * Starts the computer's display: TigerVNC's Xvnc, an X server that serves
- * itself over VNC on `DISPLAY_SOCKET` only, then the JWM window manager.
+ * Starts the agent's display: TigerVNC's Xvnc, an X server that serves
+ * itself over VNC on `DISPLAY_SOCKET` only, then the JWM window manager with
+ * the config `desktop`.
  * Once the display takes X clients it sets `DISPLAY` for every process the
  * agent starts after: the browser, commands and the screen tools.
  *
@@ -16,7 +17,10 @@ const DISPLAY = ':1'
  * clipboard never crosses to or from a viewer. If Xvnc or JWM ends, it
  * calls `lost`, as the computer can't work without them.
  */
-export async function startDisplay(lost: (reason: string) => void) {
+export async function startDisplay(
+  desktop: string,
+  lost: (reason: string) => void,
+) {
   // Left by a display that was running when the computer last stopped. Its
   // process IDs can be taken again, so the X server can't tell they're stale.
   await Promise.all(
@@ -67,7 +71,7 @@ export async function startDisplay(lost: (reason: string) => void) {
   process.env.DISPLAY = DISPLAY
   watch(xvnc, 'The display', lost)
   watch(
-    spawn('jwm', [], { stdio: ['ignore', 'ignore', 'inherit'] }),
+    spawn('jwm', ['-f', desktop], { stdio: ['ignore', 'ignore', 'inherit'] }),
     'The window manager',
     lost,
   )
