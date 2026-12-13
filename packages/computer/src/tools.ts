@@ -140,6 +140,25 @@ export const EXPORT_TOOL = 'export_file'
 /** The agent's half of the plugin's `import_file`. */
 export const IMPORT_TOOL = 'import_file'
 
+/** The agent's half of the plugin's `sign_in`. */
+export const SIGN_IN_TOOL = 'browser_sign_in'
+
+export const signInControls = z.union([
+  z.strictObject({ username: ref, password: ref, submit: ref }),
+  z.strictObject({
+    username: ref,
+    password: ref,
+    submitLabel: z
+      .string()
+      .trim()
+      .min(1)
+      .max(120)
+      .describe(
+        'Exact accessible name of the Log In button when the snapshot has no button ref.',
+      ),
+  }),
+])
+
 /**
  * Every tool the agent runs for a Familiar: those it's offered as they are,
  * and those the plugin offers as more than a forwarded call.
@@ -161,6 +180,15 @@ export const agentTools = {
       offset: z.number().int().min(0),
       blob: z.string(),
       done: z.boolean(),
+    }),
+  },
+  [SIGN_IN_TOOL]: {
+    description: 'For the host: fill and submit a saved login.',
+    input: z.object({
+      origin: z.string(),
+      username: z.string(),
+      password: z.string(),
+      controls: signInControls,
     }),
   },
 } satisfies Record<string, ComputerTool>
@@ -199,25 +227,6 @@ export type ComputerInfo = Pick<
  * which hands the computer back. It keeps the computer awake.
  */
 export const CONTROL_TOOL = 'computer_control'
-
-/** The agent action that fills and submits a saved login the host sends it. */
-export const SIGN_IN_TOOL = 'browser_sign_in'
-
-export const signInControls = z.union([
-  z.strictObject({ username: ref, password: ref, submit: ref }),
-  z.strictObject({
-    username: ref,
-    password: ref,
-    submitLabel: z
-      .string()
-      .trim()
-      .min(1)
-      .max(120)
-      .describe(
-        'Exact accessible name of the Log In button when the snapshot has no button ref.',
-      ),
-  }),
-])
 
 /**
  * How often the agent sends progress on a call that's waiting for a person

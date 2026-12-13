@@ -7,7 +7,6 @@ import {
   type CallToolResult,
   type ServerContext,
 } from '@modelcontextprotocol/server'
-import type { Page } from 'playwright'
 import { z } from 'zod'
 import {
   agentTools,
@@ -18,8 +17,6 @@ import {
   type ComputerTool,
   INFO_TOOL,
   PROGRESS_MS,
-  SIGN_IN_TOOL,
-  signInControls,
   type ComputerInfo,
   PERSON_USED,
   type AgentToolName,
@@ -32,21 +29,15 @@ import { installedOn, type Restoring } from './restore.ts'
 import { writePart } from './import.ts'
 import { screen } from './screen.ts'
 import { runCommand } from './shell.ts'
-import { signIn } from './sign-in.ts'
 
 type Args<Name extends AgentToolName> = z.infer<
   (typeof agentTools)[Name]['input']
 >
 
-/**
- * Each tool's handler. `using`: a person has control, so a read may run but
- * must not change the display, such as by starting the browser.
- */
 type Handlers = {
   [Name in AgentToolName]: (
     args: Args<Name>,
     signal: AbortSignal,
-    using: boolean,
   ) => Promise<CallToolResult>
 }
 
@@ -66,12 +57,6 @@ const onScreen =
   <A>(act: (args: A, signal: AbortSignal) => Promise<unknown>) =>
   async (args: A, signal: AbortSignal) =>
     png(await screen.act(() => act(args, signal), signal))
-
-const NO_PAGE =
-  "The browser has no page open, and a person is using the computer, so it wasn't opened. Look again once they hand it back."
-
-const STARTED =
-  'The browser has just started, so any pages opened before are gone.\n\n'
 
 /** What a call gets once the agent is going to sleep: it ran nothing. */
 const ASLEEP_RESULT: CallToolResult = {
@@ -104,10 +89,14 @@ const progress = (ctx: ServerContext, message: string) => {
 const WAITING = 'Waiting for the person to hand back the computer.'
 
 /** What a tool does, for `control`: the browser and screen tools use the display. */
-const kindOf = (name: string, tool: ComputerTool): CallKind => ({
-  reads: tool.reads === true,
-  display: name.startsWith('browser_') || name.startsWith('screen_'),
-})
+const kindOf = (name: string, tool: ComputerTool): CallKind => {
+  const browser = name.startsWith('browser_')
+  return {
+    reads: tool.reads === true,
+    display: browser || name.startsWith('screen_'),
+    private: browser,
+  }
+}
 
 /**
  * The computer's MCP server, one per connection, over the machine's one
@@ -124,50 +113,32 @@ export function computerServer(
   control: ComputerControl,
   restored: Restoring,
 ) {
-  /** Runs `act` on the open page and answers with its snapshot after. */
-  const onPage =
-    <A>(act: (page: Page, args: A, signal: AbortSignal) => Promise<unknown>) =>
-    async (args: A, signal: AbortSignal, using: boolean) => {
-      const shown = await browser.page({ open: !using })
-      if (!shown) {
-        return text(NO_PAGE, true)
-      }
-      const { page, started } = shown
-      await act(page, args, signal)
-      return text((started ? STARTED : '') + (await browser.snapshot(page)))
-    }
-
-  /** `result`'s text as the model may see it: see `Browser.mask`. */
-  const withoutSavedPasswords = (result: CallToolResult): CallToolResult => ({
-    ...result,
-    content: result.content.map((part) =>
-      part.type === 'text' ? { ...part, text: browser.mask(part.text) } : part,
-    ),
-  })
-
   const handlers: Handlers = {
-    browser_snapshot: onPage(async () => {}),
-    browser_screenshot: async (_args, _signal, using) => {
-      const shown = await browser.page({ open: !using })
-      return shown
-        ? png(
-            // The caret as it is: by default Playwright hides it while it
-            // captures, under the hands of a person typing.
-            await shown.page.screenshot({ type: 'png', caret: 'initial' }),
-          )
-        : text(NO_PAGE, true)
+    browser_snapshot: async () => text(await browser.use()),
+    browser_screenshot: async (_args, signal) =>
+      png(await browser.screenshot(signal)),
+    browser_navigate: async ({ url }, signal) =>
+      text(await browser.navigate(url, signal)),
+    browser_click: async ({ ref }, signal) =>
+      text(
+        await browser.use((page) =>
+          page.locator(`aria-ref=${ref}`).click({ signal }),
+        ),
+      ),
+    browser_type: async ({ ref, text: value, submit }, signal) =>
+      text(
+        await browser.use(async (page) => {
+          const field = page.locator(`aria-ref=${ref}`)
+          await field.fill(value, { signal })
+          if (submit) {
+            await field.press('Enter', { signal })
+          }
+        }),
+      ),
+    browser_sign_in: async ({ controls, ...login }, signal) => {
+      const result = await browser.signIn(login, controls, signal)
+      return text(result.text, result.isError)
     },
-    browser_navigate: onPage((page, { url }) => page.goto(url)),
-    browser_click: onPage((page, { ref }, signal) =>
-      browser.element(page, ref).click({ signal }),
-    ),
-    browser_type: onPage(async (page, { ref, text, submit }, signal) => {
-      const field = browser.element(page, ref)
-      await field.fill(text, { signal })
-      if (submit) {
-        await field.press('Enter', { signal })
-      }
-    }),
     screen_screenshot: async (_args, signal) =>
       png(await screen.screenshot(signal)),
     screen_click: onScreen(
@@ -235,7 +206,6 @@ export function computerServer(
     const handle = handlers[name as AgentToolName] as (
       args: unknown,
       signal: AbortSignal,
-      using: boolean,
     ) => Promise<CallToolResult>
     server.registerTool(
       name,
@@ -263,9 +233,9 @@ export function computerServer(
                 () => (stopWaiting = progress(ctx, WAITING)),
                 // Its own failure is its result, so a note still goes with it,
                 // as does what restoring put back, for the first to run.
-                async (using): Promise<CallToolResult> => {
+                async (): Promise<CallToolResult> => {
                   const note = restored.takeNote()
-                  const result = await handle(args, signal, using).catch(
+                  const result = await handle(args, signal).catch(
                     (error: unknown) =>
                       text(
                         error instanceof Error ? error.message : String(error),
@@ -307,60 +277,10 @@ export function computerServer(
             }
           },
         )
-        return result ? withoutSavedPasswords(result) : ASLEEP_RESULT
+        return result ?? ASLEEP_RESULT
       },
     )
   }
-  server.registerTool(
-    SIGN_IN_TOOL,
-    {
-      description: 'For the host: fill and submit a saved login.',
-      inputSchema: z.object({
-        origin: z.string(),
-        username: z.string(),
-        password: z.string(),
-        controls: signInControls,
-      }),
-    },
-    async (login, ctx) =>
-      (await activity.run(SIGN_IN_TOOL, {}, async (call) => {
-        const signal = ctx.mcpReq.signal
-        let stopWaiting = () => {}
-        try {
-          const outcome = await control.run(
-            call,
-            { reads: false, display: true },
-            signal,
-            () => (stopWaiting = progress(ctx, WAITING)),
-            async () => {
-              const shown = await browser.page({ open: false })
-              signal.throwIfAborted()
-              const { controls, ...credentials } = login
-              browser.filling(credentials.password)
-              return shown
-                ? signIn(shown.page, credentials, controls, signal)
-                : {
-                    text: "There's no open browser tab. Open the site's login page first.",
-                    isError: true,
-                  }
-            },
-          )
-          if (!outcome.ran) {
-            return text(outcome.note, true)
-          }
-          // An action only runs with no note: no one took over first.
-          return text(outcome.value.text, outcome.value.isError)
-        } catch {
-          // Never an error's own text: it could hold the login.
-          return text(
-            "Couldn't sign in. Check the browser before trying again.",
-            true,
-          )
-        } finally {
-          stopWaiting()
-        }
-      })) ?? ASLEEP_RESULT,
-  )
   server.registerTool(
     CONTROL_TOOL,
     {

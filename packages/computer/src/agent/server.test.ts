@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import {
   ASLEEP,
   CONTROL_TOOL,
@@ -29,7 +29,6 @@ test('the agent sleeps once idle, never during a call or for a look, then runs n
   let slept = false
   const browser = {
     tabs: async () => [],
-    mask: (text: string) => text,
   } as unknown as Browser
   const [agentSide, hostSide] = InMemoryTransport.createLinkedPair()
   await computerServer(
@@ -70,7 +69,6 @@ test('a person holds control as long as their call: actions wait and never run, 
   const home = mkdtempSync(join(tmpdir(), 'familiar-control-'))
   const browser = {
     tabs: async () => [],
-    mask: (text: string) => text,
   } as unknown as Browser
   const [agentSide, hostSide] = InMemoryTransport.createLinkedPair()
   await computerServer(
@@ -154,7 +152,7 @@ test('a take-over waits for calls on the display already running, and no action 
   // A look counts too: a browser read may be starting the browser.
   const looking = control.run(
     { tool: 'browser_snapshot' },
-    { reads: true, display: true },
+    { reads: true, display: true, private: true },
     never,
     () => {},
     () => new Promise<string>((resolve) => (finish = resolve)),
@@ -168,7 +166,7 @@ test('a take-over waits for calls on the display already running, and no action 
   let waiting = false
   const typing = control.run(
     { tool: 'screen_type' },
-    { reads: false, display: true },
+    { reads: false, display: true, private: false },
     never,
     () => (waiting = true),
     async () => 'typed',
@@ -182,13 +180,57 @@ test('a take-over waits for calls on the display already running, and no action 
   expect((await typing).ran).toBe(false)
 })
 
+test('calls on the display run one at a time, and a take-over or a stop lets none queued start', async () => {
+  const control = computerControl()
+  const never = new AbortController().signal
+  const ran: string[] = []
+  const running = new Map<string, () => void>()
+  const call = (tool: string, reads: boolean, signal = never) =>
+    control.run(
+      { tool },
+      { reads, display: true, private: true },
+      signal,
+      () => {},
+      () => {
+        ran.push(tool)
+        return new Promise<void>((resolve) => running.set(tool, resolve))
+      },
+    )
+  const stopped = new AbortController()
+  const first = call('first', false)
+  const cancelled = call('cancelled', false, stopped.signal)
+  const action = call('action', false)
+  const look = call('look', true)
+  stopped.abort()
+  await expect(cancelled).rejects.toThrow()
+
+  const person = new AbortController()
+  let held = false
+  void control.hold(person.signal, () => (held = true))
+  await wait(10)
+  expect({ held, ran }).toEqual({ held: false, ran: ['first'] })
+  running.get('first')!()
+  await first
+  await wait(10)
+  expect({ held, ran }).toEqual({ held: true, ran: ['first'] })
+
+  // The look waited for the hand back; actions asked for before it never run.
+  const meanwhile = call('meanwhile', false)
+  person.abort()
+  expect(await action).toMatchObject({ ran: false })
+  expect(await meanwhile).toMatchObject({ ran: false })
+  await vi.waitFor(() => running.get('look')!())
+  expect(await look).toMatchObject({ ran: true })
+  expect(ran).toEqual(['first', 'look'])
+})
+
 test('the agent exports only regular files, never waiting on a pipe, and nothing past the end', async () => {
   const home = mkdtempSync(join(tmpdir(), 'familiar-export-'))
   writeFileSync(join(home, 'part'), 'G28')
   execFileSync('mkfifo', [join(home, 'pipe')])
   const [agentSide, hostSide] = InMemoryTransport.createLinkedPair()
   await computerServer(
-    { mask: (text: string) => text } as unknown as Browser,
+    {} as Browser,
     home,
     activity(undefined, () => {}),
     computerControl(),
@@ -214,7 +256,7 @@ test('an import is named only once complete, and replaces nothing', async () => 
   const home = mkdtempSync(join(tmpdir(), 'familiar-import-'))
   const [agentSide, hostSide] = InMemoryTransport.createLinkedPair()
   await computerServer(
-    { mask: (text: string) => text } as unknown as Browser,
+    {} as Browser,
     home,
     activity(undefined, () => {}),
     computerControl(),

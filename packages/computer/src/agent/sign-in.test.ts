@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { chromium, type Request } from 'playwright'
-import { expect, onTestFinished, test } from 'vitest'
-import { maskSaved, snapshotWithoutPasswords } from './browser.ts'
+import { expect, onTestFinished, test, vi } from 'vitest'
+import { snapshotWithoutPasswords } from './browser.ts'
 import { signIn } from './sign-in.ts'
 
 const origin = 'https://login.example.test'
@@ -79,6 +79,18 @@ test.skipIf(!existsSync(chromium.executablePath()))(
     const sent: Request[] = []
     const addresses: string[] = []
     const signal = new AbortController().signal
+    /** Nothing is typed into the page before it's sealed. */
+    const seal = vi.fn(async () => {
+      expect(
+        await page
+          .locator('input')
+          .evaluateAll((fields) =>
+            fields.map(
+              (field) => (field as unknown as { value: string }).value,
+            ),
+          ),
+      ).not.toContain(login.username)
+    })
     await page.route('**/*', async (route) => {
       const url = new URL(route.request().url())
       addresses.push(url.href)
@@ -108,7 +120,7 @@ test.skipIf(!existsSync(chromium.executablePath()))(
     }
     const refused = async (path: string, message: RegExp) => {
       await page.goto(`${path.startsWith('http') ? '' : origin}${path}`)
-      const result = await signIn(page, login, await controls(), signal)
+      const result = await signIn(page, login, await controls(), seal, signal)
       expect(result).toEqual({
         text: expect.stringMatching(message),
         isError: true,
@@ -126,7 +138,14 @@ test.skipIf(!existsSync(chromium.executablePath()))(
     await refused('/foreign-image', /another site/)
     await refused('/foreign-image-shadow', /another site/)
     await refused('/framed', /Couldn't use those controls/)
-    await refused('/required', /isn't complete/)
+
+    // Found only once it's filled, so the login stays for the person.
+    await page.goto(`${origin}/required`)
+    expect(await signIn(page, login, await controls(), seal, signal)).toEqual({
+      text: expect.stringMatching(/another required field/),
+      isError: true,
+    })
+    expect(sent).toEqual([])
 
     // Sent by POST instead, so the password never reaches an address.
     for (const [path, target] of [
@@ -135,17 +154,23 @@ test.skipIf(!existsSync(chromium.executablePath()))(
       ['/get-shadow', '/get-shadow'],
     ]) {
       await page.goto(`${origin}${path}`)
-      expect(await signIn(page, login, await controls(), signal)).toEqual({
-        text: expect.stringMatching(/^Submitted/),
-      })
+      const landed = page.waitForEvent('load')
+      expect(await signIn(page, login, await controls(), seal, signal)).toEqual(
+        {
+          text: expect.stringMatching(/^Submitted/),
+        },
+      )
       await expect.poll(() => sent.at(-1)?.url()).toBe(`${origin}${target}`)
       expect(sent.at(-1)!.method()).toBe('POST')
+      await landed
     }
     expect(addresses.join(' ')).not.toContain(login.password)
 
     // Secured before filling, so even a submission mid-fill is a POST.
     await page.goto(`${origin}/submit-on-input`)
-    await signIn(page, login, await controls(), signal)
+    const landed = page.waitForEvent('load')
+    await signIn(page, login, await controls(), seal, signal)
+    await landed
     await expect
       .poll(() => sent.at(-1)?.url())
       .toBe(`${origin}/submit-on-input`)
@@ -153,7 +178,7 @@ test.skipIf(!existsSync(chromium.executablePath()))(
     expect(addresses.join(' ')).not.toContain(login.username)
 
     await page.goto(`${origin}/script`)
-    expect(await signIn(page, login, await controls(), signal)).toEqual({
+    expect(await signIn(page, login, await controls(), seal, signal)).toEqual({
       text: expect.stringMatching(/^Submitted/),
     })
     await expect.poll(() => sent.at(-1)?.url()).toBe(`${origin}/script-session`)
@@ -169,6 +194,7 @@ test.skipIf(!existsSync(chromium.executablePath()))(
           password: widget.password,
           submitLabel: 'Log In',
         },
+        seal,
         signal,
       ),
     ).toEqual({ text: expect.stringMatching(/^Submitted/) })
@@ -184,26 +210,8 @@ test.skipIf(!existsSync(chromium.executablePath()))(
     expect(snapshot).toMatch(/textbox "Password" .*\[ref=\w+\]: ••••••••$/m)
     expect(snapshot).not.toMatch(/secret|spaces/)
 
-    // A saved password shown as text, by a reveal button or the page
-    // echoing it, is masked too.
-    const saved = 'reveal: "me"  now'
     await page.goto(origin)
-    await page.getByLabel('Password').fill(saved)
-    await page
-      .getByLabel('Password')
-      .evaluate((field) => field.setAttribute('type', 'text'))
-    await page
-      .locator('body')
-      .evaluate(
-        (body, text) => body.insertAdjacentText('beforeend', text),
-        saved,
-      )
-    const revealed = maskSaved(await snapshotWithoutPasswords(page), [saved])
-    expect(revealed).not.toMatch(/reveal|now/)
-    expect(revealed).toContain('••••••••')
-
-    await page.goto(origin)
-    expect(await signIn(page, login, await controls(), signal)).toEqual({
+    expect(await signIn(page, login, await controls(), seal, signal)).toEqual({
       text: expect.stringMatching(/^Submitted/),
     })
     await expect.poll(() => sent.at(-1)?.url()).toBe(`${origin}/session`)
