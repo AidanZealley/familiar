@@ -140,7 +140,7 @@ Before each reply, memory searches on the words of the incoming message and appe
 - notes that match;
 - past exchanges that match and are **no longer in the model's view**, because they were summarised out of its context. Anything still in view needs no recalling.
 
-With a decision model (see [Conversation and memory](/familiar/use/conversation-and-memory/#models-and-reasoning)), one call judges which of those exchanges help and the rest are left out, keeping search's best five whatever it judges. On LongMemEval this kept as much evidence in about a quarter of the tokens. If the call fails or takes over two seconds, everything found is shown.
+With a decision model (see [Conversation and memory](/familiar/use/conversation-and-memory/#models-and-reasoning)), one call judges which of those exchanges help. The 12 likeliest are kept, plus search's best five whatever it judges. On LongMemEval this kept as much evidence in about a quarter of the tokens. If the call fails or takes over two seconds, everything found is shown.
 
 If the message names days or months ("in March", "on 4 June"), what falls on those days ranks first and everything else that matches follows. A date read wrongly, say last June for next June, only changes the order and never hides the evidence.
 

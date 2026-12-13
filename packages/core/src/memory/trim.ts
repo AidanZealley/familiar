@@ -11,8 +11,8 @@ type ExchangeHit = Extract<Hit, { kind: 'exchange' }>
  * Which of automatic recall's exchanges help with the message, as the
  * workspace's decision model judges them: one call, one yes-or-no question
  * per exchange. Measured on LongMemEval's 500 questions with Jev, keeping
- * those it rates 0.1 or more, and always search's top 5, kept 95% of the
- * evidence in about a quarter of the note (94% untrimmed). Notes aren't
+ * the best 12 it rates 0.1 or more, and always search's top 5, kept 95% of
+ * the evidence in about a quarter of the note (94% untrimmed). Notes aren't
  * judged: there are few, and they're short.
  */
 
@@ -22,6 +22,12 @@ const JUDGED = 80
 const ALWAYS = 5
 /** How likely an exchange must be to help for it to be kept. */
 const KEEP_FROM = 0.1
+/**
+ * How many of the likeliest to help are kept. A chat that stays on one
+ * subject has most of its exchanges rated over `KEEP_FROM`, so that alone
+ * leaves its note nearly whole.
+ */
+const LIKELIEST = 12
 /**
  * How long a judgment may hold up a turn before its note goes untrimmed.
  * Measured p90 0.76 s.
@@ -74,13 +80,20 @@ export async function keptExchanges(
     TIMEOUT,
     familiar,
   )
-  const likely = judged.map(({ exchange }) => {
-    const answer = answers?.[exchange.id]
-    return answer?.type === 'bool' ? answer.probability : undefined
-  })
-  // A judgment with any answer missing isn't one to trust.
-  if (likely.includes(undefined)) {
-    return undefined
+  const likely: { hit: Hit; probability: number }[] = []
+  for (const hit of judged) {
+    const answer = answers?.[hit.exchange.id]
+    // A judgment with any answer missing isn't one to trust.
+    if (answer?.type !== 'bool') {
+      return undefined
+    }
+    if (answer.probability >= KEEP_FROM) {
+      likely.push({ hit, probability: answer.probability })
+    }
   }
-  return new Set(judged.filter((_, i) => i < ALWAYS || likely[i]! >= KEEP_FROM))
+  likely.sort((a, b) => b.probability - a.probability)
+  return new Set([
+    ...judged.slice(0, ALWAYS),
+    ...likely.slice(0, LIKELIEST).map(({ hit }) => hit),
+  ])
 }
