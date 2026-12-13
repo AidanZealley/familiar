@@ -60,7 +60,8 @@ export const ComputerButton = ({ familiar }: ComputerButtonProps) => {
         {state && (
           <StatusDot
             tone={state.tone}
-            className="absolute right-1 bottom-1 size-3"
+            onIcon
+            className="absolute right-0.75 bottom-0.75 size-3.5"
           />
         )}
       </PopoverTrigger>

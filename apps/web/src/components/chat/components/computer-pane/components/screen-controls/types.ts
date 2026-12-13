@@ -10,6 +10,4 @@ export type ScreenControlsProps = {
   /** Whether this tab has control, so keys reach the screen. */
   controlling: boolean
   sendKey: SendKey
-  /** Changing it plays Take over's attention animation once. */
-  attention: number
 }

@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react'
+import { useRef } from 'react'
 import { toast } from 'sonner'
 import { ComputerScreen, type ScreenHandle } from '@/components/computer-screen'
-import { useComputerControl } from '@/lib/computer-control'
+import { takeOver, useComputerControl } from '@/lib/computer-control'
 import { useComputerView } from '@/lib/computer-view'
 import { ScreenControls } from './components/screen-controls'
 import type { ComputerPaneProps } from './types'
@@ -12,14 +12,12 @@ import type { ComputerPaneProps } from './types'
  * shows on the screen itself, as the cover a sleeping one wears. Take over
  * (and, while controlling, the keys and Hand back) sits under the screen,
  * never over it: in the pane's corner beside the chat, in a strip below it
- * on a phone. A click on the watched screen points to Take over.
+ * on a phone. A click on the watched screen offers Take over in a toast.
  */
 export const ComputerPane = ({ familiar }: ComputerPaneProps) => {
   const { part, showPart } = useComputerView()
   const controlling = useComputerControl(familiar.id, part) === 'held'
   const screen = useRef<ScreenHandle>(null)
-  // Bumped by a click on the watched screen, to point to Take over.
-  const [attention, setAttention] = useState(0)
 
   return (
     <div className="relative grid shrink-0 place-items-center bg-black docked:[container-type:size] docked:min-w-0 docked:flex-1 docked:p-4 docked:pb-14">
@@ -29,10 +27,15 @@ export const ComputerPane = ({ familiar }: ComputerPaneProps) => {
         onClick={
           controlling
             ? undefined
-            : () => {
-                toast('Take over to use it')
-                setAttention((count) => count + 1)
-              }
+            : () =>
+                // One at a time, however many clicks.
+                toast('Take over to use it', {
+                  id: 'take-over',
+                  action: {
+                    label: 'Take over',
+                    onClick: () => takeOver(familiar, part),
+                  },
+                })
         }
       >
         <ComputerScreen
@@ -51,7 +54,6 @@ export const ComputerPane = ({ familiar }: ComputerPaneProps) => {
         onPartChange={showPart}
         controlling={controlling}
         sendKey={(...key) => screen.current?.sendKey(...key)}
-        attention={attention}
       />
     </div>
   )

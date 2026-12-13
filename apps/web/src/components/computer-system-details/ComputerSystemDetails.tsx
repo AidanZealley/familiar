@@ -1,6 +1,13 @@
-import { BrowsersIcon, CpuIcon } from '@phosphor-icons/react'
+import { BrowsersIcon, CpuIcon, MoonIcon } from '@phosphor-icons/react'
 import { useQuery } from '@tanstack/react-query'
 import { HourglassSpinner } from '@/components/hourglass-spinner'
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/components/ui/empty'
 import type { Usage } from '@familiar-ai/computer'
 import {
   computerDetailQuery,
@@ -24,8 +31,9 @@ const amount = (
 /**
  * A Familiar's computer in detail, read only while this is shown: what it's
  * doing, when it started or slept, what it's using, its tabs, programs,
- * what's installed beyond its image, and its system. Only what its host reported appears: a host that can't tell
- * something, or a sleeping computer, simply shows less.
+ * what's installed beyond its image, and its system. Only what its host
+ * reported appears: a host that can't tell something simply shows less, and a
+ * sleeping computer says it's asleep in place of what it's doing.
  */
 export const ComputerSystemDetails = ({
   familiar,
@@ -68,7 +76,23 @@ export const ComputerSystemDetails = ({
           {describeCall(call)}
         </p>
       ))}
-      {when && <p className="text-muted-foreground">{when}</p>}
+      {current?.state === 'asleep' ? (
+        // Asleep, it reports nothing live: say so rather than open empty.
+        <Empty className="p-4">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <MoonIcon />
+            </EmptyMedia>
+            <EmptyTitle>Asleep</EmptyTitle>
+            <EmptyDescription>
+              {when && <span className="block">{when}.</span>}
+              It wakes when {familiar.name} needs it or you take over.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        when && <p className="text-muted-foreground">{when}</p>
+      )}
       {(detail?.cpu || detail?.memory || detail?.processes || detail?.disk) && (
         <div className="flex flex-col gap-2">
           {detail.cpu && (
