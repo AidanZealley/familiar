@@ -104,7 +104,7 @@ Your settings UI can manage them with `GET`, `PUT` and `DELETE …/logins`. They
 
 Once a saved password is filled in, the browser tools can't see or use that page until it's replaced, so a "show password" button reveals nothing. The Familiar carries on in a new tab. If the login needs you, such as for a code, take over the browser and finish it.
 
-**The trust boundary.** The Familiar never gets a saved password or the browser's cookies, not even through its shell. But once signed in, it can do whatever the account allows, such as creating an API token. Save a login only where you'd let the Familiar use the account, and prefer accounts made for it. The site is trusted too: it could show the password on a later page. A password you type yourself is hidden only while you have control, so leave the page before handing back.
+**The trust boundary.** The Familiar never gets a saved password or the browser's cookies, not even through its shell. But once signed in, it can do whatever the account allows, such as creating an API token. Save a login only where you'd let the Familiar use the account, and prefer accounts made for it. The site is trusted too: it could show the password on a later page. If you hand back with a password you typed still filled in, that page is hidden the same way. One you've made visible with a "show password" button may be missed, so hide it or leave the page first.
 
 ## Limits
 

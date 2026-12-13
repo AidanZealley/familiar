@@ -31,6 +31,7 @@ export const browserServer = (
     activity,
     control,
     onTakeOver: browser.open,
+    onHandBack: browser.sealFilled,
     info: async () => ({ tabs: await browser.tabs() }),
     handlers: {
       browser_snapshot: async () => text(await browser.use()),

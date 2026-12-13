@@ -14,11 +14,8 @@ import { EXTENSION_DIR } from './layout.ts'
 import { readPart } from './read-part.ts'
 import { signIn, type SavedLogin } from './sign-in.ts'
 
-/** A page a saved password was filled into, as the document it then held. */
-type Seal = { page: Page; loader: string }
-
 const SEALED =
-  "The open page is hidden from you, as a saved password was filled into it. Use browser_navigate to carry on: it opens the address in a new tab. If the login needs the person, such as for a code, ask them to take over the browser and finish in the login's tab."
+  "The open page is hidden from you, as a password was filled into it. Use browser_navigate to carry on: it opens the address in a new tab. If the login needs the person, such as for a code, ask them to take over the browser and finish in the login's tab."
 const NOT_WEB =
   "The open tab isn't a web page, so the browser tools can't use it. Use browser_navigate to open one."
 const STARTED =
@@ -35,9 +32,10 @@ const CHOOSER =
  *
  * This is the one place that gives a tool a page, so the one place that
  * decides whether it may have it. It must be a web page, and not sealed:
- * from just before `signIn` fills a saved password, the document it's filled
- * into is never shown to the Familiar or acted on for it, until another
- * document replaces it or its page closes. `agentControl` runs its
+ * from just before `signIn` fills a saved password, or a person hands back
+ * with a password filled in, the document that holds it is never shown to the
+ * Familiar or acted on for it, until another document replaces it or its page
+ * closes. `agentControl` runs its
  * methods one at a time, and never while a person has control.
  */
 export function openBrowser(
@@ -45,7 +43,11 @@ export function openBrowser(
   { headless = false, extension = EXTENSION_DIR } = {},
 ) {
   let running: Promise<BrowserContext> | undefined
-  let seal: Seal | undefined
+  /**
+   * Each sealed page, with the loader ID of the document it then held, or
+   * undefined if it couldn't say, which seals the page for good.
+   */
+  const seals = new WeakMap<Page, string | undefined>()
   /** Whether the action under way has opened a file chooser. */
   let chooser = false
   /**
@@ -106,10 +108,13 @@ export function openBrowser(
 
   /** Whether `page` still holds the sealed document, or can't say. */
   const isSealed = async (page: Page) => {
-    if (seal?.page !== page) {
+    if (!seals.has(page)) {
       return false
     }
-    const { loader } = seal
+    const loader = seals.get(page)
+    if (loader === undefined) {
+      return true
+    }
     return (await within(loaderOf(page), loader).catch(() => loader)) === loader
   }
 
@@ -204,6 +209,28 @@ export function openBrowser(
       await allow(page)
       return page.screenshot({ type: 'png', signal })
     },
+    /**
+     * Seals every page a person leaves a password filled in on, as they hand
+     * back. Never throws: a page that can't say in time is sealed too.
+     */
+    sealFilled: async () => {
+      const context = await running?.catch(() => undefined)
+      await Promise.all(
+        (context?.pages() ?? []).map(async (page) => {
+          // Read first, so a document that then replaces it isn't sealed.
+          const loader = await within<string | undefined>(
+            loaderOf(page),
+            undefined,
+          ).catch(() => undefined)
+          if (
+            !(await isSealed(page)) &&
+            (await within(holdsPassword(page), true).catch(() => true))
+          ) {
+            seals.set(page, loader)
+          }
+        }),
+      )
+    },
     /** Fills and submits a saved login on the shown page: see `signIn`. */
     signIn: async (
       login: SavedLogin,
@@ -216,14 +243,7 @@ export function openBrowser(
         page,
         login,
         controls,
-        async () => {
-          // One seal at a time: the page sealed before goes, if it's still
-          // as it was, before this one takes its place.
-          if (seal && (await isSealed(seal.page))) {
-            await seal.page.close()
-          }
-          seal = { page, loader: await loaderOf(page) }
-        },
+        async () => void seals.set(page, await loaderOf(page)),
         signal,
       )
     },
@@ -303,6 +323,28 @@ async function loaderOf(page: Page) {
   } finally {
     await session.detach()
   }
+}
+
+/**
+ * Whether a password is filled in anywhere on `page`: in a password field, or
+ * one that says it's for a password, as a "show password" button may have
+ * made it plain text.
+ */
+async function holdsPassword(page: Page) {
+  const filled = await Promise.all(
+    page
+      .frames()
+      .map((frame) =>
+        frame
+          .locator('input:is([type=password], [autocomplete$="-password" i])')
+          .evaluateAll((fields) =>
+            fields.some(
+              (field) => (field as unknown as { value: string }).value,
+            ),
+          ),
+      ),
+  )
+  return filled.includes(true)
 }
 
 export type Browser = ReturnType<typeof openBrowser>

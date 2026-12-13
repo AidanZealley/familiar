@@ -240,14 +240,50 @@ test.skipIf(!existsSync(chromium.executablePath()))(
     })
     expect(await call('browser_snapshot')).toContain('Log in')
 
-    // Signing in elsewhere closes a page still sealed.
+    // Signing in elsewhere leaves a page still sealed hidden.
     await signIn(`${origin}/login?wrong`)
     await signIn(`${origin}/login`)
     await asPerson(async (context) => {
-      expect(
-        context.pages().filter((page) => page.url().endsWith('?wrong')),
-      ).toEqual([])
+      await context
+        .pages()
+        .find((page) => page.url().endsWith('?wrong'))!
+        .bringToFront()
     })
+    await expectHidden(familiar)
+  },
+  60_000,
+)
+
+test.skipIf(!existsSync(chromium.executablePath()))(
+  'every page a person leaves a password typed in on is hidden once they hand back',
+  async () => {
+    const origin = await site()
+    const familiar = await agent()
+    const { call, asPerson } = familiar
+    await call('browser_navigate', { url: `${origin}/login` })
+
+    // Two at once, and the Familiar's look was already waiting.
+    let waiting: Promise<string> | undefined
+    await asPerson(async (context) => {
+      const [first] = context.pages()
+      await first!.getByLabel('Password').fill(password)
+      const second = await context.newPage()
+      await second.goto(`${origin}/login?two`)
+      await second.getByLabel('Password').fill(password)
+      waiting = call('browser_snapshot')
+    })
+    expect(await waiting).toMatch(/hidden from you/)
+    await expectHidden(familiar)
+    await asPerson((context) => context.pages()[0]!.bringToFront())
+    await expectHidden(familiar)
+
+    // A page left without one is seen as usual.
+    await asPerson((context) =>
+      context.pages()[0]!.getByLabel('Password').fill(''),
+    )
+    await expectHidden(familiar)
+    await asPerson((context) => context.pages()[0]!.goto(`${origin}/login`))
+    expect(await call('browser_snapshot')).toContain('Show password')
   },
   60_000,
 )
