@@ -11,13 +11,24 @@ const colours = {
 }
 
 /** Decorative: the status label beside it says the same in words. */
-export const StatusDot = ({ tone, className }: StatusDotProps) => (
+export const StatusDot = ({ tone, onIcon, className }: StatusDotProps) => (
   <span
     aria-hidden
-    className={cn('grid size-4 shrink-0 place-items-center', className)}
+    className={cn(
+      'grid size-4 shrink-0 place-items-center',
+      // Opaque too, for the same reason as off.
+      onIcon &&
+        tone === 'busy' &&
+        'bg-[color-mix(in_oklab,var(--foreground)_12%,var(--background))]',
+      className,
+    )}
   >
     {tone === 'busy' ? (
-      <HourglassSpinner className="text-muted-foreground" />
+      <HourglassSpinner
+        className={
+          onIcon ? 'size-2.5 text-foreground' : 'text-muted-foreground'
+        }
+      />
     ) : (
       <span className={cn('size-2', colours[tone])} />
     )}

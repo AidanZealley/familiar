@@ -14,7 +14,6 @@ export const ScreenControls = ({
   onPartChange,
   controlling,
   sendKey,
-  attention,
 }: ScreenControlsProps) => (
   <div
     // Leaves the keyboard's focus on the screen.
@@ -28,6 +27,6 @@ export const ScreenControls = ({
         <ScreenKeys key={part} sendKey={sendKey} />
       </div>
     )}
-    <TakeOverButton familiar={familiar} part={part} attention={attention} />
+    <TakeOverButton familiar={familiar} part={part} />
   </div>
 )
