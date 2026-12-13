@@ -218,9 +218,9 @@ test('calls on the display run one at a time, and a take-over or a stop lets non
   const meanwhile = call('meanwhile', false)
   person.abort()
   expect(await action).toMatchObject({ ran: false })
-  expect(await meanwhile).toMatchObject({ ran: false })
   await vi.waitFor(() => running.get('look')!())
   expect(await look).toMatchObject({ ran: true })
+  expect(await meanwhile).toMatchObject({ ran: false })
   expect(ran).toEqual(['first', 'look'])
 })
 
