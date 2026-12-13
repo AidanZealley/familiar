@@ -19,18 +19,21 @@ type Env = {
 export class Bot extends DurableObject<Env> {
   /** Changes whenever the object restarts. */
   readonly instance = crypto.randomUUID()
+  readonly outbox = this.env.OUTBOX.get(
+    this.env.OUTBOX.idFromName(this.ctx.id.toString()),
+  )
   readonly workspace = new DurableWorkspace(this.ctx, {
-    workspace: () => ({
-      models: testModels(),
-      chatModel: { provider: 'faux', modelId: 'faux-1' },
-      timeZone: this.env.TIME_ZONE,
-      // Scripts run on the object's own thread: the simplest sandbox.
-      codemodeSandbox: createInlineCodemodeSandbox(),
-      notify: (notification) =>
-        this.env.OUTBOX.get(
-          this.env.OUTBOX.idFromName(this.ctx.id.toString()),
-        ).add(notification),
-    }),
+    workspace: async () => {
+      await this.outbox.addStart(this.instance)
+      return {
+        models: testModels(),
+        chatModel: { provider: 'faux', modelId: 'faux-1' },
+        timeZone: this.env.TIME_ZONE,
+        // Scripts run on the object's own thread: the simplest sandbox.
+        codemodeSandbox: createInlineCodemodeSandbox(),
+        notify: (notification) => this.outbox.add(notification),
+      }
+    },
     // Its one Familiar, made on first open; the tests talk in the owner's DM.
     setup: async (workspace) => {
       if (!(await workspace.familiars.list()).length) {
@@ -69,11 +72,12 @@ export class Bot extends DurableObject<Env> {
   }
 }
 
-/** Notifications, kept apart from the bot so reading them never wakes it. */
+/** Notifications and starts, kept apart from the bot so reading them never wakes it. */
 export class Outbox extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS sent (body TEXT)')
+    ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS starts (instance TEXT)')
   }
 
   add({ body }: Notification) {
@@ -85,6 +89,21 @@ export class Outbox extends DurableObject<Env> {
       .exec<{ body: string }>('SELECT body FROM sent ORDER BY rowid')
       .toArray()
       .map(({ body }) => body)
+  }
+
+  addStart(instance: string) {
+    this.ctx.storage.sql.exec(
+      'INSERT INTO starts (instance) VALUES (?)',
+      instance,
+    )
+  }
+
+  /** Every instance of the bot that has started, oldest first. */
+  starts() {
+    return this.ctx.storage.sql
+      .exec<{ instance: string }>('SELECT instance FROM starts ORDER BY rowid')
+      .toArray()
+      .map(({ instance }) => instance)
   }
 }
 
@@ -102,6 +121,10 @@ export default {
       case 'notifications':
         return Response.json(
           await env.OUTBOX.get(env.OUTBOX.idFromName(id.toString())).list(),
+        )
+      case 'starts':
+        return Response.json(
+          await env.OUTBOX.get(env.OUTBOX.idFromName(id.toString())).starts(),
         )
       default: {
         // `/<name>/api/...` is Familiar's own HTTP API.
