@@ -18,6 +18,7 @@ type Control = {
     checkValidity(): boolean
   } | null
   readonly formAction?: string
+  readonly type?: string
   hasAttribute(name: string): boolean
   removeAttribute(name: string): void
 }
@@ -170,8 +171,10 @@ async function secureForm(
       // `elements` leaves out image buttons, which submit it all the same;
       // they're found in the form's own document or shadow root.
       const submitters = [
-        ...Array.from(form.elements).filter((control) =>
-          control.matches('button:not([type]), [type=submit]'),
+        ...Array.from(form.elements).filter(
+          (control) =>
+            // Not its attribute, as a button's type is submit unless it says.
+            control.type === 'submit',
         ),
         ...Array.from(
           field!.getRootNode().querySelectorAll('input[type=image]'),

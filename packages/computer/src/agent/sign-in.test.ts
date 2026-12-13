@@ -19,6 +19,10 @@ const pages: Record<string, string> = {
   '/': form(),
   '/foreign-action': form(`method="post" action="${other}/session"`),
   '/foreign-button': form(undefined, `formaction="${other}/session"`),
+  '/foreign-button-type': form(
+    undefined,
+    `type="" formaction="${other}/session"`,
+  ),
   // Left out of the form's elements, but it submits the form all the same.
   '/foreign-image': form().replace(
     '</form>',
@@ -135,6 +139,7 @@ test.skipIf(!existsSync(chromium.executablePath()))(
     await refused(other, /browser is on https:\/\/other\.example\.test/)
     await refused('/foreign-action', /another site/)
     await refused('/foreign-button', /another site/)
+    await refused('/foreign-button-type', /another site/)
     await refused('/foreign-image', /another site/)
     await refused('/foreign-image-shadow', /another site/)
     await refused('/framed', /Couldn't use those controls/)
@@ -209,6 +214,15 @@ test.skipIf(!existsSync(chromium.executablePath()))(
     expect(snapshot).toContain('name: kept')
     expect(snapshot).toMatch(/textbox "Password" .*\[ref=\w+\]: ••••••••$/m)
     expect(snapshot).not.toMatch(/secret|spaces/)
+
+    // Nor where the snapshot puts it on a line of its own, as it does for a
+    // field with a placeholder besides its label.
+    await page
+      .getByLabel('Password')
+      .evaluate((field) => field.setAttribute('placeholder', 'Yours'))
+    const under = await snapshotWithoutPasswords(page)
+    expect(under).toMatch(/- text: ••••••••/)
+    expect(under).not.toMatch(/secret|spaces/)
 
     await page.goto(origin)
     expect(await signIn(page, login, await controls(), seal, signal)).toEqual({

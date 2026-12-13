@@ -219,9 +219,9 @@ export type Browser = ReturnType<typeof openBrowser>
  * the model never reads one, such as one a person typed.
  *
  * Fields are found by identity, not by their value, since the snapshot
- * quotes and reflows values: each password field with a value is
- * snapshotted alone, which gives its ref, and that ref's line is masked.
- * If any such field has no ref, as when it's hidden or the page changed
+ * quotes and reflows values: each password field is snapshotted alone,
+ * which gives its ref, and that ref's value is masked, on its own line or on
+ * a `text` line under it. If one with a value has no ref, as when it's hidden or the page changed
  * meanwhile, every value in the snapshot is masked instead.
  */
 export async function snapshotWithoutPasswords(page: Page) {
@@ -234,7 +234,7 @@ export async function snapshotWithoutPasswords(page: Page) {
             field.inputValue({ timeout: 1000 }),
             field.ariaSnapshot({ mode: 'ai', timeout: 1000 }),
           ])
-          return value ? (own.match(REF)?.[1] ?? null) : undefined
+          return own.match(REF)?.[1] ?? (value ? null : undefined)
         }),
       )
     }),
@@ -243,11 +243,17 @@ export async function snapshotWithoutPasswords(page: Page) {
   const all = found.includes(null)
   // Last, as refs lead to elements only until the next snapshot of any kind.
   const snapshot = await page.ariaSnapshot({ mode: 'ai' })
+  /** Whether the latest line with a ref is masked, so the text under it is too. */
+  let masking = false
   return snapshot
     .split('\n')
     .map((line) => {
       const ref = line.match(REF)?.[1]
-      if (!ref || (!all && !found.includes(ref))) {
+      if (!ref) {
+        return masking ? line.replace(/^(\s*- text:).*/, '$1 ••••••••') : line
+      }
+      masking = all || found.includes(ref)
+      if (!masking) {
         return line
       }
       const field = line.match(FIELD)
