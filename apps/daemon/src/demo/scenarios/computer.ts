@@ -23,7 +23,7 @@ export const computer: Scenario = {
       fauxAssistantMessage(
         fauxText(
           /Exit code 0/.test(output)
-            ? "There's a clock ticking on my screen: open my computer from the header to watch it."
+            ? "There's a clock ticking on my desktop: open my computer from the header, then Desktop, to watch it."
             : `My computer couldn't do that: ${output}`,
         ),
       ),
