@@ -15,8 +15,22 @@ export type SettingsItem = {
   danger?: boolean
 }
 
+/** One page within a category, such as a connection. */
+export type SettingsPage = {
+  /** Unique within its category. */
+  id: string
+  label: string
+  /** Beside the label in the list to switch to, such as a status. */
+  media?: ReactNode
+}
+
 export type SettingsCategory = SettingsItem & {
   description?: ReactNode
+  /**
+   * The pages it opens, in order. Its content shows the one `useDialogPage`
+   * names, without a heading or a way back: the dialog has both.
+   */
+  pages?: SettingsPage[]
   content: ReactNode
 }
 

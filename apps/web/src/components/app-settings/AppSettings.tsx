@@ -15,7 +15,11 @@ import {
 } from '@phosphor-icons/react'
 import { useQuery } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
-import { Connections, useNeedsAttention } from '@/components/connections'
+import {
+  Connections,
+  useConnectionPages,
+  useNeedsAttention,
+} from '@/components/connections'
 import { NotificationSetting } from '@/components/notification-setting'
 import { SettingsDialog } from '@/components/settings-dialog'
 import { Badge } from '@/components/ui/badge'
@@ -37,6 +41,7 @@ import { YourProfile } from './components/your-profile'
 /** The one Settings: you and this device, then the workspace. */
 export const AppSettings = () => {
   const needsYou = useNeedsAttention()
+  const connectionPages = useConnectionPages()
   const me = useWorkspace((state) => state.me)
   // Only where the daemon keeps the limit.
   const { data: maxComputers } = useQuery(computerLimitQuery)
@@ -108,6 +113,7 @@ export const AppSettings = () => {
                   {needsYou}
                 </Badge>
               ),
+              pages: connectionPages,
               content: <Connections />,
             },
             {
