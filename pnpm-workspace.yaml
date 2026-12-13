@@ -7,11 +7,11 @@ packages:
 # the client's Hono types the server's routes. MCP transports cross the
 # core/daemon boundary and use the same SDK version.
 catalog:
-  '@earendil-works/chord': 1.8.0
-  '@earendil-works/pi-ai': 1.8.0
-  '@earendil-works/pi-durable': 1.8.0
-  '@earendil-works/pi-codemode': 1.8.0
-  '@earendil-works/pi-schema': 1.8.0
+  '@earendil-works/chord': 1.10.0
+  '@earendil-works/pi-ai': 1.10.0
+  '@earendil-works/pi-durable': 1.10.0
+  '@earendil-works/pi-codemode': 1.10.0
+  '@earendil-works/pi-schema': 1.10.0
   '@modelcontextprotocol/client': 2.4.0
   '@modelcontextprotocol/server': 2.4.0
   hono: 4.13.13
