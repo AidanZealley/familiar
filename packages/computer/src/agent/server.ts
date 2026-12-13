@@ -77,6 +77,8 @@ export type AgentOptions<Tools extends Record<string, ComputerTool>> = {
   control: AgentControl
   /** Readies the screen for a person who has just taken over. */
   onTakeOver?: () => Promise<unknown>
+  /** Finishes before the Familiar may look or act again. */
+  onHandBack?: () => Promise<void>
   /** What the info tool tells of this part, besides what it's doing. */
   info: () => Promise<Partial<ComputerInfo>>
   /** Calls wait for it to finish, and the first to run carries its note. */
@@ -94,6 +96,7 @@ export function agentServer<Tools extends Record<string, ComputerTool>>({
   activity,
   control,
   onTakeOver,
+  onHandBack,
   info,
   restored,
 }: AgentOptions<Tools>) {
@@ -188,13 +191,17 @@ export function agentServer<Tools extends Record<string, ComputerTool>>({
         async () => {
           let stop = () => {}
           try {
-            const refused = await control.hold(ctx.mcpReq.signal, () => {
-              stop = progress(ctx, 'The person has control.')
-              // They have it either way, so its failure isn't theirs to see.
-              void onTakeOver?.().catch((error: unknown) =>
-                console.error(error),
-              )
-            })
+            const refused = await control.hold(
+              ctx.mcpReq.signal,
+              () => {
+                stop = progress(ctx, 'The person has control.')
+                // They have it either way, so its failure isn't theirs to see.
+                void onTakeOver?.().catch((error: unknown) =>
+                  console.error(error),
+                )
+              },
+              onHandBack,
+            )
             return refused ? text(refused, true) : text('Handed back.')
           } finally {
             stop()

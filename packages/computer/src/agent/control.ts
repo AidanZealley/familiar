@@ -51,11 +51,13 @@ export function agentControl(thing: 'computer' | 'browser') {
   return {
     /**
      * Gives a person control until `signal` aborts, calling `onHeld`
-     * once they have it, or answers why not: someone else has it.
+     * once they have it, or answers why not: someone else has it. If they
+     * had it, it's theirs until `onHandBack` has finished.
      */
     hold: async (
       signal: AbortSignal,
       onHeld: () => void,
+      onHandBack?: () => Promise<void>,
     ): Promise<string | undefined> => {
       if (state === 'person') {
         return `Someone else is using this ${thing}.`
@@ -66,14 +68,18 @@ export function agentControl(thing: 'computer' | 'browser') {
       state = 'person'
       let handBack!: () => void
       handedBack = new Promise((resolve) => (handBack = resolve))
-      await Promise.race([running, aborted(signal)])
-      if (!signal.aborted) {
-        onHeld()
-        await aborted(signal)
+      try {
+        await Promise.race([running, aborted(signal)])
+        if (!signal.aborted) {
+          onHeld()
+          await aborted(signal)
+          await onHandBack?.()
+        }
+      } finally {
+        state = 'returned'
+        handBacks++
+        handBack()
       }
-      state = 'returned'
-      handBacks++
-      handBack()
       return undefined
     },
     /**
