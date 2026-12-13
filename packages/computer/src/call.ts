@@ -7,6 +7,7 @@ import type {
 } from '@familiar-ai/core/extensions'
 import type { ComputerHost } from './host.ts'
 import { shorten } from './shorten.ts'
+import { partOf } from './tools.ts'
 
 /**
  * Calls `tool` on the calling Familiar's own computer, as a tool result for
@@ -29,7 +30,10 @@ export async function callComputer(
       args,
       context.abortSignal,
       // The chat shows it, as "Waiting for you to hand back".
-      () => void api.details({ waiting: true }, context).catch(() => {}),
+      () =>
+        void api
+          .details({ waiting: true, part: partOf(tool) }, context)
+          .catch(() => {}),
     )
   } catch (error) {
     // Stopped, or the host is closing: Pi reports that itself.

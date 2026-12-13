@@ -1,8 +1,11 @@
 import type { FamiliarSummary } from '@familiar-ai/client'
+import type { ComputerPart } from '@familiar-ai/computer'
 import type { Ref } from 'react'
 
 export type ComputerScreenProps = {
   familiar: FamiliarSummary
+  /** Which part's screen. */
+  part: ComputerPart
   /** Full screen says more while asleep; small views say less. */
   size?: 'small' | 'large'
   /**

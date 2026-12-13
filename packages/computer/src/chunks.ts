@@ -7,6 +7,7 @@ import type { FamiliarId } from '@familiar-ai/core'
 import type { CallToolResult } from '@modelcontextprotocol/client'
 import type { ComputerHost } from './host.ts'
 import { shorten } from './shorten.ts'
+import { partOf } from './tools.ts'
 
 /**
  * A file copied to or from `familiar`'s computer in many calls of `tool`,
@@ -30,7 +31,10 @@ export function chunks(
         args,
         context.abortSignal,
         // The chat shows it, as "Waiting for you to hand back".
-        () => void api.details({ waiting: true }, context).catch(() => {}),
+        () =>
+          void api
+            .details({ waiting: true, part: partOf(tool) }, context)
+            .catch(() => {}),
       )
       const text = result.content
         .flatMap((block) => (block.type === 'text' ? [block.text] : []))

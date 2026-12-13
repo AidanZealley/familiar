@@ -6,6 +6,7 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ComputerScreen } from '@/components/computer-screen'
+import { ComputerTabs } from '@/components/computer-tabs'
 import { StatusDot } from '@/components/status-dot'
 import { Button } from '@/components/ui/button'
 import {
@@ -32,7 +33,7 @@ export const ComputerButton = ({ familiar }: ComputerButtonProps) => {
     enabled: hasComputer === true,
   })
   const [open, setOpen] = useState(false)
-  const { show } = useComputerView()
+  const { part, show, showPart } = useComputerView()
 
   if (!hasComputer) {
     return null
@@ -67,6 +68,12 @@ export const ComputerButton = ({ familiar }: ComputerButtonProps) => {
         align="end"
         className="max-h-(--available-height) w-[min(24rem,calc(100vw-1rem))] gap-3 overflow-y-auto p-3"
       >
+        <ComputerTabs
+          familiar={familiar}
+          part={part}
+          onChange={showPart}
+          className="w-full"
+        />
         {/* The whole preview opens full screen; nothing on it reaches the
             computer. */}
         <div className="relative">
@@ -76,7 +83,7 @@ export const ComputerButton = ({ familiar }: ComputerButtonProps) => {
             onClick={() => showView('full')}
             className="group/preview relative block w-full cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <ComputerScreen familiar={familiar} input={false} />
+            <ComputerScreen familiar={familiar} part={part} input={false} />
             <span
               aria-hidden
               className="absolute top-1.5 right-1.5 grid size-7 place-items-center bg-black/60 text-white group-hover/preview:bg-black/80"
@@ -93,8 +100,8 @@ export const ComputerButton = ({ familiar }: ComputerButtonProps) => {
             <PictureInPictureIcon />
           </Button>
         </div>
-        <ControlBanner familiar={familiar} />
-        <TakeOverButton familiar={familiar} />
+        <ControlBanner familiar={familiar} part={part} />
+        <TakeOverButton familiar={familiar} part={part} />
         <ComputerDetails familiar={familiar} status={status} />
       </PopoverContent>
     </Popover>

@@ -170,9 +170,9 @@ test.skipIf(!hasImage)(
     )
 
     // Watching a sleeping computer finds no screen, and leaves it asleep.
-    expect(await host.screen(ada.id, new AbortController().signal)).toBe(
-      undefined,
-    )
+    expect(
+      await host.screen(ada.id, 'desktop', new AbortController().signal),
+    ).toBe(undefined)
     expect(await status()).toEqual({ state: 'asleep' })
 
     // A browser task, through the workspace, wakes its browser alone.
@@ -301,6 +301,7 @@ test.skipIf(!hasImage)(
       const leave = new AbortController()
       const reader = (await host.screen(
         ada.id,
+        'desktop',
         leave.signal,
       ))!.readable.getReader()
       const { value } = await reader.read()
@@ -638,6 +639,27 @@ test.skipIf(!hasImage)(
         ),
       { timeout: 10_000, interval: 500 },
     )
+
+    // While a person has the browser, the Familiar's looks at it wait, and
+    // its shell doesn't.
+    const person = new AbortController()
+    const { ended } = await host.control(ada, 'browser', person.signal)
+    const viewer = (await host.screen(ada, 'browser', person.signal))!
+    const { value } = await viewer.readable.getReader().read()
+    expect(Buffer.from(value!).toString()).toMatch(/^RFB 003\.008\n/)
+    let seen: string | undefined
+    const look = texts('browser_snapshot').then((text) => (seen = text))
+    expect(await texts('run_command', { command: 'echo working' })).toMatch(
+      /working/,
+    )
+    expect(await host.inspect(ada)).toMatchObject({
+      control: { browser: 'person', desktop: 'familiar' },
+      doing: [{ tool: 'browser_snapshot', part: 'browser', waiting: true }],
+    })
+    expect(seen).toBeUndefined()
+    person.abort()
+    await ended
+    expect(await look).toMatch(/A person used your browser.*signed in/s)
 
     // The shell, even as root, finds no browser: not its processes, profile,
     // display or agent. What an earlier version kept there is gone.

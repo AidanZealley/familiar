@@ -2,6 +2,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { ComputerScreen } from '@/components/computer-screen'
 import { StatusDot } from '@/components/status-dot'
 import type { ComputerStatus as Status } from '@familiar-ai/computer'
+import { defaultPart } from '@/lib/computer-view'
 import { computerStates } from '@/lib/computers'
 import type { ComputerStatusProps } from './types'
 
@@ -49,7 +50,11 @@ export const ComputerStatus = ({
           }
           className="w-40 shrink-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:w-28"
         >
-          <ComputerScreen familiar={familiar} input={false} />
+          <ComputerScreen
+            familiar={familiar}
+            part={defaultPart}
+            input={false}
+          />
         </button>
       )}
     </div>

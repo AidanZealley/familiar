@@ -224,9 +224,9 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
         restart !== undefined &&
         found &&
         !found.running &&
-        (await resources.outdated(name))
+        (await resources.outdated(found.name))
       if (outdated) {
-        await resources.remove('container', name)
+        await resources.remove('container', found!.name)
         found = undefined
       }
       if (!found) {
@@ -465,7 +465,9 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
         info: await agentInfo(looking(familiar, part)),
       })),
     )
-    const doing = told.flatMap(({ info }) => info.doing ?? [])
+    const doing = told.flatMap(({ part, info }) =>
+      (info.doing ?? []).map((call) => ({ ...call, part })),
+    )
     return {
       ...Object.assign({}, ...told.map(({ info }) => info)),
       doing: doing.length ? doing : undefined,
@@ -540,7 +542,7 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
         : result
     },
 
-    control: async (familiar, signal) => {
+    control: async (familiar, part, signal) => {
       // The agent's first progress says the person has control; the call
       // lasts until `signal` cancels it, or the connection ends.
       let held!: () => void
@@ -549,7 +551,7 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
       )
       const call = run(
         familiar,
-        'desktop',
+        part,
         CONTROL_TOOL,
         {},
         {
@@ -570,12 +572,12 @@ export function dockerHost(options: DockerHostOptions = {}): ComputerHost {
       }
     },
 
-    screen: async (familiar, signal) => {
+    screen: async (familiar, part, signal) => {
       // The viewer going or the host closing kills its Docker processes;
       // the exec also ends by itself when the computer stops, since Docker
       // ends an exec with its container.
       const watching = AbortSignal.any([signal, life.signal])
-      const name = resources.container(familiar, 'desktop')
+      const name = resources.container(familiar, part)
       const found = (await resources.containers(familiar, watching)).find(
         (owned) => owned.name === name,
       )

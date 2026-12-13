@@ -2,6 +2,7 @@ import { WrenchIcon } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { useFamiliars } from '@/lib/workspace'
 import { handBack, useComputerControl } from '@/lib/computer-control'
+import { partNames } from '@/lib/computers'
 import { Activity } from '../activity'
 import { NestedCalls } from './components/nested-calls'
 import { toolLabel } from './label'
@@ -9,7 +10,6 @@ import type { ToolCallProps } from './types'
 
 export const ToolCall = ({ call, familiar }: ToolCallProps) => {
   const id = useFamiliars().find((item) => item.id === familiar)?.id
-  const held = useComputerControl(id) === 'held'
   const { details } = call
   const waiting =
     call.status === 'running' &&
@@ -17,6 +17,11 @@ export const ToolCall = ({ call, familiar }: ToolCallProps) => {
     details !== null &&
     'waiting' in details &&
     details.waiting === true
+  const part =
+    waiting && 'part' in details && details.part === 'browser'
+      ? 'browser'
+      : 'desktop'
+  const held = useComputerControl(id, part) === 'held'
   // A script reads as itself, not as JSON with its newlines escaped.
   const script =
     call.name === 'codemode' && typeof call.arguments.code === 'string'
@@ -30,8 +35,8 @@ export const ToolCall = ({ call, familiar }: ToolCallProps) => {
           label={
             waiting
               ? held
-                ? 'Waiting for you to hand back the computer'
-                : 'Computer in use on another device'
+                ? `Waiting for you to hand back the ${part}`
+                : `${partNames[part]} in use on another device`
               : toolLabel(call.name, call.status)
           }
           active={call.status === 'running'}
@@ -50,7 +55,7 @@ export const ToolCall = ({ call, familiar }: ToolCallProps) => {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => id !== undefined && handBack(id)}
+            onClick={() => id !== undefined && handBack(id, part)}
           >
             Hand back
           </Button>

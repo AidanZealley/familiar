@@ -27,6 +27,7 @@ export const browserServer = (
     kindOf: () => ({ display: true, private: true }),
     activity,
     control,
+    onTakeOver: browser.open,
     info: async () => ({ tabs: await browser.tabs() }),
     handlers: {
       browser_snapshot: async () => text(await browser.use()),

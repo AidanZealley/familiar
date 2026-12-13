@@ -123,6 +123,8 @@ export function openBrowser(
   }
 
   return {
+    /** Starts the browser, or opens a tab, if needed, so a person finds one. */
+    open: current,
     /** Does `act`, if anything, on the shown page, and answers with its snapshot after. */
     use: async (act: (page: Page) => Promise<unknown> = async () => {}) => {
       const { page, started } = await current()

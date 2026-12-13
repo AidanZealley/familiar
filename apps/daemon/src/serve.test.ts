@@ -340,7 +340,7 @@ test("a computer's screen streams over its socket, which owns it", async () => {
   const viewers: { signal: AbortSignal; end: () => void }[] = []
   let running = true
   const host: ComputerHost = {
-    screen: async (_familiar, signal) => {
+    screen: async (_familiar, _part, signal) => {
       if (!running) {
         return undefined
       }
@@ -423,7 +423,7 @@ test("a person's control lasts as long as their socket", async () => {
   /** Why the computer refuses a take-over, once it does. */
   const refusal: { reason?: string } = {}
   const host: ComputerHost = {
-    control: async (_familiar, signal) => {
+    control: async (_familiar, _part, signal) => {
       if (refusal.reason) {
         throw new Error(refusal.reason)
       }
