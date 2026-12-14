@@ -2,7 +2,7 @@ import type { ClassifierQuestion } from '@earendil-works/pi-ai'
 import { localDay } from '../time.ts'
 import type { Decide } from '../workspace/decisions.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
-import { excerpt, type RecallHits } from './recall.ts'
+import { exchangeExcerpt, type RecallHits } from './recall.ts'
 import type { Hit } from './view.ts'
 
 type ExchangeHit = Extract<Hit, { kind: 'exchange' }>
@@ -72,7 +72,7 @@ export async function keptExchanges(
         memories: judged.map(({ exchange }) => ({
           id: exchange.id,
           day: localDay(exchange.at, timeZone),
-          said: excerpt(exchange.text, found.query),
+          said: exchangeExcerpt(exchange, found.query),
         })),
       },
       questions,

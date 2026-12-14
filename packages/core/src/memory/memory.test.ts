@@ -397,6 +397,7 @@ test('days counted back from today become the days they name, give or take', () 
     '2023-03-04..2023-03-04',
   ])
   expect(days('yesterday')).toEqual(['2023-03-08..2023-03-08'])
+  expect(days('last week')).toEqual(['2023-02-24..2023-03-08'])
   expect(days('last month')).toEqual(['2023-02-01..2023-02-28'])
   expect(days('I may go in a few days')).toEqual([])
 })
@@ -543,6 +544,28 @@ test('recall finds only a few scheduled runs, and nothing for a message with no 
   expect(note).toContain('the best 4 of 10 matches')
   expect(note).toContain('x10,')
   expect(noteFor('Can you?')).toBeNull()
+})
+
+test('a long exchange is recalled with what was said to the Familiar, even when only its reply matches', () => {
+  const index = createMemoryIndex(TEST_ZONE)
+  const input = 'I planted twelve saplings today.'
+  index.addExchange({
+    id: 'x1',
+    at: timeAt('2026-03-01 09:00'),
+    text: `${input}\n${'Well done. '.repeat(100)}Mulch keeps tomatoes moist.`,
+    input,
+    last: 2 as EntryId,
+  })
+  const view = { ...index, viewStart: () => 10 as EntryId } as MemoryView
+  const note = recallNote(
+    view,
+    'How are the tomatoes?',
+    timeAt('2026-03-10 09:00'),
+    { rooms: {} },
+    TEST_ZONE,
+  )
+  expect(note).toContain(input)
+  expect(note).toContain('Mulch keeps tomatoes moist.')
 })
 
 test('when the decision model rates every exchange helpful, only the likeliest are kept', async () => {
