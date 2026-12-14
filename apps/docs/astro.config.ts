@@ -43,6 +43,7 @@ export default defineConfig({
         },
       ],
       editLink: { baseUrl: `${repository}/edit/main/apps/docs/` },
+      components: { SiteTitle: './src/components/SiteTitle.astro' },
       customCss: [
         '@fontsource-variable/geist',
         '@fontsource-variable/jetbrains-mono',

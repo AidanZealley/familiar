@@ -66,7 +66,7 @@ export const Sidebar = ({ className }: SidebarProps) => {
       )}
     >
       <header className="flex h-(--chrome) shrink-0 items-center gap-2 border-b border-border/60 px-3 pt-(--status-bar)">
-        <h1 className="flex items-baseline gap-1 font-heading text-sm font-medium tracking-tight">
+        <h1 className="text-sm">
           <HomeLogo />
         </h1>
       </header>

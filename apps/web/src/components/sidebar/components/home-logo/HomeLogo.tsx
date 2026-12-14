@@ -14,7 +14,11 @@ export const HomeLogo = () => {
       onPointerLeave={() => setHovered(false)}
     >
       <ConnectionStatus hopping={hovered} />
-      familiar
+      <span
+        role="img"
+        aria-label="familiar"
+        className="h-[0.804em] w-[4.53em] shrink-0 bg-current mask-[url(/wordmark.svg)] mask-contain mask-no-repeat"
+      />
     </Link>
   )
 }

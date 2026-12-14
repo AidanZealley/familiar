@@ -1,6 +1,7 @@
 ---
 import GitBranch from '@phosphor-icons/core/regular/git-branch.svg'
 import { links } from './links'
+import Wordmark from '../components/Wordmark.astro'
 
 // Examples that run in the browser, in the docs.
 const demos = [
@@ -16,7 +17,7 @@ const demos = [
 ---
 
 <footer class="wrap foot">
-  <span class="wordmark">familiar</span>
+  <Wordmark />
   <p>
     <a href={links.docs}>Docs</a> ·
     <a class="with-icon" href={links.github}><GitBranch class="icon" aria-hidden="true" width={14} height={14} />GitHub</a> ·
@@ -45,10 +46,6 @@ const demos = [
     border-top: 1px solid var(--rule-strong);
     font-size: 0.8125rem;
     color: var(--muted);
-  }
-
-  .wordmark {
-    color: var(--text);
   }
 
   .with-icon {

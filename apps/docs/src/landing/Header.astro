@@ -1,10 +1,11 @@
 ---
 import DownloadSimple from '@phosphor-icons/core/regular/download-simple.svg'
 import { links } from './links'
+import Wordmark from '../components/Wordmark.astro'
 ---
 
 <header class="wrap top">
-  <a class="wordmark" href="/familiar/">familiar</a>
+  <a class="home" href="/familiar/"><Wordmark /></a>
   <nav aria-label="Primary">
     <a href={links.docs}>Docs</a>
     <a href={links.build}>Build</a>
@@ -24,6 +25,10 @@ import { links } from './links'
     justify-content: space-between;
     gap: 0.75rem 1.5rem;
     padding-block: 1.5rem;
+  }
+
+  .home {
+    text-decoration: none;
   }
 
   nav {
