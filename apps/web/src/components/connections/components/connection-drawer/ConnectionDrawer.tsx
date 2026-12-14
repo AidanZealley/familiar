@@ -27,7 +27,8 @@ export const ConnectionDrawer = ({
       onOpenChange={(next) => !next && onClose()}
       swipeDirection={mobile ? 'down' : 'right'}
     >
-      <DrawerContent>
+      {/* From the side, it keeps clear of a landscape phone's Dynamic Island. */}
+      <DrawerContent className="pr-(--inset-right)">
         <DrawerHeader>
           <DrawerTitle>{title}</DrawerTitle>
           <DrawerDescription>{description}</DrawerDescription>

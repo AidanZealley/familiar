@@ -96,9 +96,10 @@ export const SettingsDialog = ({
     <Dialog open onOpenChange={(open) => !open && void close()}>
       <DialogContent
         showCloseButton={false}
-        className="flex flex-col gap-0 overflow-hidden p-0 max-md:inset-0 max-md:h-(--app-height) max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:ring-0 md:h-[min(44rem,calc(100dvh-4rem))] md:max-w-4xl"
+        className="flex flex-col gap-0 overflow-hidden p-0 max-md:inset-0 max-md:h-(--app-height) max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:pr-(--inset-right) max-md:pl-(--inset-left) max-md:ring-0 md:h-[min(44rem,calc(100dvh-4rem))] md:max-w-[min(56rem,calc(100%-2rem-var(--inset-left)-var(--inset-right)))]"
       >
-        {/* On a phone it fills the screen, so its header matches the app's.
+        {/* Centred, it keeps clear of a landscape phone's Dynamic Island.
+            On a phone it fills the screen, so its header matches the app's.
             Its buttons' icons, not their padding, line up with the content:
             the close button's 10px inset is inside the right padding. */}
         <header className="flex shrink-0 items-center gap-2 border-b pt-(--status-bar) pr-1.5 pl-4 max-md:h-(--chrome) md:pr-3 md:pl-3">

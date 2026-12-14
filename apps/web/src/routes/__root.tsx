@@ -29,14 +29,16 @@ const Shell = () => {
     <div className="flex h-(--app-height) overflow-hidden">
       <Sidebar
         className={cn(
-          'w-full md:w-72 md:border-r',
+          'w-full pl-(--inset-left) max-md:pr-(--inset-right) md:w-[calc(18rem+var(--inset-left))] md:border-r',
           !home && 'max-md:hidden',
           fullScreen && 'hidden',
         )}
       />
       <main
         className={cn(
-          'relative flex min-w-0 flex-1 flex-col',
+          'relative flex min-w-0 flex-1 flex-col pr-(--inset-right)',
+          // The left edge is the sidebar's, unless the sidebar is hidden.
+          fullScreen ? 'pl-(--inset-left)' : 'max-md:pl-(--inset-left)',
           home && 'max-md:hidden',
         )}
       >

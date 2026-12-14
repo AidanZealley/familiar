@@ -95,10 +95,16 @@
  * short of the screen but draw it from the top, leaving a gap below; there the
  * large viewport is the whole screen. iOS also blurs a little past the status
  * bar there, so the header starts a little lower.
+ *
+ * In landscape, iOS insets both sides equally for the notch or Dynamic
+ * Island, whichever way the phone is turned; the shell pads its outer edges
+ * by these so content clears it while backgrounds still reach the edge.
  */
 :root {
   --app-height: 100svh;
   --status-bar: env(safe-area-inset-top);
+  --inset-left: env(safe-area-inset-left);
+  --inset-right: env(safe-area-inset-right);
   --chrome: calc(3.5rem + var(--status-bar));
   --page-width: 48rem;
 }
