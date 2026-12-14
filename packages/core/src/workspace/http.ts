@@ -11,7 +11,7 @@ import { memoryRoutes } from '../memory/http.ts'
 import { scheduleRoutes } from '../schedules/http.ts'
 import { QuestionError, QuestionGone, type Answer } from '../questions/index.ts'
 import type { FamiliarId } from './familiars.ts'
-import type { Workspace } from './index.ts'
+import type { Workspace, WorkspaceFamiliar } from './index.ts'
 
 /**
  * A blank name or persona, a model that isn't a model choice, or a
@@ -408,31 +408,32 @@ export function familiarRoutes(workspace: Workspace) {
       )
       .route('/:familiar/model', modelRoutes(familiarOf))
       .get('/:familiar/events', (c) => {
-        // Opened only once the stream is allowed and the Familiar exists.
-        const familiar = () => familiarOf(c)
+        // Found only once the stream is allowed, and before it starts: the
+        // path can't be read after the response.
+        let familiar: WorkspaceFamiliar
         return streamEvents(
           c,
           [
             {
               operation: 'events.model',
               open: (stream) =>
-                stream.document('model', () => familiar().watchModel()),
+                stream.document('model', () => familiar.watchModel()),
             },
             {
               operation: 'events.memory',
               open: (stream) =>
-                stream.document('memory', () => familiar().memory.watch()),
+                stream.document('memory', () => familiar.memory.watch()),
             },
             {
               operation: 'events.schedules',
               open: (stream) =>
-                stream.document('schedules', () =>
-                  familiar().schedules.watch(),
-                ),
+                stream.document('schedules', () => familiar.schedules.watch()),
             },
           ],
           { familiar: idOf(c) },
-          familiar,
+          () => {
+            familiar = familiarOf(c)
+          },
         )
       })
   )

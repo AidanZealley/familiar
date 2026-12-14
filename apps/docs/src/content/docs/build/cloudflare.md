@@ -6,7 +6,7 @@ description: Run one Familiar workspace in a SQLite-backed Cloudflare Durable Ob
 `@familiar-ai/cloudflare` runs one workspace inside one Durable Object. It owns the object's SQLite storage, its alarm and recovery after the object is evicted.
 
 ```sh
-npm install @familiar-ai/core @familiar-ai/cloudflare @earendil-works/pi-codemode hono@4
+npm install @familiar-ai/core @familiar-ai/cloudflare @earendil-works/pi-codemode hono
 ```
 
 ## The Durable Object
