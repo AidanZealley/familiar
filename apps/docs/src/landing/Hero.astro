@@ -3,10 +3,11 @@ import Spec from './Spec.astro'
 ---
 
 <section class="wrap hero">
-  <h1>A <span class="mark">portable</span> AI assistant with memory you can <span class="mark">run anywhere</span> and build into <span class="mark">your app</span>.</h1>
+  <h1>AI assistants <span class="mark">you host</span>, with <span class="mark">their own computers</span> and <span class="mark">models you choose</span>.</h1>
   <p class="lede">
-    Familiar runs on your computer, remembers what you tell it and picks up
-    where you left off on any of your devices.
+    Familiar is self-hosted and open source. It remembers what you tell it and
+    answers on all your devices. Talk to one assistant, put several in a room
+    together, or build them into your own app.
   </p>
   <div class="spec-col"><Spec /></div>
 </section>
@@ -20,8 +21,9 @@ import Spec from './Spec.astro'
   }
 
   h1 {
-    grid-column: 1 / span 9;
+    grid-column: 1 / -1;
     grid-row: 1;
+    margin-bottom: clamp(0.5rem, 2vw, 1.75rem);
     font-size: clamp(2.125rem, 5.6vw, 4.75rem);
     line-height: 1.04;
     font-weight: 800;
