@@ -1,5 +1,8 @@
 ---
-import Cloud from '@phosphor-icons/core/regular/cloud.svg'
+import Alarm from '@phosphor-icons/core/regular/alarm.svg'
+import Brain from '@phosphor-icons/core/regular/brain.svg'
+import Chats from '@phosphor-icons/core/regular/chats.svg'
+import Desktop from '@phosphor-icons/core/regular/desktop.svg'
 import House from '@phosphor-icons/core/regular/house.svg'
 import Notebook from '@phosphor-icons/core/regular/notebook.svg'
 import Package from '@phosphor-icons/core/regular/package.svg'
@@ -8,28 +11,43 @@ import PuzzlePiece from '@phosphor-icons/core/regular/puzzle-piece.svg'
 // The first two take the wide cells; the grid styles go by position.
 const features = [
   {
-    label: 'Self-hosted',
-    line: 'Run Familiar on your computer and access it over your private network.',
-    Icon: House,
+    label: 'Choose your models',
+    line: 'OpenAI, Anthropic, Google, xAI or open-weight models. Switch any time, or give each Familiar its own.',
+    Icon: Brain,
+  },
+  {
+    label: 'A computer each',
+    line: 'Give a Familiar its own browser and shell in Docker. Watch it work, and take over when a site needs you.',
+    Icon: Desktop,
   },
   {
     label: 'Long-term memory',
-    line: 'Keeps the conversation, files what matters about people every hour, and tidies it each night.',
+    line: 'Files what people say each night, with the words each note rests on. Past conversations stay searchable.',
     Icon: Notebook,
   },
   {
+    label: 'Several in a room',
+    line: 'Make a Familiar for each part of your life and put them in rooms together. Each decides when to reply.',
+    Icon: Chats,
+  },
+  {
+    label: 'Reminders and routines',
+    line: 'Ask in plain words. The reply arrives as a notification on your devices.',
+    Icon: Alarm,
+  },
+  {
     label: 'Tools and plugins',
-    line: 'Connect web tools, custom plugins and MCP servers.',
+    line: 'Search the web, connect MCP servers or write a plugin in TypeScript. Destructive tools ask first.',
     Icon: PuzzlePiece,
   },
   {
-    label: 'Portable',
-    line: 'Host the same core on Node.js or Cloudflare Workers.',
-    Icon: Cloud,
+    label: 'Self-hosted',
+    line: 'Conversations and memory stay on your computer. Tailscale gives your other devices a private address.',
+    Icon: House,
   },
   {
     label: 'Embeddable',
-    line: "Add an assistant to your app with Familiar's core and client packages.",
+    line: 'Build the same assistants into your app with the npm packages, on Node.js or Cloudflare.',
     Icon: Package,
   },
 ]
@@ -98,9 +116,7 @@ const features = [
     padding: 2rem;
   }
 
-  .cell-3,
-  .cell-4,
-  .cell-5 {
+  .cell:nth-child(n + 3) {
     grid-column: span 2;
   }
 
@@ -114,8 +130,7 @@ const features = [
     background: var(--surface);
   }
 
-  .cell-4,
-  .cell-5 {
+  .cell:nth-child(n + 3):not(:nth-child(3n)) {
     border-left: 1px solid var(--rule);
   }
 
@@ -162,25 +177,18 @@ const features = [
       grid-template-columns: 1fr 1fr;
     }
 
-    .cell-1,
-    .cell-2,
-    .cell-3,
-    .cell-4 {
+    .grid .cell:nth-child(n) {
       grid-column: span 1;
+      border-left: 0;
+    }
+
+    .grid .cell:nth-child(2n) {
+      border-left: 1px solid var(--rule);
     }
 
     .cell-1,
     .cell-2 {
       min-height: 14rem;
-    }
-
-    .cell-3 {
-      border-left: 0;
-    }
-
-    .cell-5 {
-      grid-column: 1 / -1;
-      border-left: 0;
     }
   }
 
@@ -197,7 +205,7 @@ const features = [
       grid-template-columns: 1fr;
     }
 
-    .grid .cell {
+    .grid .cell:nth-child(n) {
       grid-column: 1;
       min-height: 0;
       padding: 1.5rem 1.25rem;
