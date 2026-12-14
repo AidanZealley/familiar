@@ -170,7 +170,7 @@ Each `RoomApi` has:
 
 ## Images
 
-Pass `images: { processor }` to take them: `createNodePhotonImages()` from `@familiar-ai/core/node`, or `createCloudflarePhotonImages()` from `@familiar-ai/cloudflare/images`. `maxPixels` refuses larger images before decoding; default 40 million.
+Pass `images: { processor }` to take them: `createNodePhotonImages()` from `@familiar-ai/core/node`, or `createCloudflarePiImages()` from `@familiar-ai/cloudflare/images`. `maxPixels` refuses larger images before decoding; default 40 million.
 
 `images.upload(bytes)` prepares an image (upright, at most 1568 pixels on its longest side) and stores it, returning an `ImageRef`, `{ id, mimeType, width, height }`. It rejects with an `ImageError` whose `code` is `unsupported`, `too-large`, `unreadable` or `unavailable`, for your host to word. Post the IDs with the message; `post` throws `ImageError` `missing` for one that isn't stored. An upload no message claims is removed after a day.
 

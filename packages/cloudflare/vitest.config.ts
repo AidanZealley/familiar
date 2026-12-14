@@ -9,5 +9,7 @@ export default defineConfig({
     // for real alarms at whole minutes.
     testTimeout: 180_000,
     hookTimeout: 120_000,
+    // Only for giving up: a busy machine takes longer than the default second.
+    expect: { poll: { timeout: 60_000 } },
   },
 })

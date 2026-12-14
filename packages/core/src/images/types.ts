@@ -1,6 +1,6 @@
 /**
- * What an image may be. The daemon or Worker prepares each upload to fit,
- * with Photon: each image costs the models tokens on every turn until its
+ * What an image may be. The daemon or Worker prepares each upload to
+ * fit: each image costs the models tokens on every turn until its
  * chat compacts, and past about 1568px they gain little.
  */
 export const IMAGE_LIMITS = {

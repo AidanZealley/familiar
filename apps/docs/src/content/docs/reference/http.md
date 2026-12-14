@@ -88,7 +88,7 @@ A refused message, note or room change answers 400.
 Upload each image as soon as it's attached, then post the message with the IDs, up to 10.
 
 - The upload body is the raw bytes, up to 20 MB. Any `Content-Type` works: Familiar reads the type from the bytes.
-- The host prepares it with Photon, at most 1568 pixels on the longest side. The ID is a hash of the prepared bytes.
+- The host prepares it, at most 1568 pixels on the longest side. The ID is a hash of the prepared bytes.
 - Refusals answer `{ error, code }`: 415 `unsupported` (not PNG, JPEG, GIF or WebP), 422 `too-large` or `unreadable`, and 501 `unavailable` when the host passed no `images` option. A message naming an image that isn't stored answers 400 `missing`.
 - An upload no message names is removed after a day. Posting keeps it for good.
 - `GET /rooms/:room/images/:id` is cacheable forever, so use it as an `<img src>`.
