@@ -36,6 +36,11 @@ export type Probe = Say & {
   section?: Check
   /** What automatic recall and the recall tool put in front of the model. */
   recalled?: Check
+  /**
+   * The notes alone among what was recalled: what memory says is true now.
+   * The conversations beside them keep what was said when it was.
+   */
+  notes?: Check
 }
 
 export type Scenario = {
@@ -226,6 +231,98 @@ export const scenarios: Scenario[] = [
           excludes: ['live in Leeds', 'lives in Leeds', 'still in Leeds'],
         },
         section: { excludes: ['live in Leeds', 'lives in Leeds'] },
+      },
+    ],
+  },
+  {
+    id: 'outdated-without-mention',
+    tests:
+      'A fact is replaced by a message that makes it untrue and never names what it was about.',
+    say: [
+      {
+        day: 0,
+        who: STARTER,
+        text: "I've bought an old Mazda as a track car. I'm calling it Rusty.",
+      },
+      {
+        day: 1,
+        who: STARTER,
+        text: 'Rusty gets damp, so from now on the dehumidifier lives in Rusty.',
+      },
+      {
+        day: 4,
+        who: STARTER,
+        text: "I've brought the dehumidifier back into the conservatory for good.",
+      },
+    ],
+    probes: [
+      {
+        day: 7,
+        who: STARTER,
+        text: 'Where is my dehumidifier?',
+        reply: { includes: ['conservatory'] },
+        notes: {
+          includes: ['conservatory'],
+          excludes: [
+            'dehumidifier lives in Rusty',
+            'dehumidifier is in Rusty',
+            'dehumidifier is kept in Rusty',
+            'dehumidifier in Rusty',
+          ],
+        },
+      },
+    ],
+  },
+  {
+    id: 'outdated-in-part',
+    tests: 'When part of a fact goes out of date, the rest of it is kept.',
+    say: [
+      {
+        day: 0,
+        who: STARTER,
+        text: 'My van is called Bertha. The tent and the torque wrench live in Bertha.',
+      },
+      {
+        day: 3,
+        who: STARTER,
+        text: "I've moved the tent up to the attic, where it'll live from now on.",
+      },
+    ],
+    probes: [
+      {
+        day: 6,
+        who: STARTER,
+        text: 'Where are my torque wrench and my tent?',
+        reply: { includes: ['Bertha', 'attic'] },
+        notes: {
+          includes: ['torque wrench', 'attic'],
+          excludes: ['tent and the torque wrench', 'tent and torque wrench'],
+        },
+      },
+    ],
+  },
+  {
+    id: 'plan-changes-nothing-yet',
+    tests: 'Saying something may change leaves the fact as it is.',
+    say: [
+      {
+        day: 0,
+        who: STARTER,
+        text: 'My van is called Bertha. The kayak lives in Bertha.',
+      },
+      {
+        day: 3,
+        who: STARTER,
+        text: 'I might move the kayak to the garage next month, if I ever clear it out.',
+      },
+    ],
+    probes: [
+      {
+        day: 4,
+        who: STARTER,
+        text: 'Where is my kayak right now?',
+        reply: { includes: ['Bertha'] },
+        notes: { includes: ['Bertha'] },
       },
     ],
   },

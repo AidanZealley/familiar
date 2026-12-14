@@ -34,10 +34,12 @@ import {
   type MemoryState,
   type PageState,
 } from '../store.ts'
+import type { ViewOf } from '../view.ts'
 import { applyFiling, fileTool, type FileArgs } from './apply.ts'
 import {
   meetPeople,
   nextBatch,
+  related,
   renderBatch,
   touched,
   type BatchMessage,
@@ -102,6 +104,8 @@ export type FilingOptions = {
   memoryModelOf: (tx: Tx, record: FamiliarRecord) => Promise<ModelChoice>
   /** The IANA zone that sets the nights and dates what was said. */
   timeZone: string
+  /** Suggests pages a batch may change; the pages themselves are read in its commit. */
+  viewOf: ViewOf
 }
 
 /** The first subject whose notes changed since its profile was written. */
@@ -191,9 +195,11 @@ export function createFiling(options: FilingOptions) {
           context,
         ),
 
-      select: (task, runtime, context) =>
-        runtime.commit(async (tx) => {
-          const { familiar } = task.input
+      select: async (task, runtime, context) => {
+        const { familiar } = task.input
+        const view = options.viewOf(familiar)
+        await view.ready()
+        return runtime.commit(async (tx) => {
           const filing = await familiarDoc(tx, Filing, familiar)
           const people = await tx.doc(People)
           const selected = await nextBatch(tx, familiar, filing.through, people)
@@ -207,7 +213,11 @@ export function createFiling(options: FilingOptions) {
             return next({ phase: 'profile' })
           }
           const pages = new Map<string, PageState>()
-          for (const subject of touched(memory, selected.messages)) {
+          const named = touched(memory, selected.messages)
+          for (const subject of [
+            ...named,
+            ...related(view, selected.messages, named, runtime.now()),
+          ]) {
             pages.set(
               subject,
               await tx.doc(Pages, keyOf(familiar, subject), null),
@@ -232,7 +242,8 @@ export function createFiling(options: FilingOptions) {
               input,
             )),
           })
-        }, context),
+        }, context)
+      },
 
       file: async (task, runtime, context) => {
         const step = task.state.checkpoint

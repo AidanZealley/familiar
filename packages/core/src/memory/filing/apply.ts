@@ -11,6 +11,7 @@ import {
   normalized,
   type JournalState,
   type MemoryState,
+  type Note,
   type PageState,
   type Subject,
 } from '../store.ts'
@@ -59,9 +60,18 @@ export const FileArgs = schema.obj({
         ),
         ...evidence,
         replaces: schema.opt(
-          schema.arr(schema.str(), {
-            description: 'Notes, n…, this one replaces.',
-          }),
+          schema.arr(
+            schema.obj({
+              note: schema.str({ description: 'Its id, n….' }),
+              still: schema.opt(
+                schema.str({
+                  description:
+                    'What it says that still holds, as one statement; leave out if nothing does.',
+                }),
+              ),
+            }),
+            { description: 'Notes this one makes out of date.' },
+          ),
         ),
       }),
     ),
@@ -131,8 +141,10 @@ export type FilingStore = {
 
 /**
  * Applies `args` from a batch of `messages` to `store`. A replaced note is
- * removed: it stays findable in the conversation it came from. `pages` are
- * those the call was shown, the only ones whose notes it may replace.
+ * removed: it stays findable in the conversation it came from. One that
+ * partly holds keeps its ID, source and who said it, and only loses the part
+ * that doesn't. `pages` are those the call was shown, the only ones whose
+ * notes it may replace.
  */
 export async function applyFiling(
   store: FilingStore,
@@ -170,6 +182,17 @@ export async function applyFiling(
     return subject
   }
 
+  // Looked up across the whole call, so a note that two others replace keeps
+  // what still holds whichever comes first.
+  const stillHolds = new Map(
+    (args.notes ?? [])
+      .flatMap((op) => op.replaces ?? [])
+      .flatMap(({ note, still }) => {
+        const text = clipText(still ?? '', LIMITS.note)
+        return text ? [[note, text] as const] : []
+      }),
+  )
+
   for (const op of args.notes ?? []) {
     const found = evidenceFor(messages, op.m, op.quote)
     const subject = subjectFor(op.subject ?? '')
@@ -178,18 +201,29 @@ export async function applyFiling(
       continue
     }
     const page = await store.page(subject.id)
-    if (page.notes.some((note) => normalized(note.text) === normalized(text))) {
-      continue
-    }
-    for (const id of op.replaces ?? []) {
+    const saysThis = (note: Note) => normalized(note.text) === normalized(text)
+    const known = page.notes.find(saysThis)
+    for (const { note: id } of op.replaces ?? []) {
+      if (id === known?.id) {
+        continue
+      }
       for (const shown of pages) {
         const other = await store.page(shown)
         const at = other.notes.findIndex((note) => note.id === id)
         if (at !== -1) {
-          other.notes.splice(at, 1)
+          const still = stillHolds.get(id)
+          if (still) {
+            other.notes[at].text = still
+          } else {
+            other.notes.splice(at, 1)
+          }
           memory.subjects.find((each) => each.id === shown)!.changed = now
         }
       }
+    }
+    // Already noted: that note keeps its source.
+    if (page.notes.some(saysThis)) {
+      continue
     }
     page.notes.push({
       id: `n${memory.next.note++}`,

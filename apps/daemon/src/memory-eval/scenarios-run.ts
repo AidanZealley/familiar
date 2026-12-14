@@ -44,6 +44,8 @@ export type Shown = {
   section: string
   /** The recall note shown with the message, and what recall tool calls returned. */
   recalled: string
+  /** The notes among it, one to a line. */
+  notes: string
 }
 
 export type ProbeResult = {
@@ -92,6 +94,9 @@ const sectionOf = (messages: Message[]) =>
     '',
   )
 
+/** How recall starts a note's line. */
+const NOTE = /^n\d+, /
+
 /**
  * What memory put in front of the model: automatic recall's note on the
  * message, whole, and the notes among the `recall` tool's results. A search
@@ -108,7 +113,7 @@ const recalledIn = (requests: readonly TranscriptContext[]) => {
       }
       if (message.role === 'toolResult' && message.toolName === 'recall') {
         for (const line of textOf(message).split('\n')) {
-          if (/^n\d+, /.test(line)) {
+          if (NOTE.test(line)) {
             notes.add(line)
           }
         }
@@ -244,15 +249,21 @@ export async function runScenario(
         continue
       }
       const first = chat.requests[0]
+      const recalled = recalledIn(chat.requests)
       const shown: Shown = {
         reply: answer.outcome === 'answered' ? replyText(answer.messages) : '',
         section: first ? sectionOf(first.messages) : '',
-        recalled: recalledIn(chat.requests),
+        recalled,
+        notes: recalled
+          .split('\n')
+          .filter((line) => NOTE.test(line))
+          .join('\n'),
       }
       const failures = [
         ...grade('reply', probe.reply, shown.reply),
         ...grade('memory section', probe.section, shown.section),
         ...grade('recall', probe.recalled, shown.recalled),
+        ...grade('recalled notes', probe.notes, shown.notes),
       ]
       results.push({
         who: probe.who,

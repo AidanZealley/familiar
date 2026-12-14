@@ -8,7 +8,7 @@ import { expect, test, vi } from 'vitest'
 import { scriptedModels } from '../models/scripted.ts'
 import { fakeClock, testHost, TEST_ZONE, timeAt } from '../testing.ts'
 import { applyFiling, type FileArgs } from './filing/apply.ts'
-import type { BatchMessage } from './filing/batch.ts'
+import { BATCH_SIZE, related, type BatchMessage } from './filing/batch.ts'
 import type { JournalState, MemoryState, PageState } from './store.ts'
 import { datesIn } from './dates.ts'
 import { createMemoryIndex, type MemoryView } from './view.ts'
@@ -183,7 +183,7 @@ test('applying keeps only what a quote supports, says who said it from the messa
           text: 'Maya eats fish.',
           m: [1],
           quote: 'eat fish again',
-          replaces: ['n1'],
+          replaces: [{ note: 'n1' }],
         },
         {
           subject: 's1',
@@ -211,6 +211,192 @@ test('applying keeps only what a quote supports, says who said it from the messa
   // Found in the room line shown with message 2, so it is Theo's words.
   expect(months.get('2026-03')!.lines).toMatchObject([
     { exchange: 20, on: '2026-03-05', saidBy: { id: 'theo' } },
+  ])
+})
+
+test('a replaced note keeps what still holds and its source, and one already noted is never lost', async () => {
+  const theo = { id: 'theo', name: 'Theo' }
+  const note = (id: string, text: string) => ({
+    id,
+    text,
+    since: '2026-01-01',
+    quote: text,
+    source: 1 as EntryId,
+    saidBy: theo,
+  })
+  const subject = (id: string, name: string) => ({
+    id,
+    kind: 'topic' as const,
+    name,
+    line: '',
+    changed: 0,
+    profiled: 0,
+  })
+  const pages: Record<string, PageState> = {
+    s1: {
+      profile: '',
+      notes: [
+        note('n1', 'The van holds the tent and the stove.'),
+        note('n2', 'The tent is damp in the van.'),
+      ],
+    },
+    s2: { profile: '', notes: [note('n3', 'The tent is in the attic.')] },
+    s3: { profile: '', notes: [note('n4', 'The tent is in the van.')] },
+  }
+  const memory: MemoryState = {
+    subjects: [
+      subject('s1', 'Van'),
+      subject('s2', 'House'),
+      subject('s3', 'Tent'),
+    ],
+    next: { subject: 4, note: 5 },
+    months: [],
+  }
+  const evidence = { m: [1], quote: 'put the tent back in the attic' }
+  await applyFiling(
+    {
+      memory,
+      page: async (id) => pages[id]!,
+      month: async () => ({ lines: [] }),
+    },
+    [message(1, 'I put the tent back in the attic.')],
+    // The tent's own page wasn't shown, so its note can't be replaced.
+    ['s1', 's2'],
+    {
+      notes: [
+        {
+          subject: 's2',
+          text: 'The tent is in the attic.',
+          ...evidence,
+          // Both stale notes go, though the new one is already there.
+          replaces: [
+            { note: 'n1' },
+            { note: 'n2' },
+            { note: 'n3' },
+            { note: 'n4' },
+          ],
+        },
+        {
+          subject: 's2',
+          text: 'The attic stores camping gear.',
+          ...evidence,
+          replaces: [{ note: 'n1', still: 'The van holds the stove.' }],
+        },
+      ],
+    },
+    { now: 5, timeZone: TEST_ZONE },
+  )
+  expect(pages.s1.notes).toEqual([
+    {
+      ...note('n1', 'The van holds the tent and the stove.'),
+      text: 'The van holds the stove.',
+    },
+  ])
+  expect(pages.s2.notes).toEqual([
+    note('n3', 'The tent is in the attic.'),
+    expect.objectContaining({ text: 'The attic stores camping gear.' }),
+  ])
+  expect(pages.s3.notes).toHaveLength(1)
+  expect(memory.subjects[0].changed).toBe(5)
+})
+
+test('filing is shown pages search finds, each message its best before any gets a second', () => {
+  const index = createMemoryIndex(TEST_ZONE)
+  const subjects = Array.from({ length: 2 * BATCH_SIZE }, (_, i) => ({
+    id: `s${i}`,
+    kind: 'topic' as const,
+    name: `Place ${i}`,
+    line: '',
+    changed: 0,
+    profiled: 0,
+  }))
+  index.setMemory({ subjects, next: { subject: 99, note: 99 }, months: [] })
+  subjects.forEach(({ id }, i) =>
+    index.setPage(id, {
+      profile: '',
+      notes: [
+        {
+          id: `n${i}`,
+          // Two pages for each number, the first the better match.
+          text: `${i % 2 ? 'Somewhere else entirely holds' : 'Holds'} crate ${1000 + Math.floor(i / 2)}.`,
+          since: '2026-01-01',
+          quote: '',
+          source: 1 as EntryId,
+          saidBy: { id: 'maya', name: 'Maya' },
+        },
+      ],
+    }),
+  )
+  const messages = Array.from({ length: BATCH_SIZE }, (_, i) =>
+    message(i + 1, `I sold ${1000 + i}.`),
+  )
+  expect(related(index, messages, [], 0)).toEqual(
+    subjects.filter((_, i) => i % 2 === 0).map(({ id }) => id),
+  )
+  expect(related(index, [messages[0]!], ['s0'], 0)).toEqual(['s1'])
+  expect(related(index, [message(1, 'Can you?')], [], 0)).toEqual([])
+})
+
+test('a message replaces a note on the page of something it never names', async () => {
+  const clock = fakeClock(timeAt('2026-03-06 09:00'))
+  const filing: string[] = []
+  const file = (args: FileArgs) =>
+    fauxAssistantMessage([fauxToolCall('file', args)], {
+      stopReason: 'toolUse',
+    })
+  const host = await testHost({
+    timeZone: TEST_ZONE,
+    now: clock.now,
+    setTimer: clock.setTimer,
+    models: scriptedModels((request) => {
+      const input = said(request.context)
+      if (input.includes('You keep the memory of')) {
+        filing.push(input)
+        return filing.length === 1
+          ? file({
+              subjects: [
+                { name: 'Rusty', kind: 'topic', line: 'The track car' },
+              ],
+              notes: [
+                {
+                  subject: 'Rusty',
+                  text: 'Rusty has the dehumidifier in it.',
+                  m: [1],
+                  quote: 'the dehumidifier is in Rusty',
+                },
+              ],
+            })
+          : file({
+              notes: [
+                {
+                  subject: 's1',
+                  text: 'Keeps the dehumidifier in the conservatory.',
+                  m: [1],
+                  quote: 'brought the dehumidifier into the conservatory',
+                  replaces: [{ note: 'n1' }],
+                },
+              ],
+            })
+      }
+      return fauxAssistantMessage('Noted.')
+    }),
+  })
+  const idle = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await vi.waitFor(() => expect(host.workspace().wake().active).toBe(false))
+  }
+  await host.say('For now the dehumidifier is in Rusty, my track car.')
+  clock.advanceTo(timeAt('2026-03-07 04:00'))
+  await idle()
+  await host.say("I've brought the dehumidifier into the conservatory.")
+  clock.advanceTo(timeAt('2026-03-08 04:00'))
+  await idle()
+
+  expect(filing[1]).toContain('Rusty has the dehumidifier in it.')
+  const { memory } = host.familiar()
+  expect((await memory.page('s2')).notes).toEqual([])
+  expect((await memory.page('s1')).notes).toMatchObject([
+    { text: 'Keeps the dehumidifier in the conservatory.' },
   ])
 })
 

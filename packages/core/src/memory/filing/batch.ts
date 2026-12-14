@@ -18,6 +18,7 @@ import { weekdayMinute } from '../../time.ts'
 import type { FamiliarId } from '../../workspace/familiars.ts'
 import { knownAs, type PeopleState } from '../../workspace/people.ts'
 import { placeOf } from '../exchanges.ts'
+import { hasTerms } from '../search.ts'
 import {
   clipText,
   LIMITS,
@@ -26,6 +27,7 @@ import {
   type PageState,
   type Subject,
 } from '../store.ts'
+import type { MemoryView } from '../view.ts'
 
 /**
  * A batch: the person messages filing reads in one call, and how the call
@@ -222,6 +224,39 @@ export function touched(
     .map((subject) => subject.id)
 }
 
+/** How many pages search may add for each message. */
+const FOUND_PAGES = 3
+
+/**
+ * The pages, beyond `shown`, whose notes each message's words find best:
+ * what a message makes untrue may be on the page of something it never names.
+ * At most BATCH_SIZE pages, each message's best before any's second.
+ */
+export function related(
+  view: Pick<MemoryView, 'search'>,
+  messages: readonly BatchMessage[],
+  shown: readonly string[],
+  now: number,
+) {
+  const found = messages.map((message) => {
+    const words = [message, ...message.shown].map((each) => each.text).join(' ')
+    // With no words to search on, search would return every note.
+    const hits = hasTerms(words)
+      ? view.search(words, { now, kind: 'note' })
+      : []
+    const subjects = new Set(
+      hits.flatMap((hit) => (hit.kind === 'note' ? [hit.subject.id] : [])),
+    )
+    return [...subjects]
+      .filter((subject) => !shown.includes(subject))
+      .slice(0, FOUND_PAGES)
+  })
+  const byRank = Array.from({ length: FOUND_PAGES }, (_, rank) =>
+    found.flatMap((subjects) => subjects[rank] ?? []),
+  )
+  return [...new Set(byRank.flat())].slice(0, BATCH_SIZE)
+}
+
 const indent = (text: string, by: string) => text.replace(/^/gm, by)
 
 /** A subject on the roster. */
@@ -313,7 +348,7 @@ export function renderBatch(
     'Roster:',
     roster.length ? roster.join('\n') : '(nobody yet)',
     '',
-    'Pages these messages touch:',
+    'Pages these messages may touch:',
     shownPages.length ? shownPages.join('\n\n') : '(none)',
   ].join('\n')
 }
