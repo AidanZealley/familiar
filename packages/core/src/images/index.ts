@@ -12,8 +12,8 @@ export * from './types.ts'
 
 export type ImagesOptions = {
   /**
-   * Prepares each upload: Photon, as `createNodePhotonImages()` from
-   * `@familiar-ai/core/node` or `createCloudflarePhotonImages()` from
+   * Prepares each upload, such as `createNodePhotonImages()` from
+   * `@familiar-ai/core/node` or `createCloudflarePiImages()` from
    * `@familiar-ai/cloudflare/images`.
    */
   processor: ImageProcessor

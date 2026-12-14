@@ -68,7 +68,7 @@ export async function prepareImage(
   }
   const prepared = await processor.prepare(
     bytes,
-    // Photon returns an image in a type providers take inline as it is, so
+    // Processors return an image in a type providers take inline as it is, so
     // an animated GIF would stay animated. Labelled as a type they don't
     // take, it's encoded anew from its first frame, as a PNG.
     type === 'image/gif' ? 'image/gif-still' : type,
@@ -86,7 +86,7 @@ export async function prepareImage(
     id: await hash(output),
     image: {
       data: prepared.data,
-      // Read from what Photon made, not its label.
+      // Read from what it made, not its label.
       mimeType: typeOf(output) ?? prepared.mimeType,
       ...sizeOf(output),
     },

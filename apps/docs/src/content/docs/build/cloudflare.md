@@ -61,9 +61,9 @@ export class Bot extends DurableObject {
 
 The factory returns `openWorkspace`'s options except storage, the clock and wake handling, which the adapter supplies. It runs each time the object opens, including after eviction, then `setup`, before any request or alarm reaches the workspace. A real host registers its provider, credentials and notifications in the factory, and creates its Familiars and rooms in `setup`.
 
-MCP servers the owner adds connect over HTTP through the Worker's `fetch`; pass `mcpFetch` to restrict where. A connected server that holds its event stream open keeps the object awake, which Cloudflare bills for. Local MCP commands can't run in a Worker.
+MCP servers the owner adds connect over HTTP through the Worker's `fetch`; pass `mcpFetch` to restrict where. A connected server that holds its event stream open keeps the object awake, which Cloudflare bills for; one that doesn't lets it sleep. Local MCP commands can't run in a Worker.
 
-To take images, pass `images: { processor: createCloudflarePhotonImages(), maxPixels: 16_000_000 }`, with the processor from `@familiar-ai/cloudflare/images`. The lower cap keeps decoding within the object's 128 MB of memory. An image blocks the object for up to about a second while it's prepared.
+To take images, pass `images: { processor: createCloudflarePiImages(), maxPixels: 16_000_000 }`, with the processor from `@familiar-ai/cloudflare/images`. The lower cap keeps decoding within the object's 128 MB of memory. A large image blocks the object for a second or two while it's prepared.
 
 Configure a SQLite Durable Object binding and migration in Wrangler. The Cloudflare Worker example's [`wrangler.jsonc`](https://github.com/AidanZealley/familiar/blob/main/examples/cloudflare-worker/wrangler.jsonc) is a working configuration.
 
@@ -130,4 +130,4 @@ Call `registerSignIn()` from `@familiar-ai/cloudflare/sign-in` once, at the top 
 
 ## What's been verified
 
-Local workerd tests cover reminders across eviction, recovery of an interrupted reply, termination, MCP tools with a saved token, plugin WebSockets and starting a ChatGPT sign-in, with scripted models. Real models and a complete sign-in with OpenAI haven't been verified on Workers.
+Local workerd tests cover reminders across eviction, recovery of an interrupted reply, termination, MCP tools with a saved token, plugin WebSockets and starting a ChatGPT sign-in, with scripted models. On a deployed Worker, ChatGPT sign-in, replies from a real model, reminders, MCP tools, 15-megapixel images and stored logins surviving a redeploy were checked by hand in December 2026. Other providers' models haven't been.

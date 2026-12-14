@@ -5,7 +5,7 @@ import {
   upgradeWebSocket,
   WorkspaceTerminated,
 } from '@familiar-ai/cloudflare'
-import { createCloudflarePhotonImages } from '@familiar-ai/cloudflare/images'
+import { createCloudflarePiImages } from '@familiar-ai/cloudflare/images'
 import { createHttpApi } from '@familiar-ai/core/http'
 import type { Env } from './env.ts'
 import { ECHO_MODEL, echoModels } from './model.ts'
@@ -22,10 +22,10 @@ export class Bot extends DurableObject<Env> {
       chatModel: ECHO_MODEL.model,
       modelChoices: [ECHO_MODEL],
       timeZone: this.env.TIME_ZONE,
-      // Photon runs on the object's own thread, in its 128 MB: a lower cap
+      // Images are prepared on the object's own thread, in its 128 MB: a lower cap
       // than the daemon's keeps decoding within it.
       images: {
-        processor: createCloudflarePhotonImages(),
+        processor: createCloudflarePiImages(),
         maxPixels: 16_000_000,
       },
       // Code mode's scripts run on the object's own thread too.
