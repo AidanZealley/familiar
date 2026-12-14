@@ -13,6 +13,8 @@ import { alarmTime, alarmWriter } from './alarm.ts'
 /**
  * Everything a host chooses about its workspace: models, zone, plugins,
  * notifications, network and secrets. The adapter owns storage and waking.
+ * `mcpFetch` defaults to the runtime's `fetch`: a Worker has no private
+ * network for it to reach.
  */
 export type HostWorkspaceOptions = Omit<
   WorkspaceOptions,
@@ -153,6 +155,7 @@ export class DurableWorkspace {
     }
 
     const workspace = await openWorkspace({
+      mcpFetch: (input, init) => fetch(input, init),
       ...(await options.workspace()),
       storage: await openDurableObjectSqliteStorage(this.#ctx.storage, {
         prefix: PI_PREFIX,

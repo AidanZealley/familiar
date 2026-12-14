@@ -10,19 +10,26 @@ const ZONE = 'Europe/London'
 const HEARTBEAT_MS = 1_000
 
 let server: TestHarness
+let url: URL
 
 beforeAll(async () => {
   server = createTestHarness({
     root: import.meta.dirname,
     workers: [{ configPath: './wrangler.jsonc' }],
   })
-  await server.listen()
+  url = (await server.listen()).url
 })
 
 afterAll(() => server?.close())
 
-const api = (bot: string, path: string, method = 'GET') =>
-  server.fetch(`/${bot}/api${path}`, { method })
+const api = (bot: string, path: string, method = 'GET', body?: unknown) =>
+  server.fetch(`/${bot}/api${path}`, {
+    method,
+    ...(body !== undefined && {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  })
 
 /** The owner's DM with the bot's one Familiar, created on first use. */
 const dms = new Map<string, number>()
@@ -40,10 +47,9 @@ const dm = async (bot: string) => {
 }
 
 const send = async (bot: string, text: string) =>
-  server.fetch(`/${bot}/api/rooms/${await dm(bot)}/messages`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ text, requestId: crypto.randomUUID() }),
+  api(bot, `/rooms/${await dm(bot)}/messages`, 'POST', {
+    text,
+    requestId: crypto.randomUUID(),
   })
 
 type Status = { alarm: number | null; instance: string }
@@ -204,4 +210,58 @@ test('a terminated bot stays terminated, keeps its history and has no alarm', as
     "SELECT count(*) AS count FROM pi_entries WHERE record ->> '$.kind' = 'familiar.message' AND record ->> '$.data.at' IS NOT NULL",
   )) as { count: number }[]
   expect(count).toBe(2)
+})
+
+test("a Familiar calls an MCP server's tool over the Worker's own fetch", async () => {
+  await api('mcp-user', '/mcp', 'POST', {
+    name: 'test',
+    mode: 'eager',
+    transport: {
+      type: 'http',
+      url: new URL('/mcp', url).href,
+      auth: { type: 'none' },
+    },
+  })
+  await expect
+    .poll(async () => (await api('mcp-user', '/connections')).json())
+    .toContainEqual(
+      expect.objectContaining({ name: 'test', status: { type: 'connected' } }),
+    )
+  const [{ id }] = (await (await api('mcp-user', '/familiars')).json()) as {
+    id: number
+  }[]
+  await api('mcp-user', `/familiars/${id}/capabilities`, 'PUT', {
+    mcp: ['test'],
+  })
+
+  await send('mcp-user', 'greet')
+  await expect
+    .poll(async () => (await replies('mcp-user')).map(textOf).at(-1))
+    .toBe('Hello from MCP.')
+})
+
+test("a plugin's WebSocket speaks first and reads binary messages", async () => {
+  const [{ id }] = (await (await api('sockets', '/familiars')).json()) as {
+    id: number
+  }[]
+  const socket = new WebSocket(
+    new URL(`/sockets/api/plugins/sockets/familiars/${id}/echo`, url).href,
+  )
+  const received: unknown[] = []
+  socket.addEventListener('message', ({ data }) => received.push(data))
+  await expect.poll(() => received).toEqual(['opened'])
+  socket.send(new Uint8Array([1]))
+  await expect.poll(() => received).toEqual(['opened', 'binary'])
+  socket.close()
+})
+
+test('ChatGPT sign-in gives a link and waits for the pasted address', async () => {
+  expect((await api('sign-in', '/account/sign-in', 'POST')).status).toBe(202)
+  await expect
+    .poll(async () => (await api('sign-in', '/account')).json())
+    .toMatchObject({
+      status: 'signing-in',
+      url: expect.stringContaining('https://auth.openai.com/'),
+      paste: true,
+    })
 })

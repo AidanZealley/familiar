@@ -10,7 +10,8 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./images": "./src/images.ts"
+    "./images": "./src/images.ts",
+    "./sign-in": "./src/sign-in.ts"
   },
   "files": [
     "dist"
@@ -19,7 +20,8 @@
     "access": "public",
     "exports": {
       ".": "./dist/index.js",
-      "./images": "./dist/images.js"
+      "./images": "./dist/images.js",
+      "./sign-in": "./dist/sign-in.js"
     }
   },
   "scripts": {
@@ -28,16 +30,20 @@
     "test": "vitest run"
   },
   "peerDependencies": {
-    "@familiar-ai/core": "workspace:*"
+    "@familiar-ai/core": "workspace:*",
+    "hono": "catalog:"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261023.1",
     "@earendil-works/pi-codemode": "catalog:",
     "@familiar-ai/core": "workspace:*",
+    "@modelcontextprotocol/server": "catalog:",
+    "hono": "catalog:",
     "vitest": "^5.0.5",
     "wrangler": "4.156.0"
   },
   "dependencies": {
+    "@earendil-works/pi-ai": "catalog:",
     "@earendil-works/pi-durable": "catalog:"
   }
 }
