@@ -1,6 +1,6 @@
 # Familiar daemon
 
-The installable Familiar: core and its Node building blocks, plus opinions. It adds the web search and fetch tools, the owner's own plugins from the data directory, ChatGPT sign-in, Web Push, CLI setup and services. It serves core's HTTP API and the built web UI. [examples/node-server](../../examples/node-server/) is built from the same pieces without those opinions.
+The installable Familiar: core and its Node building blocks, plus opinions. It adds the web search and fetch tools, the owner's own plugins from the data directory, model providers (a ChatGPT sign-in or API keys), Web Push, CLI setup and services. It serves core's HTTP API and the built web UI. [examples/node-server](../../examples/node-server/) is built from the same pieces without those opinions.
 
 User guides, including commands, settings and notifications, are under [Use Familiar](https://aidanzealley.github.io/familiar/use/install/) (publishes once GitHub Pages deployment is enabled).
 
