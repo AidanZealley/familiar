@@ -24,13 +24,13 @@ import {
 
 type ChartProps = PropsOf<typeof Chart>
 type Row = NonNullable<ChartProps['rows']>[number] & { time?: number }
-type Observation = { time: number; values: number[] }
+type Observation = { time: number; values: (number | null)[] }
 type Trace = {
   points: Observation[]
   // Keep comparing against the last tuple after its plotted point expires.
-  latest?: number[]
+  latest?: (number | null)[]
 }
-type TraceEvent = { time: number; values: number[] } | { time: number }
+type TraceEvent = { time: number; values: (number | null)[] } | { time: number }
 
 const windowMs = 5 * 60 * 1000
 const maxPoints = 300
@@ -55,6 +55,7 @@ export function updateTrace(trace: Trace, event: TraceEvent): Trace {
       : trace.points
   if (
     'values' in event &&
+    (trace.latest || event.values.some((value) => value !== null)) &&
     (!trace.latest ||
       trace.latest.length !== event.values.length ||
       !trace.latest.every((value, index) => value === event.values[index]))
@@ -73,15 +74,10 @@ function TraceChart({ props }: { props: ChartProps }) {
 
   useEffect(() => {
     if (!Array.isArray(latest) || latest.length !== series.length) return
-    const values = Array.from(latest)
-    if (
-      values.every(
-        (value): value is number =>
-          typeof value === 'number' && Number.isFinite(value),
-      )
-    ) {
-      dispatch({ time: now(), values })
-    }
+    const values = latest.map((value) =>
+      typeof value === 'number' && Number.isFinite(value) ? value : null,
+    )
+    dispatch({ time: now(), values })
   }, [latest, series.length])
 
   const first = trace.points[0]

@@ -2,8 +2,7 @@
 
 import { useId, useState } from 'react'
 import { Switch } from 'gencn'
-import { defineBlock } from 'gencn/react'
-import { useBoundProp } from '@json-render/react'
+import { defineBlock, useBoundProp } from 'gencn/react'
 import {
   Field,
   FieldContent,
@@ -21,9 +20,12 @@ export const switchBlock = defineBlock(
     const path = bindings?.checked
     const [stateValue, writeState] = useBoundProp(props.checked, path)
     const [ownValue, setOwnValue] = useState(props.checked ?? false)
+    const unavailable = props.checked === null
+    const disabled = unavailable || props.disabled
     const checked = (path ? stateValue : ownValue) ?? false
 
     const toggle = (next: boolean) => {
+      if (disabled) return
       if (path) writeState(next)
       else setOwnValue(next)
       // Absolute events for on and off tools, and change for a set tool;
@@ -33,19 +35,23 @@ export const switchBlock = defineBlock(
     }
 
     return (
-      <Field orientation="horizontal" data-disabled={props.disabled}>
+      <Field orientation="horizontal" data-disabled={disabled}>
         <FieldContent>
           <FieldLabel htmlFor={id}>{props.label}</FieldLabel>
           {props.description && (
             <FieldDescription>{props.description}</FieldDescription>
           )}
         </FieldContent>
-        <Toggle
-          id={id}
-          checked={checked}
-          disabled={props.disabled}
-          onCheckedChange={toggle}
-        />
+        {unavailable ? (
+          <span aria-label="Unavailable">—</span>
+        ) : (
+          <Toggle
+            id={id}
+            checked={checked}
+            disabled={disabled}
+            onCheckedChange={toggle}
+          />
+        )}
       </Field>
     )
   },

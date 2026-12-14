@@ -6,8 +6,6 @@ export function cardStatus(phase: GencnPhase) {
   switch (phase.kind) {
     case 'running':
       return 'Working…'
-    case 'reading':
-      return 'Updating…'
     case 'idle':
       if (phase.notice?.code === 'failed') {
         const why = phase.notice.message ? `: ${phase.notice.message}` : '.'

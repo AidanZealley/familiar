@@ -18,6 +18,7 @@ import { stackBlock } from '@/components/generative/stack-block'
 import { statBlock } from '@/components/generative/stat-block'
 import { switchBlock } from '@/components/generative/switch-block'
 import { textBlock } from '@/components/generative/text-block'
+import { textInputBlock } from '@/components/generative/text-input-block'
 import { catalog } from './catalog'
 
 export const blocks = createBlocks(catalog, [
@@ -31,6 +32,7 @@ export const blocks = createBlocks(catalog, [
   separatorBlock,
   headingBlock,
   textBlock,
+  textInputBlock,
   imageBlock,
   statBlock,
   badgeBlock,

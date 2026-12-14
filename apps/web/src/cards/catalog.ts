@@ -19,6 +19,7 @@ import {
   Stat,
   Switch,
   Text,
+  TextInput,
   createCatalog,
   type Spec,
 } from 'gencn'
@@ -31,6 +32,7 @@ export const catalog = createCatalog([
   Separator,
   Heading,
   Text,
+  TextInput,
   Image,
   Stat,
   Badge,

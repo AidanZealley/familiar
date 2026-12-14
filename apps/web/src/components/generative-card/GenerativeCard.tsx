@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, useTransition } from 'react'
 import { Tooltip } from '@base-ui/react/tooltip'
 import { ArrowClockwiseIcon } from '@phosphor-icons/react'
 import type { Args, OnAction, OnRead } from 'gencn'
@@ -87,18 +87,37 @@ export const GenerativeCard = ({
     [room, familiar],
   )
   const [refreshPaused, setRefreshPaused] = useState(false)
-  const { view, ref, phase, refresh, refreshIntervalMs } = useGencnView(spec, {
-    blocks,
-    minRefreshIntervalMs: 500,
-    refreshPaused,
-    onAction,
-    onRead,
-  })
+  const { view, ref, phase, reads, refresh, refreshIntervalsMs } = useGencnView(
+    spec,
+    {
+      blocks,
+      minRefreshIntervalMs: 500,
+      refreshPaused,
+      onAction,
+      onRead,
+    },
+  )
 
-  const automaticRead = phase.kind === 'reading' && phase.source === 'automatic'
-  const status = automaticRead ? undefined : cardStatus(phase)
-  const busy =
-    phase.kind === 'running' || (phase.kind === 'reading' && !automaticRead)
+  const [manualRefreshPending, startManualRefresh] = useTransition()
+  const intervals = [
+    ...new Set(
+      refreshIntervalsMs?.filter((interval) => interval !== undefined),
+    ),
+  ]
+  const cadence = intervals
+    .map((interval) =>
+      interval < 1_000 ? `${interval} ms` : `${interval / 1_000} s`,
+    )
+    .join(', ')
+  const failedRead = reads.find((read) => read.kind === 'failed')
+  const status =
+    cardStatus(phase) ??
+    (manualRefreshPending
+      ? 'Updating…'
+      : failedRead
+        ? 'Refresh failed. Showing last values.'
+        : undefined)
+  const busy = phase.kind === 'running' || manualRefreshPending
   return (
     <div ref={ref} className="flex max-w-md flex-col gap-2">
       <div className="relative">
@@ -108,22 +127,13 @@ export const GenerativeCard = ({
         {phase.kind === 'unavailable' && (
           <div className="absolute inset-0 grid place-content-center gap-2 text-sm text-muted-foreground">
             <p>No longer available</p>
-            {phase.reason === 'read-failed' && refresh && (
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => void refresh()}
-              >
-                Try again
-              </Button>
-            )}
           </div>
         )}
       </div>
       {(status || refresh) && phase.kind !== 'unavailable' && (
         <div className="flex min-h-6 items-center justify-between gap-2 text-xs">
           <div className="flex min-w-0 items-center gap-2">
-            {refreshIntervalMs !== undefined && (
+            {cadence && (
               <Tooltip.Root>
                 <Tooltip.Trigger
                   type="button"
@@ -151,9 +161,7 @@ export const GenerativeCard = ({
                       {refreshPaused
                         ? 'Resume updates every '
                         : 'Updates every '}
-                      {refreshIntervalMs < 1_000
-                        ? `${refreshIntervalMs} ms`
-                        : `${refreshIntervalMs / 1_000} s`}
+                      {cadence}
                       {!refreshPaused && '. Click to pause.'}
                     </Tooltip.Popup>
                   </Tooltip.Positioner>
@@ -178,8 +186,8 @@ export const GenerativeCard = ({
               size="icon-xs"
               variant="ghost"
               aria-label="Refresh"
-              disabled={phase.kind !== 'idle'}
-              onClick={() => void refresh()}
+              disabled={phase.kind !== 'idle' || manualRefreshPending}
+              onClick={() => startManualRefresh(() => refresh())}
             >
               <ArrowClockwiseIcon />
             </Button>

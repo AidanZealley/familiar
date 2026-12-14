@@ -30,15 +30,10 @@ const context = {
       : undefined,
 } as unknown as Context
 
-// The refresh read, as HA words it: the kitchen light is off.
 const api = {
-  executeTool: async () => ({
-    isError: false,
-    diagnostics: [],
-    structuredOutput: [
-      { type: 'text', text: "- names: Kitchen\n  state: 'off'\n" },
-    ],
-  }),
+  executeTool: async () => {
+    throw new Error('show_card must return before any refresh read')
+  },
 } as never
 
 const card = (tool: string, on: boolean) => ({
@@ -74,20 +69,30 @@ const show = async (spec: object) => {
   return { isError: Boolean(result.isError), text: first!.text }
 }
 
-test("show_card refuses unknown tools and a refresh that doesn't match, then shows the card", async () => {
+test('show_card rejects unknown tools and shows structurally valid cards without reading', async () => {
   const unknown = await show(card('mcp__home__Teleport', false))
   expect(unknown.isError).toBe(true)
   expect(unknown.text).toContain(
     "runs mcp__home__Teleport, which isn't one of your MCP connection tools",
   )
 
-  // The card says on; the house says off.
-  const stale = await show(card('mcp__home__HassTurnOn', true))
-  expect(stale.isError).toBe(true)
-  expect(stale.text).toContain('your state says true')
-  expect(stale.text).toContain('How to write refresh')
+  const offline = card('mcp__home__HassTurnOn', false)
+  expect(
+    await show({
+      ...offline,
+      state: { on: null },
+      refresh: { ...offline.refresh, onMissing: 'clear' },
+    }),
+  ).toEqual({ isError: false, text: 'The card is shown.' })
 
-  expect(await show(card('mcp__home__HassTurnOn', false))).toEqual({
+  const invalidRefresh = await show({
+    ...offline,
+    refresh: { ...offline.refresh, extract: { '/on': { match: '(' } } },
+  })
+  expect(invalidRefresh.isError).toBe(true)
+  expect(invalidRefresh.text).toContain('refresh /on: match')
+
+  expect(await show(card('mcp__home__HassTurnOn', true))).toEqual({
     isError: false,
     text: 'The card is shown.',
   })

@@ -9,9 +9,9 @@ import {
 } from '@familiar-ai/core'
 import {
   autoFix,
-  checkRefresh,
   checkSpec,
   isExpression,
+  refreshRecipes,
   toolCalls,
   toolPrompt,
   type Spec,
@@ -27,7 +27,7 @@ const description = `Show the person a small card in the conversation: a status,
 
 Call show_card directly, never from a codemode script: only a direct call shows the card.
 
-Controls run your MCP connection tools directly when the person uses them, without you: Use tool_search to find the full tool name for callTool. For tool-backed Switch, Slider, and Select controls, bind the value with $bindState, provide its initial value in state, and use $state in args when the tool needs the value.
+Controls run your MCP connection tools directly when the person uses them, without you: Use tool_search to find the full tool name for callTool. For tool-backed Switch, Slider, and Select controls, bind the value with $bindState, seed its value in state (null for offline-capable Switch and Slider controls), and use $state in args when the tool needs the value.
 
 ${toolPrompt(catalog)}`
 
@@ -62,7 +62,7 @@ const parameters = {
     // Its shape is in the description, its full grammar in checkSpec's
     // repair text, which a malformed refresh gets instead of Pi's error.
     refresh: {
-      type: 'object',
+      anyOf: [{ type: 'object' }, { type: 'array', items: { type: 'object' } }],
       description: 'How the card reads its state again',
     },
   },
@@ -123,18 +123,18 @@ function toolProblems(spec: Spec, tools: readonly ConnectionTool[]) {
       }
     }
   }
-  if (spec.refresh) {
-    const tool = byName.get(spec.refresh.tool)
+  for (const recipe of refreshRecipes(spec.refresh)) {
+    const tool = byName.get(recipe.tool)
     if (!tool) {
       problems.push(
-        `- refresh reads ${spec.refresh.tool}, which isn't one of your MCP connection tools.`,
+        `- refresh reads ${recipe.tool}, which isn't one of your MCP connection tools.`,
       )
     } else if (tool.askBeforeRunning) {
       problems.push(
         `- refresh reads ${tool.name}, which the owner wants approved before each run, so it can't run without the person. Leave refresh out.`,
       )
     } else {
-      const problem = argsProblem(tool, (spec.refresh.args ?? {}) as JsonObject)
+      const problem = argsProblem(tool, (recipe.args ?? {}) as JsonObject)
       if (problem) {
         problems.push(
           `- refresh reads ${tool.name} with wrong args: ${problem}`,
@@ -147,20 +147,6 @@ function toolProblems(spec: Spec, tools: readonly ConnectionTool[]) {
     : undefined
 }
 
-/** A nested call's output as the text a read hands back. */
-const outputText = (output: JsonValue | undefined) =>
-  typeof output === 'string'
-    ? output
-    : Array.isArray(output)
-      ? output
-          .flatMap((part) =>
-            part && typeof part === 'object' && 'text' in part
-              ? [String(part.text)]
-              : [],
-          )
-          .join('\n')
-      : JSON.stringify(output ?? '')
-
 const showCard = defineTool({
   name: SHOW_CARD,
   description,
@@ -171,7 +157,7 @@ const showCard = defineTool({
   callers: ['model'],
   // A rejected spec goes back to the model with what to fix, so it can
   // call again in the same turn: the agent loop is the repair loop.
-  execute: async (args, api, context) => {
+  execute: async (args, _api, context) => {
     const fail = (text: string) => ({
       output: [{ type: 'text' as const, text }],
       isError: true,
@@ -183,28 +169,6 @@ const showCard = defineTool({
       toolProblems(spec, await familiar(context).connectionTools())
     if (problems) {
       return fail(problems)
-    }
-    if (spec.refresh) {
-      const read = await api.executeTool(
-        spec.refresh.tool,
-        (spec.refresh.args ?? {}) as JsonObject,
-        context,
-        { key: 'refresh' },
-      )
-      if (read.isError) {
-        const why = read.diagnostics.map((d) => d.message).join(' ')
-        return fail(
-          `The card's refresh read failed: ${outputText(read.structuredOutput) || why}`,
-        )
-      }
-      const mismatch = checkRefresh(
-        catalog,
-        spec,
-        outputText(read.structuredOutput),
-      )
-      if (mismatch) {
-        return fail(mismatch)
-      }
     }
     return {
       output: [{ type: 'text', text: 'The card is shown.' }],
