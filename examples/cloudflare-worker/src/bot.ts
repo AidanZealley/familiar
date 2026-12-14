@@ -1,6 +1,10 @@
 import { DurableObject } from 'cloudflare:workers'
 import { createInlineCodemodeSandbox } from '@earendil-works/pi-codemode/cloudflare'
-import { DurableWorkspace, WorkspaceTerminated } from '@familiar-ai/cloudflare'
+import {
+  DurableWorkspace,
+  upgradeWebSocket,
+  WorkspaceTerminated,
+} from '@familiar-ai/cloudflare'
 import { createCloudflarePhotonImages } from '@familiar-ai/cloudflare/images'
 import { createHttpApi } from '@familiar-ai/core/http'
 import type { Env } from './env.ts'
@@ -44,6 +48,7 @@ export class Bot extends DurableObject<Env> {
         createHttpApi(workspace, {
           allow: () => true,
           authenticate: () => ({ id: 'owner', name: 'owner' }),
+          upgradeWebSocket,
         }).fetch(request),
       )
     } catch (error) {

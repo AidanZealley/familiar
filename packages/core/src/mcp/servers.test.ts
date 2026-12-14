@@ -384,10 +384,8 @@ test('redirects fail without sending a bearer token to a different endpoint', as
   // whether probing for the protocol's version or starting the session.
   expect(sent).not.toEqual([])
   expect(sent).toEqual(
-    sent.map(() => [
-      home.transport.url,
-      expect.stringMatching(/^(error|manual)$/),
-    ]),
+    // Workers refuse 'error'.
+    sent.map(() => [home.transport.url, 'manual']),
   )
 })
 

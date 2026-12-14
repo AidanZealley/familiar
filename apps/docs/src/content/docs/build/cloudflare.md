@@ -6,7 +6,7 @@ description: Run one Familiar workspace in a SQLite-backed Cloudflare Durable Ob
 `@familiar-ai/cloudflare` runs one workspace inside one Durable Object. It owns the object's SQLite storage, its alarm and recovery after the object is evicted.
 
 ```sh
-npm install @familiar-ai/core @familiar-ai/cloudflare
+npm install @familiar-ai/core @familiar-ai/cloudflare @earendil-works/pi-codemode hono
 ```
 
 ## The Durable Object
@@ -15,6 +15,7 @@ Construct `DurableWorkspace` with a factory for the workspace's options, and for
 
 ```ts
 import { DurableObject } from 'cloudflare:workers'
+import { createInlineCodemodeSandbox } from '@earendil-works/pi-codemode/cloudflare'
 import { DurableWorkspace } from '@familiar-ai/cloudflare'
 import { fauxAssistantMessage } from '@familiar-ai/core/models/faux'
 import { scriptedModels } from '@familiar-ai/core/models/scripted'
@@ -27,6 +28,8 @@ export class Bot extends DurableObject {
       ),
       chatModel: { provider: 'faux', modelId: 'faux-1' },
       timeZone: 'Europe/London',
+      // Runs code mode's scripts on the object's thread.
+      codemodeSandbox: createInlineCodemodeSandbox(),
     }),
     // After each open: make its Familiar the first time.
     setup: async (workspace) => {
@@ -58,6 +61,8 @@ export class Bot extends DurableObject {
 
 The factory returns `openWorkspace`'s options except storage, the clock and wake handling, which the adapter supplies. It runs each time the object opens, including after eviction, then `setup`, before any request or alarm reaches the workspace. A real host registers its provider, credentials and notifications in the factory, and creates its Familiars and rooms in `setup`.
 
+MCP servers the owner adds connect over HTTP through the Worker's `fetch`; pass `mcpFetch` to restrict where. Local MCP commands can't run in a Worker.
+
 To take images, pass `images: { processor: createCloudflarePhotonImages(), maxPixels: 16_000_000 }`, with the processor from `@familiar-ai/cloudflare/images`. The lower cap keeps decoding within the object's 128 MB of memory. An image blocks the object for up to about a second while it's prepared.
 
 Configure a SQLite Durable Object binding and migration in Wrangler. The Cloudflare Worker example's [`wrangler.jsonc`](https://github.com/AidanZealley/familiar/blob/main/examples/cloudflare-worker/wrangler.jsonc) is a working configuration.
@@ -82,13 +87,20 @@ override fetch(request: Request) {
       authenticate: () => author,
       // Your allowlist of operations, as in Serve the API.
       allow: (_, operation) => CHAT.has(operation),
+      upgradeWebSocket,
     }).fetch(request),
   )
 }
 ```
 
+Import `upgradeWebSocket` from `@familiar-ai/cloudflare`, not from Hono: plugins' WebSocket routes don't work with Hono's own Workers adapter.
+
 `author` is whoever your Worker authenticated; decide what they may do as in [Serve the API](/familiar/build/serve-the-api/#decide-who-may-do-what). Each object is one workspace, so give each tenant its own object, chosen from the session as in [One workspace per tenant](/familiar/build/serve-the-api/#one-workspace-per-tenant). The repository's [Cloudflare Worker example](https://github.com/AidanZealley/familiar/tree/main/examples/cloudflare-worker) routes `/bots/<name>/api/*` to one object per name, behind one shared bearer token.
+
+## ChatGPT sign-in
+
+Call `registerSignIn()` from `@familiar-ai/cloudflare/sign-in` once, at the top of your Worker's module, then set up sign-in as in [Models and sign-in](/familiar/build/models-and-sign-in/#chatgpt-sign-in). Give `createModels` a `CredentialStore` that persists, such as one in the object's storage, or the login is lost when the object is evicted. Objects sharing a Worker process can't sign in at the same time: the second is told the port is in use.
 
 ## What's been verified
 
-Local workerd tests cover reminders across eviction, recovery of an interrupted reply and termination, with scripted models. ChatGPT sign-in and real models on Workers haven't been verified.
+Local workerd tests cover reminders across eviction, recovery of an interrupted reply, termination, MCP tools, plugin WebSockets and starting a ChatGPT sign-in, with scripted models. Real models and a complete sign-in with OpenAI haven't been verified on Workers.

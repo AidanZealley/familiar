@@ -10,7 +10,6 @@ export function httpTransport(
   signal: AbortSignal,
 ) {
   return new StreamableHTTPClientTransport(new URL(config.url), {
-    requestInit: { redirect: 'error' },
     fetch: async (input, init) => {
       const request = new Request(input, init)
       if (
@@ -27,7 +26,9 @@ export function httpTransport(
           request.method === 'DELETE' ? AbortSignal.timeout(2_000) : signal,
           request.signal,
         ]),
-        redirect: 'error',
+        // Never followed: a redirect comes back as a failed response. Workers
+        // refuse 'error'.
+        redirect: 'manual',
       }
       return config.auth.type === 'bearer'
         ? await authorizedFetch(

@@ -1,8 +1,24 @@
 import { DurableObject } from 'cloudflare:workers'
 import { createInlineCodemodeSandbox } from '@earendil-works/pi-codemode/cloudflare'
-import type { Notification } from '@familiar-ai/core'
+import {
+  definePlugin,
+  upgradeWebSocket as pluginWebSocket,
+  type Notification,
+  type PluginEnv,
+} from '@familiar-ai/core'
 import { createHttpApi } from '@familiar-ai/core/http'
-import { DurableWorkspace, WorkspaceTerminated } from '../src/index.ts'
+import { openaiProvider } from '@familiar-ai/core/models/openai'
+import {
+  Server,
+  WebStandardStreamableHTTPServerTransport,
+} from '@modelcontextprotocol/server'
+import { Hono } from 'hono'
+import {
+  DurableWorkspace,
+  upgradeWebSocket,
+  WorkspaceTerminated,
+} from '../src/index.ts'
+import { registerSignIn } from '../src/sign-in.ts'
 import { testModels } from './model.ts'
 
 // The Worker the workerd tests run: one DurableWorkspace per name, with one
@@ -16,6 +32,45 @@ type Env = {
   HEARTBEAT_MS: string
 }
 
+registerSignIn()
+
+/** A socket that speaks first, as a computer's screen does, then echoes. */
+const sockets = definePlugin({
+  name: 'sockets',
+  title: 'Sockets',
+  tools: [],
+  routes: new Hono<PluginEnv>().get(
+    '/echo',
+    pluginWebSocket(() => ({
+      onOpen: (_event, ws) => ws.send('opened'),
+      onMessage: ({ data }, ws) =>
+        ws.send(data instanceof ArrayBuffer ? 'binary' : 'text'),
+    })),
+  ),
+})
+
+/** An MCP server with one tool, for the bots to reach over HTTP. */
+async function mcpServer(request: Request) {
+  const server = new Server(
+    { name: 'test', version: '1.0.0' },
+    { capabilities: { tools: {} } },
+  )
+  server.setRequestHandler('tools/list', () => ({
+    tools: [{ name: 'greet', inputSchema: { type: 'object' } }],
+  }))
+  server.setRequestHandler('tools/call', () => ({
+    content: [{ type: 'text', text: 'Hello from MCP.' }],
+  }))
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+  })
+  await server.connect(transport)
+  return transport.handleRequest(request)
+}
+
+/** The bot on OpenAI, which its owner signs in to; the rest are scripted. */
+const SIGN_IN = 'sign-in'
+
 export class Bot extends DurableObject<Env> {
   /** Changes whenever the object restarts. */
   readonly instance = crypto.randomUUID()
@@ -25,9 +80,21 @@ export class Bot extends DurableObject<Env> {
   readonly workspace = new DurableWorkspace(this.ctx, {
     workspace: async () => {
       await this.outbox.addStart(this.instance)
+      const models = testModels()
+      const openai = openaiProvider()
+      models.setProvider(openai)
       return {
-        models: testModels(),
-        chatModel: { provider: 'faux', modelId: 'faux-1' },
+        models,
+        ...(this.ctx.id.name === SIGN_IN
+          ? {
+              chatModel: {
+                provider: 'openai',
+                modelId: openai.getModels()[0].id,
+              },
+              account: { login: { getDeviceId: () => crypto.randomUUID() } },
+            }
+          : { chatModel: { provider: 'faux', modelId: 'faux-1' } }),
+        plugins: [sockets],
         timeZone: this.env.TIME_ZONE,
         // Scripts run on the object's own thread: the simplest sandbox.
         codemodeSandbox: createInlineCodemodeSandbox(),
@@ -49,6 +116,7 @@ export class Bot extends DurableObject<Env> {
         createHttpApi(workspace, {
           allow: () => true,
           authenticate: () => ({ id: 'owner', name: 'owner' }),
+          upgradeWebSocket,
         }).fetch(request),
       )
     } catch (error) {
@@ -110,6 +178,9 @@ export class Outbox extends DurableObject<Env> {
 export default {
   async fetch(request, env) {
     const [, name, ...rest] = new URL(request.url).pathname.split('/')
+    if (name === 'mcp') {
+      return mcpServer(request)
+    }
     const id = env.BOTS.idFromName(name)
     const bot = env.BOTS.get(id)
     switch (rest.join('/')) {

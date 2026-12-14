@@ -21,8 +21,8 @@ export const SLOW_REPLY = Array.from(
 export const REMINDER = 'Reminder.'
 
 /**
- * `remind YYYY-MM-DD HH:MM <prompt>` schedules a reminder, `slow` streams a
- * long reply, and anything else is echoed.
+ * `remind YYYY-MM-DD HH:MM <prompt>` schedules a reminder, `greet` calls the
+ * MCP server's tool, `slow` streams a long reply, and anything else is echoed.
  */
 function reply(request: ScriptedRequest) {
   switch (request.type) {
@@ -46,6 +46,11 @@ function reply(request: ScriptedRequest) {
           fauxToolCall('schedule', { at: remind[1], prompt: remind[2] }),
           { stopReason: 'toolUse' },
         )
+      }
+      if (request.text === 'greet') {
+        return fauxAssistantMessage(fauxToolCall('mcp__test__greet', {}), {
+          stopReason: 'toolUse',
+        })
       }
       return fauxAssistantMessage(
         request.text === 'slow' ? SLOW_REPLY : `You said: ${request.text}`,
