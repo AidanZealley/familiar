@@ -141,7 +141,7 @@ export const AppSettings = () => {
               keywords:
                 'api keys chatgpt sign in sign out openai anthropic claude google gemini xai grok openrouter',
               description:
-                "Where Familiars' models come from. A provider's models are offered once it has a key and Familiar has restarted.",
+                "Where Familiars' models come from: your ChatGPT subscription, or a provider's API key.",
               content: <Providers />,
             },
             ...(voice

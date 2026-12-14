@@ -27,7 +27,6 @@ export const RestartDialog = ({
   info,
   description,
   trigger,
-  cancelLabel = 'Cancel',
 }: RestartDialogProps) => {
   const restart = useMutation({
     mutationFn: () => restartFamiliar(info.started),
@@ -74,7 +73,7 @@ export const RestartDialog = ({
             <FieldError>{restart.error?.message}</FieldError>
             <AlertDialogFooter>
               <AlertDialogCancel>
-                {reason ? 'Close' : cancelLabel}
+                {reason ? 'Close' : 'Cancel'}
               </AlertDialogCancel>
               {!reason && (
                 <AlertDialogAction onClick={() => restart.mutate()}>

@@ -59,10 +59,11 @@ export async function serve() {
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       hostInstructions: WEB_RENDERING,
       // Owners sign in to ChatGPT from the web UI, through the Models requests
-      // use, while it's the default; a key provider needs no sign-in.
-      ...(chatModel.provider === 'openai' && {
-        account: { login: { getDeviceId: deviceId, agentName: config.name } },
-      }),
+      // use, whatever else is set up.
+      account: {
+        provider: 'openai',
+        login: { getDeviceId: deviceId, agentName: config.name },
+      },
       notify: push.notify,
       plugins: await loadPlugins(config.pluginsDir, [
         webPlugin,

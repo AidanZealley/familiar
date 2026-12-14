@@ -96,7 +96,10 @@ export class Bot extends DurableObject<Env> {
                 provider: 'openai',
                 modelId: openai.getModels()[0].id,
               },
-              account: { login: { getDeviceId: () => crypto.randomUUID() } },
+              account: {
+                provider: 'openai',
+                login: { getDeviceId: () => crypto.randomUUID() },
+              },
             }
           : { chatModel: { provider: 'faux', modelId: 'faux-1' } }),
         plugins: [sockets],

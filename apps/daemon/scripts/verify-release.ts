@@ -124,18 +124,6 @@ try {
   }
 
   await writeFile(
-    resolve(env.FAMILIAR_DATA_DIR!, 'auth.json'),
-    JSON.stringify({
-      openai: {
-        type: 'oauth',
-        access: 'test-only',
-        refresh: 'test-only',
-        expires: Date.now() + 86400000,
-        clientId: 'test-only',
-      },
-    }),
-  )
-  await writeFile(
     resolve(env.FAMILIAR_DATA_DIR!, 'settings.json'),
     JSON.stringify({ name: 'Release test' }),
   )

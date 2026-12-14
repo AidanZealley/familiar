@@ -9,7 +9,10 @@ models.setProvider(openaiProvider())
 export const workspace = await openWorkspace({
   storage,
   models,
-  account: { login: { getDeviceId: deviceId, agentName: 'Familiar' } },
+  account: {
+    provider: 'openai',
+    login: { getDeviceId: deviceId, agentName: 'Familiar' },
+  },
   chatModel: { provider: 'openai', modelId: 'gpt-6.2-sol' },
   modelChoices: [
     {

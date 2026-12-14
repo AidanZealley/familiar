@@ -41,7 +41,7 @@ Every store has `connection`: `'connecting' | 'open' | 'reconnecting' | 'unautho
 | Room      | `view`       | `ConversationView \| undefined`       |
 | Room      | `turns`      | `RoomActivity \| null \| undefined`   |
 
-Each is `undefined` until it arrives and `null` when the stream sends none, such as `account` when the host manages credentials.
+Each is `undefined` until it arrives and `null` when the stream sends none, such as `account` when the host manages credentials. `account.provider` is the provider it signs in to.
 
 ### Rooms list
 

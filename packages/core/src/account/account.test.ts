@@ -84,6 +84,7 @@ const record = (api: { onChange(l: (s: AccountState) => void): unknown }) => {
 const settled = () => new Promise((resolve) => setTimeout(resolve))
 
 const signingIn = (paste?: boolean): AccountState => ({
+  provider: 'p',
   status: 'signing-in',
   url: 'https://example.com/authorize',
   ...(paste === undefined ? {} : { paste }),
@@ -93,7 +94,7 @@ test('a browser sign-in takes the address it ended on, pasted from another devic
   const fake = fakeModels()
   // OpenAI refuses to sign in an installation that doesn't say which it is.
   const login = { getDeviceId: () => 'device-1', agentName: 'Familiar' }
-  const { api } = await createAccount(fake.models, 'p', { login })
+  const { api } = await createAccount(fake.models, { provider: 'p', login })
   const states = record(api)
 
   api.signIn()
@@ -103,11 +104,11 @@ test('a browser sign-in takes the address it ended on, pasted from another devic
   await settled()
 
   expect(states).toEqual([
-    { status: 'signing-in' },
+    { provider: 'p', status: 'signing-in' },
     signingIn(),
     signingIn(true),
     signingIn(false),
-    { status: 'signed-in' },
+    { provider: 'p', status: 'signed-in' },
   ])
   expect(fake.received()).toBe('http://127.0.0.1:1455/?code=abc')
   expect(fake.loginOptions()).toBe(login)
@@ -115,7 +116,7 @@ test('a browser sign-in takes the address it ended on, pasted from another devic
 
 test('a browser sign-in finished on this machine stops asking for the address', async () => {
   const fake = fakeModels()
-  const { api } = await createAccount(fake.models, 'p', {})
+  const { api } = await createAccount(fake.models, { provider: 'p' })
 
   api.signIn()
   await settled()
@@ -123,19 +124,20 @@ test('a browser sign-in finished on this machine stops asking for the address', 
   api.answer('too late')
   await settled()
 
-  expect(api.state()).toEqual({ status: 'signed-in' })
+  expect(api.state()).toEqual({ provider: 'p', status: 'signed-in' })
   expect(fake.received()).toBe('http://localhost:1455/?code=x')
 })
 
 test('a failed sign-in says why; a cancelled one says nothing', async () => {
   const fake = fakeModels()
-  const { api } = await createAccount(fake.models, 'p', {})
+  const { api } = await createAccount(fake.models, { provider: 'p' })
 
   api.signIn()
   await settled()
   fake.deny()
   await settled()
   expect(api.state()).toEqual({
+    provider: 'p',
     status: 'signed-out',
     error: 'Access denied.',
   })
@@ -144,7 +146,7 @@ test('a failed sign-in says why; a cancelled one says nothing', async () => {
   await settled()
   api.cancelSignIn()
   await settled()
-  expect(api.state()).toEqual({ status: 'signed-out' })
+  expect(api.state()).toEqual({ provider: 'p', status: 'signed-out' })
 })
 
 /** Real Models over the faux provider, as a host would build them. */
@@ -159,26 +161,46 @@ const model = { provider: 'faux', modelId: 'faux-1' }
 
 test('a reply failing on a login that stopped working marks it expired, and a working one recovers', async () => {
   const { faux, models } = fauxModels()
-  const host = await testHost({ models, chatModel: model, account: {} })
+  const host = await testHost({
+    models,
+    chatModel: model,
+    account: { provider: 'faux' },
+  })
   const familiar = host.workspace()
   const say = async (text: string) => {
     await host.say(text)
     await settled()
   }
 
-  expect(familiar.account?.state()).toEqual({ status: 'signed-in' })
+  expect(familiar.account?.state()).toMatchObject({ status: 'signed-in' })
 
   // As when the provider refuses to refresh the token: every request fails.
   const getAuth = vi
     .spyOn(models, 'getAuth')
     .mockRejectedValue(new Error('refresh refused'))
   await say('hello')
-  expect(familiar.account?.state()).toEqual({ status: 'expired' })
+  expect(familiar.account?.state()).toMatchObject({ status: 'expired' })
 
   getAuth.mockRestore()
   faux.setResponses([fauxAssistantMessage('Hi!')])
   await say('hello again')
-  expect(familiar.account?.state()).toEqual({ status: 'signed-in' })
+  expect(familiar.account?.state()).toMatchObject({ status: 'signed-in' })
+})
+
+test("the login is its own provider's, whichever the chat models are from", async () => {
+  const { faux, models } = fauxModels()
+  const host = await testHost({
+    models,
+    chatModel: model,
+    account: { provider: 'other' },
+  })
+  faux.setResponses([fauxAssistantMessage('Hi!')])
+  await host.say('hello')
+  await settled()
+  expect(host.workspace().account?.state()).toEqual({
+    provider: 'other',
+    status: 'signed-out',
+  })
 })
 
 test('without an account a host gets no account routes; with one, dismissal stops a sign-in without signing out', async () => {
@@ -209,7 +231,7 @@ test('without an account a host gets no account routes; with one, dismissal stop
   expect(await firstAccountEvent(unattached)).toBeNull()
 
   // A host owners sign in through.
-  const host = await testHost({ account: {} })
+  const host = await testHost({ account: { provider: 'faux' } })
   const familiar = host.workspace()
   let interaction: AuthInteraction | undefined
   vi.spyOn(host.models, 'login').mockImplementation(
@@ -229,7 +251,7 @@ test('without an account a host gets no account routes; with one, dismissal stop
       .status,
   ).toBe(202)
   await vi.waitFor(() =>
-    expect(familiar.account?.state()).toEqual({
+    expect(familiar.account?.state()).toMatchObject({
       status: 'signing-in',
       url: 'https://example.com/authorize',
     }),

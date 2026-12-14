@@ -7,11 +7,13 @@ import {
 } from '@earendil-works/pi-durable'
 
 /**
- * Whether Familiar can reach its models' provider, as one value. `expired`
- * is a stored login the provider no longer accepts; `error` says why the
- * last sign-in failed.
+ * Whether the owner is signed in to `provider`, as one value. `expired` is a
+ * stored login the provider no longer accepts; `error` says why the last
+ * sign-in failed.
  */
-export type AccountState =
+export type AccountState = { provider: string } & AccountStatus
+
+type AccountStatus =
   | { status: 'signed-in' }
   | { status: 'signed-out' | 'expired'; error?: string }
   | {
@@ -41,8 +43,10 @@ export type AccountApi = {
   signOut(): Promise<void>
 }
 
-/** How a Familiar lets its owner sign in to its `model`'s provider. */
+/** A provider the owner signs in to. */
 export type AccountOptions = {
+  /** Its ID in `models`, whichever provider the chat models are from. */
+  provider: string
   /**
    * What the host tells the provider about itself when signing in. ChatGPT
    * needs `getDeviceId`: OpenAI identifies the app's logins by it.
@@ -68,8 +72,7 @@ const withScheme = (address: string) =>
  */
 export async function createAccount(
   models: Pick<Models, 'checkAuth' | 'getAuth' | 'login' | 'logout'>,
-  provider: string,
-  { login }: AccountOptions,
+  { provider, login }: AccountOptions,
 ): Promise<Account> {
   const listeners = new Set<(state: AccountState) => void>()
   let signingIn: AbortController | undefined
@@ -77,22 +80,22 @@ export async function createAccount(
   let closed = false
 
   // After close, a login or check still finishing changes nothing.
-  const set = (next: AccountState) => {
+  const set = (next: AccountStatus) => {
     if (closed) {
       return
     }
-    state = next
-    listeners.forEach((listener) => listener(next))
+    state = { provider, ...next }
+    listeners.forEach((listener) => listener(state))
   }
 
   // Whether a login is stored, without touching the network.
-  const stored = async (): Promise<AccountState> =>
+  const stored = async (): Promise<AccountStatus> =>
     (await models.checkAuth(provider))
       ? { status: 'signed-in' }
       : { status: 'signed-out' }
 
   // Whether the login still works: refreshes the token if it's due.
-  const working = async (): Promise<AccountState> => {
+  const working = async (): Promise<AccountStatus> => {
     try {
       return (await models.getAuth(provider))
         ? { status: 'signed-in' }
@@ -102,7 +105,7 @@ export async function createAccount(
     }
   }
 
-  let state = await stored()
+  let state: AccountState = { provider, ...(await stored()) }
 
   const signIn = () => {
     if (signingIn || closed) {

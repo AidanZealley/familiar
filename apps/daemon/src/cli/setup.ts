@@ -35,18 +35,6 @@ export async function setup() {
     name: settings.name,
   })
   console.log(changed ? 'Saved settings.' : 'Settings are already saved.')
-
-  // Pi's presence check does not rotate tokens. Only the running daemon
-  // refreshes them, so setup cannot race its in-memory credential store.
-  const { openModels } = await import('../models.ts')
-  if ((await openModels().checkAuth('openai'))?.type === 'oauth') {
-    console.log(
-      'ChatGPT login is already saved. Familiar refreshes it when needed.',
-    )
-  } else {
-    const { signIn } = await import('./sign-in.ts')
-    await service.withStopped(() => signIn())
-  }
   service.install(changed)
   await waitForService(settings.port)
   console.log(`Open Familiar: http://127.0.0.1:${settings.port}`)

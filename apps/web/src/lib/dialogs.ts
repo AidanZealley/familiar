@@ -81,13 +81,14 @@ export const useDialogs = () => {
 
   return useMemo(
     () => ({
-      open: (dialog: DialogRef) =>
+      /** At `category`, if one's given. */
+      open: (dialog: DialogRef, category?: string) =>
         navigate({
           to: '.',
           search: (prev) => ({
             ...prev,
             dialog: encode(dialog),
-            category: undefined,
+            category,
             page: undefined,
           }),
           state: { dialog: true },

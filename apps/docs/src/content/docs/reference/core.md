@@ -38,7 +38,7 @@ A workspace holds Familiars and the rooms people talk to them in. Each Familiar 
 | `memoryModel`         |          | The default model for memory's filing, which can be cheaper. Default `chatModel`                         |
 | `modelChoices`        |          | `{ model, thinkingLevel, replaces? }[]`. Must include both defaults. Default `chatModel` at medium       |
 | `hostInstructions`    |          | Added after each Familiar's persona, such as what your UI renders                                        |
-| `account`             |          | `{ login }`: lets the owner sign in to `chatModel.provider`. OpenAI needs `getDeviceId`                  |
+| `account`             |          | `{ provider, login }`: lets the owner sign in to `provider`. OpenAI needs `getDeviceId`                  |
 | `plugins`             |          | `FamiliarPlugin[]`                                                                                       |
 | `defaultCapabilities` |          | `{ plugins?, mcp? }` a new Familiar uses. Used on the first open only                                    |
 | `secrets`             |          | `SecretStore`, one per workspace. Without it, every secret is missing                                    |
