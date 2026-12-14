@@ -3,7 +3,7 @@
 Runs one Familiar workspace in one SQLite-backed Cloudflare Durable Object. It owns storage, alarms and recovery after eviction. The [Cloudflare Worker example](../../examples/cloudflare-worker/README.md) hosts it with a scripted model. See [Host on Cloudflare](https://aidanzealley.github.io/familiar/build/cloudflare/) (publishes once GitHub Pages deployment is enabled).
 
 ```sh
-npm install @familiar-ai/core @familiar-ai/cloudflare @earendil-works/pi-codemode hono
+npm install @familiar-ai/core @familiar-ai/cloudflare @earendil-works/pi-codemode hono@4
 ```
 
 Use this package only in Workers. Inside your Durable Object, construct the adapter and forward its alarm:
