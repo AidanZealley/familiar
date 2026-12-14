@@ -32,8 +32,25 @@ const sizeOf = (bytes: Uint8Array) => {
   }
 }
 
-export const fromBase64 = (data: string) =>
-  Uint8Array.from(atob(data), (char) => char.charCodeAt(0))
+export const DEFAULT_MAX_PIXELS = 40_000_000
+
+/** Throws an ImageError if `bytes`' header declares more than `maxPixels`. */
+export const checkPixels = (bytes: Uint8Array, maxPixels: number) => {
+  const { width, height } = sizeOf(bytes)
+  if (width * height > maxPixels) {
+    throw new ImageError('too-large')
+  }
+}
+
+/** A plain loop: `Uint8Array.from` is many times slower for megabytes. */
+export const fromBase64 = (data: string) => {
+  const binary = atob(data)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return bytes
+}
 
 const hash = async (bytes: Uint8Array) =>
   Array.from(
@@ -62,10 +79,7 @@ export async function prepareImage(
   if (!type) {
     throw new ImageError('unsupported')
   }
-  const { width, height } = sizeOf(bytes)
-  if (width * height > maxPixels) {
-    throw new ImageError('too-large')
-  }
+  checkPixels(bytes, maxPixels)
   const prepared = await processor.prepare(
     bytes,
     // Processors return an image in a type providers take inline as it is, so

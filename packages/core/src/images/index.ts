@@ -1,13 +1,14 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import type { Harness } from '@earendil-works/pi-durable'
 import type { ImageProcessor } from '@earendil-works/pi-durable/tools'
-import { fromBase64, prepareImage } from './prepare.ts'
+import { DEFAULT_MAX_PIXELS, fromBase64, prepareImage } from './prepare.ts'
 import { Images, storeImage } from './store.ts'
 import { ImageError, isImageId, type ImageId, type ImageRef } from './types.ts'
 
 export { imagesExtension, imageReference } from './extension.ts'
 export { imagesForPerson } from './for-person.ts'
 export { claimImages } from './store.ts'
+export { boundToolImages } from './tool-images.ts'
 export * from './types.ts'
 
 export type ImagesOptions = {
@@ -37,8 +38,6 @@ export type ImagesApi = {
   /** A stored image's bytes and type, or undefined if there's none. */
   get(id: ImageId): Promise<{ bytes: Uint8Array; mimeType: string } | undefined>
 }
-
-const DEFAULT_MAX_PIXELS = 40_000_000
 
 const context = BACKGROUND_CONTEXT
 

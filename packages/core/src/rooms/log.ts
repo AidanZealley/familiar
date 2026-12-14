@@ -123,7 +123,10 @@ export type ReplyData = {
    * detail, such as the model's error text.
    */
   failure?: { reason: string; detail?: string }
-  /** Its run's assistant and tool-result messages, in order. */
+  /**
+   * Its run's assistant and tool-result messages, in order, without the
+   * tools' images.
+   */
   messages: Message[]
   /** When it was posted, in ms since the epoch. */
   at: number

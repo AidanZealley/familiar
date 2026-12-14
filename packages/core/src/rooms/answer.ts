@@ -49,6 +49,19 @@ export const ANSWER_TASK = 'familiar.answer'
 const isInput = (entry: EntryRecord) =>
   !entry.head && !!entry.model?.some((message) => message.role === 'user')
 
+/**
+ * A tool's result without its images, which stay in the Familiar's chat: the
+ * reply refers to those meant for the person, and a run's screenshots could
+ * together take more than a host stores in one record.
+ */
+const withoutImages = (message: Message): Message =>
+  message.role === 'toolResult'
+    ? {
+        ...message,
+        content: message.content.filter((part) => part.type !== 'image'),
+      }
+    : message
+
 export function createAnswer(
   harness: Harness,
   turn: TurnTask,
@@ -133,7 +146,7 @@ export function createAnswer(
             cause,
             outcome: 'answered',
             depth,
-            messages,
+            messages: messages.map(withoutImages),
             ...(refs.length && { images: refs }),
             at: runtime.now(),
           }
