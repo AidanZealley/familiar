@@ -61,6 +61,7 @@ import {
 } from '../plugins/index.ts'
 import { createFiles, type FilesApi, type FileStore } from '../files/index.ts'
 import {
+  boundToolImages,
   createImages,
   imagesExtension,
   type ImagesApi,
@@ -548,6 +549,7 @@ export async function openWorkspace(
         ...(account ? [account.extension] : []),
         createTime(options.timeZone),
         imagesExtension,
+        boundToolImages(options.images),
         ...memory.extensions,
         schedules.extension,
         rooms.extension,

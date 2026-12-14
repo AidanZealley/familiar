@@ -2,7 +2,7 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
 } from '@earendil-works/pi-ai/providers/faux'
-import type { AssistantMessage } from '@earendil-works/pi-ai'
+import type { AssistantMessage, ToolResultMessage } from '@earendil-works/pi-ai'
 import type { EntryRecord, Storage } from '@earendil-works/pi-durable'
 import type { ImageProcessor } from '@earendil-works/pi-durable/tools'
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
@@ -1263,9 +1263,89 @@ test('a reply carries the images its tools meant the person to see, and only tho
   expect(shown.images).toEqual([
     expect.objectContaining({ mimeType: 'image/png', width: 1, height: 1 }),
   ])
+  // The reply copies none of their bytes.
+  expect(JSON.stringify([hidden, shown])).not.toContain(PIXEL)
   expect(await workspace.images.get(shown.images![0].id)).toMatchObject({
     mimeType: 'image/png',
   })
+})
+
+test("a tool's images are shrunk, and kept only while they fit one record, those for the person still marked", async () => {
+  // A pixel with bytes after it, which count towards its size.
+  const sized = (length: number) =>
+    btoa(atob(PIXEL) + '\0'.repeat((length / 4) * 3 - atob(PIXEL).length))
+  const [photo, big] = [sized(4_000_000), sized(2_800_000)]
+  const image = (data: string) => ({
+    type: 'image' as const,
+    data,
+    mimeType: 'image/png',
+  })
+  const results: ToolResultMessage[] = []
+  const { workspace, create, room } = await open(
+    (request) => {
+      if (request.type === 'message') {
+        return call('album', {})
+      }
+      results.push(
+        ...request.context.messages.filter(
+          (message) => message.role === 'toolResult',
+        ),
+      )
+      return fauxAssistantMessage('Done.')
+    },
+    {
+      images: {
+        processor: {
+          prepare: async (bytes, mimeType) => ({
+            data: bytes.length > 2_500_000 ? PIXEL : big,
+            mimeType,
+          }),
+        },
+      },
+      plugins: [
+        definePlugin({
+          name: 'camera',
+          title: 'Camera',
+          tools: [
+            defineTool({
+              name: 'album',
+              description: 'Shows an album',
+              parameters: schema.obj({}),
+              execute: async () => ({
+                output: [
+                  {
+                    ...image(photo),
+                    annotations: { audience: ['user'] },
+                  },
+                  image(btoa('not an image')),
+                  image(big),
+                  image(big),
+                  image(big),
+                ],
+              }),
+            }),
+          ],
+        }),
+      ],
+    },
+  )
+  const kitchen = await room(
+    await workspace.rooms.create({
+      name: 'kitchen',
+      familiars: [await create('Ada')],
+    }),
+  )
+  await kitchen.post({ author: AIDAN, text: 'Album?', requestId: 'm' })
+  await expect.poll(() => replies(kitchen)).toHaveLength(1)
+
+  const [{ content }] = results
+  expect(
+    content.flatMap((part) => (part.type === 'image' ? part.data.length : [])),
+  ).toEqual([PIXEL.length, big.length, big.length])
+  const note = content.findLast((part) => part.type === 'text')?.text
+  expect(note).toContain('cannot be prepared')
+  expect(note).toContain('An image was left out')
+  expect((await replies(kitchen))[0].images).toHaveLength(1)
 })
 
 test('an uploaded image reaches the Familiars its message is delivered to; catch-up and memory see only how many', async () => {
