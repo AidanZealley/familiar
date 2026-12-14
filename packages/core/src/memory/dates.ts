@@ -161,7 +161,8 @@ export function datesIn(text: string, today: string): DateRange[] {
     back(sunday + 1, 0)
   }
   if (/\b(?:last|past)\s+week\b/i.test(text)) {
-    back(10, 4)
+    // From any day, all of the calendar week before and the last seven days.
+    back(7, 6)
   }
   if (/\blast\s+month\b/i.test(text)) {
     addMonth(

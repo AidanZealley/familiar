@@ -3,7 +3,7 @@ import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import type { RoomRegistry } from '../rooms/rooms.ts'
 import { localDay, localMinute } from '../time.ts'
 import { datesIn, type DateRange } from './dates.ts'
-import { placeOf } from './exchanges.ts'
+import { placeOf, type Exchange } from './exchanges.ts'
 import { hasTerms, TERMS } from './search.ts'
 import type { Hit, MemoryView, SearchOptions } from './view.ts'
 
@@ -50,8 +50,10 @@ export const RECALL = {
 }
 export const RECALL_TOOL = { limit: 40, tokens: 10_000 }
 
-/** About this many characters of an exchange are shown around its first match. */
+/** About this many characters of an exchange are shown. */
 const EXCERPT = 600
+/** Of those, at most this many are the input's, so the replies' match fits too. */
+const INPUT = 450
 
 /** Around the first word of `text` that search would match to a word of `query`. */
 export function excerpt(text: string, query: string, length = EXCERPT) {
@@ -67,6 +69,24 @@ export function excerpt(text: string, query: string, length = EXCERPT) {
   const start = Math.max(0, at - length / 3)
   const end = Math.min(flat.length, start + length)
   return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`
+}
+
+/**
+ * `exchange` in brief: its input first, since replies run long and what was
+ * said to the Familiar is what it most needs back, then the replies around
+ * their first match.
+ */
+export function exchangeExcerpt({ input, text }: Exchange, query: string) {
+  if (text.length <= EXCERPT) {
+    return excerpt(text, query)
+  }
+  const said = excerpt(input, query, INPUT)
+  const replies = excerpt(
+    text.slice(input.length),
+    query,
+    EXCERPT - said.length,
+  )
+  return `${said} ${replies}`.trim()
 }
 
 const WORD = /[\p{L}\p{N}]+/gu
@@ -93,7 +113,7 @@ export function describeHit(
     const who = exchange.author ? `${exchange.author.name} in ` : ''
     const said = brief
       ? excerpt(exchange.input, '', BRIEF)
-      : excerpt(exchange.text, query)
+      : exchangeExcerpt(exchange, query)
     return [
       `${exchange.id}, ${localMinute(exchange.at, timeZone)}, ${who}${placeOf(rooms, exchange.room)}: ${said}`,
       ...lines.map((line) => `  Journal, on ${line.on}: ${line.text}`),
