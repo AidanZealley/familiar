@@ -282,6 +282,14 @@ test('a replaced note keeps what still holds and its source, and one already not
           ...evidence,
           replaces: [{ note: 'n1', still: 'The van holds the stove.' }],
         },
+        {
+          subject: 's2',
+          text: 'The stove is in the attic.',
+          m: [1],
+          quote: 'I moved the stove too.',
+          // A rejected suggestion cannot rewrite a valid replacement.
+          replaces: [{ note: 'n1', still: 'The van is empty.' }],
+        },
       ],
     },
     { now: 5, timeZone: TEST_ZONE },

@@ -182,24 +182,28 @@ export async function applyFiling(
     return subject
   }
 
-  // Looked up across the whole call, so a note that two others replace keeps
+  const accepted = (args.notes ?? []).flatMap((op) => {
+    const found = evidenceFor(messages, op.m, op.quote)
+    const text = clipText(op.text ?? '', LIMITS.note)
+    if (!found || !text) {
+      return []
+    }
+    const subject = subjectFor(op.subject ?? '')
+    return subject ? [{ op, found, subject, text }] : []
+  })
+
+  // Looked up across accepted notes, so a note that two others replace keeps
   // what still holds whichever comes first.
   const stillHolds = new Map(
-    (args.notes ?? [])
-      .flatMap((op) => op.replaces ?? [])
+    accepted
+      .flatMap(({ op }) => op.replaces ?? [])
       .flatMap(({ note, still }) => {
         const text = clipText(still ?? '', LIMITS.note)
         return text ? [[note, text] as const] : []
       }),
   )
 
-  for (const op of args.notes ?? []) {
-    const found = evidenceFor(messages, op.m, op.quote)
-    const subject = subjectFor(op.subject ?? '')
-    const text = clipText(op.text ?? '', LIMITS.note)
-    if (!found || !subject || !text) {
-      continue
-    }
+  for (const { op, found, subject, text } of accepted) {
     const page = await store.page(subject.id)
     const saysThis = (note: Note) => normalized(note.text) === normalized(text)
     const known = page.notes.find(saysThis)
