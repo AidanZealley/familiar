@@ -14,7 +14,9 @@ catalog:
   '@earendil-works/pi-schema': 1.10.0
   '@modelcontextprotocol/client': 2.4.0
   '@modelcontextprotocol/server': 2.4.0
-  hono: 4.13.13
+  # A range, so a project on a newer Hono 5 can install the packages and share
+  # its copy. The lockfile keeps this repository on one version.
+  hono: ^5.0.3
 
 # Install scripts are off unless listed. None of these need theirs for Familiar.
 allowBuilds:
@@ -29,3 +31,6 @@ allowBuilds:
 overrides:
   '@astrojs/starlight>pagefind': 1.5.2
   '@astrojs/starlight>@pagefind/default-ui': 1.5.2
+
+minimumReleaseAgeExclude:
+  - hono@5.0.3
