@@ -14,12 +14,13 @@ import {
 } from '@modelcontextprotocol/server'
 import { Hono } from 'hono'
 import {
+  durableSecretStore,
   DurableWorkspace,
   upgradeWebSocket,
   WorkspaceTerminated,
 } from '../src/index.ts'
 import { registerSignIn } from '../src/sign-in.ts'
-import { testModels } from './model.ts'
+import { MCP_TOKEN, testModels } from './model.ts'
 
 // The Worker the workerd tests run: one DurableWorkspace per name, with one
 // Familiar on a scripted model, reached without auth because only the tests
@@ -30,6 +31,7 @@ type Env = {
   OUTBOX: DurableObjectNamespace<Outbox>
   TIME_ZONE: string
   HEARTBEAT_MS: string
+  SECRETS_KEY: string
 }
 
 registerSignIn()
@@ -49,8 +51,11 @@ const sockets = definePlugin({
   ),
 })
 
-/** An MCP server with one tool, for the bots to reach over HTTP. */
+/** An MCP server with one tool, for the bots to reach over HTTP with a token. */
 async function mcpServer(request: Request) {
+  if (request.headers.get('authorization') !== `Bearer ${MCP_TOKEN}`) {
+    return new Response(null, { status: 401 })
+  }
   const server = new Server(
     { name: 'test', version: '1.0.0' },
     { capabilities: { tools: {} } },
@@ -95,6 +100,7 @@ export class Bot extends DurableObject<Env> {
             }
           : { chatModel: { provider: 'faux', modelId: 'faux-1' } }),
         plugins: [sockets],
+        secrets: durableSecretStore(this.ctx.storage, this.env.SECRETS_KEY),
         timeZone: this.env.TIME_ZONE,
         // Scripts run on the object's own thread: the simplest sandbox.
         codemodeSandbox: createInlineCodemodeSandbox(),

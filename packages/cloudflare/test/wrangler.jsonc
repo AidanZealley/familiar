@@ -9,5 +9,10 @@
     ],
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Bot", "Outbox"] }],
-  "vars": { "TIME_ZONE": "Europe/London", "HEARTBEAT_MS": "1000" },
+  "vars": {
+    "TIME_ZONE": "Europe/London",
+    "HEARTBEAT_MS": "1000",
+    // A deployed Worker keeps its own in a secret, never in its config.
+    "SECRETS_KEY": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  },
 }

@@ -58,6 +58,6 @@ This scripted model answers every request alike. A lasting host configures its o
 
 Reach the workspace through `use()` so recovery is armed before work starts, and don't call its `dismiss()`. `terminate()` permanently refuses that object ID while keeping history.
 
-Pass this package's `upgradeWebSocket` to `createHttpApi` for plugins' WebSocket routes, and call `registerSignIn()` from `@familiar-ai/cloudflare/sign-in` to offer ChatGPT sign-in.
+Pass this package's `upgradeWebSocket` to `createHttpApi` for plugins' WebSocket routes, and call `registerSignIn()` from `@familiar-ai/cloudflare/sign-in` to offer ChatGPT sign-in. `durableSecretStore` and `durableCredentialStore` keep secrets and model logins encrypted in the object's storage, for hosts without a store of their own.
 
 Local workerd tests cover reminder delivery, whether the object was evicted or stayed in memory, interrupted-reply recovery, persistent termination, MCP tools, plugin WebSockets and starting a ChatGPT sign-in. A complete sign-in with OpenAI and real-model operation on Workers have not been verified.
