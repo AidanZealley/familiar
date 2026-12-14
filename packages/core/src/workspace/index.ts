@@ -176,7 +176,7 @@ export type WorkspaceOptions = {
    */
   hostInstructions?: string
   /**
-   * Lets the owner sign in and out of `chatModel`'s provider through `models`,
+   * Lets the owner sign in and out of one provider through `models`,
    * and notices when the login stops working. Without it, the host keeps
    * `models`' credentials working itself, and a request they fail fails like
    * any other.
@@ -433,7 +433,7 @@ export type Workspace = {
   files: FilesApi
   /** Settles on dismissal or a storage failure. Failed instances must be reopened. */
   readonly closed: Promise<SessionEnd>
-  /** The owner's login with the models' provider, if the host passed `account`. */
+  /** The owner's login with a model provider, if the host passed `account`. */
   account?: AccountApi
   connections: ConnectionsApi
   mcp: McpApi
@@ -483,12 +483,7 @@ export async function openWorkspace(
   // Checked before storage opens, like the zone.
   const maxSchedules = checkMaxSchedules(options.maxSchedules)
   const account =
-    options.account &&
-    (await createAccount(
-      options.models,
-      options.chatModel.provider,
-      options.account,
-    ))
+    options.account && (await createAccount(options.models, options.account))
 
   try {
     // Extensions can be installed after opening: nothing runs until resume().

@@ -47,7 +47,7 @@ function platformService(options: ServiceOptions): PlatformService {
       return windowsService(options)
     default:
       throw new Error(
-        'Automatic service setup supports Linux, macOS and Windows. Use familiar sign-in and familiar serve on this platform.',
+        'Automatic service setup supports Linux, macOS and Windows. Use familiar serve on this platform.',
       )
   }
 }

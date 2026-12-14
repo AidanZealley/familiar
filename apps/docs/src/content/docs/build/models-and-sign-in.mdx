@@ -24,14 +24,14 @@ Keep provider credentials on the server. Never put them in frontend code.
 
 ## ChatGPT sign-in
 
-ChatGPT sign-in lets Familiars use a ChatGPT subscription instead of an API key. It's the model's access, not a login to your app. Pass `account`:
+ChatGPT sign-in lets Familiars use a ChatGPT subscription instead of an API key. It's the model's access, not a login to your app. Pass `account` with the provider to sign in to, whichever one `chatModel` is from:
 
 <Code code={models} lang="ts" title="assistant.ts" />
 
 The `./host.ts` imports stand in for your own code. `deviceId` must return a stable ID for this installation.
 
 - `workspace.account` has `state()`, `signIn()`, `answer(text)`, `cancelSignIn()`, `signOut()` and `onChange(listener)`.
-- The state is `signed-in`, `signed-out`, `expired` or `signing-in`. While signing in it carries the provider's `url`, and `paste: true` when the person must paste back the address the browser ended on.
+- The state names its `provider`, and its `status` is `signed-in`, `signed-out`, `expired` or `signing-in`. While signing in it carries the provider's `url`, and `paste: true` when the person must paste back the address the browser ended on.
 - The HTTP API serves it under `/account` and streams the state, so a UI can run the whole sign-in.
 - Every Familiar in the workspace uses the one login.
 

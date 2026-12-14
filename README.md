@@ -18,7 +18,7 @@ Windows PowerShell:
 irm https://github.com/AidanZealley/familiar/releases/latest/download/install.ps1 | iex
 ```
 
-The installer downloads Node if needed, asks for a name, signs you in with your ChatGPT subscription and starts Familiar in the background. Open the URL it prints and chat. Optional [Tailscale](https://tailscale.com/download) access gives your other devices a private HTTPS URL.
+The installer downloads Node if needed, asks for a name and starts Familiar in the background. Open the URL it prints, connect your ChatGPT subscription or a provider's API key, and chat. Optional [Tailscale](https://tailscale.com/download) access gives your other devices a private HTTPS URL.
 
 This is one personal assistant per user, with no separate app login. Anyone who can reach its address controls the assistant and its tools, so keep it private. Linux and macOS have real-machine testing; Windows has CI coverage only. Export, import and update backups aren't supported yet.
 

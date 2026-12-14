@@ -9,6 +9,4 @@ export type RestartDialogProps = {
   description: string
   /** What opens it, if anything does besides `open`. */
   trigger?: ReactElement
-  /** The button that closes it without restarting. */
-  cancelLabel?: string
 }

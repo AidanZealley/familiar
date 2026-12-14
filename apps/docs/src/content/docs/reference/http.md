@@ -137,7 +137,7 @@ Days are in the workspace's time zone. Compaction summaries have no time, so the
 
 ## Account
 
-Every route answers 404 when the host passed no `account`.
+Every route answers 404 when the host passed no `account`. `AccountState` is `{ provider, status }`, with `error` after a failed sign-in, and `url` and `paste` during one.
 
 | Route                          | Operation              | Body       | Answers            |
 | ------------------------------ | ---------------------- | ---------- | ------------------ |

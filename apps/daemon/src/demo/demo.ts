@@ -59,7 +59,7 @@ export async function openDemo(
       now: clock.now,
       hostInstructions: WEB_RENDERING,
       // The owner signs in and out from the web UI, as on a real daemon.
-      account: {},
+      account: { provider: demoModelChoices[0].model.provider },
       notify,
       plugins: [demoPlugin, workshopPlugin, ...plugins],
       people: [{ id: OWNER_ID, name: 'demo' }],

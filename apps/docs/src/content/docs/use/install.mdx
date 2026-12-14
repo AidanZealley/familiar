@@ -1,6 +1,6 @@
 ---
 title: Install and first chat
-description: Install Familiar on macOS, Linux or Windows, sign in with ChatGPT and send your first message.
+description: Install Familiar on macOS, Linux or Windows, connect a model provider and send your first message.
 ---
 
 import { Steps, TabItem, Tabs } from '@astrojs/starlight/components'
@@ -45,11 +45,11 @@ To run the latest build of `main` instead of a release, set `FAMILIAR_VERSION=ma
 
 1. Name your assistant. Press Enter to keep the default, `Familiar`. You can [rename it later](/familiar/use/settings-and-maintenance/#commands).
 
-2. Sign in with your ChatGPT subscription. Setup prints a sign-in link and opens it in your browser when it can. Over SSH or on a machine without a display, open the link on another device. When you finish, the browser lands on a page that won't load. Copy that page's full address and paste it into the terminal.
+2. Open the URL setup prints, `http://127.0.0.1:4317`.
 
-   This login is how Familiar reaches the model. It doesn't sign you in to Familiar.
+3. Connect a model provider in **Settings › Providers**: sign in with your ChatGPT subscription, or save an API key and restart when Settings asks. See [Model providers](/familiar/use/settings-and-maintenance/#model-providers).
 
-3. Open the URL setup prints, `http://127.0.0.1:4317`, and say hello.
+4. Say hello.
 
 </Steps>
 

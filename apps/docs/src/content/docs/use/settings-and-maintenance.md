@@ -9,7 +9,7 @@ description: Familiar's commands, settings file, data location, updates and remo
 familiar             # Guided setup, or resume it
 familiar status      # Name, version, service status, URLs and the plugins folder
 familiar rename      # Change the assistant's name. Pass the new name or answer the prompt
-familiar sign-in     # Sign in with ChatGPT again
+familiar sign-in     # Sign in with ChatGPT from the terminal
 familiar restart     # Restart the service, such as after changing your plugins
 familiar logs        # Follow the service logs
 familiar update      # Update and restart. --main or --release switches source
@@ -37,11 +37,11 @@ Environment variables override the file: `FAMILIAR_NAME`, `FAMILIAR_OWNER`, `FAM
 
 Dates and reminders use the computer's time zone when Familiar starts. Restart it after you change time zones.
 
-The **Settings** menu in the web app switches between light, dark and system appearance, and signs out of ChatGPT.
+The **Settings** menu in the web app switches between light, dark and system appearance.
 
 ### Model providers
 
-Familiar reaches OpenAI's models through your ChatGPT sign-in. To use Anthropic, Google, xAI or OpenRouter (for open-weight models such as DeepSeek, Kimi, GLM, MiniMax and Qwen), enter the provider's API key in **Settings › Providers**, where the ChatGPT sign-in also lives, then restart Familiar when Settings asks (or `familiar restart`). Familiar then offers that provider's models. While you're signed in to ChatGPT its models come first and stay the default; otherwise the first provider with a key does, until you choose another in **Settings › Models**. Without a sign-in or any key, Familiar offers ChatGPT's models and asks you to sign in.
+Connect model providers in **Settings › Providers**. Sign in to ChatGPT for OpenAI's models, or enter an API key for Anthropic, Google, xAI or OpenRouter (for open-weight models such as DeepSeek, Kimi, GLM, MiniMax and Qwen). Familiar offers a newly connected provider's models from its next start, so restart it when Settings asks (or `familiar restart`). While you're signed in to ChatGPT its models come first and stay the default; otherwise the first provider with a key does, until you choose another in **Settings › Models**. With nothing connected, Familiar offers ChatGPT's models, which work as soon as you sign in. A chat whose Familiar needs the ChatGPT sign-in links to Providers when it's missing or stops working.
 
 ### Voice
 

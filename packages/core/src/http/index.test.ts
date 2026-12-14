@@ -697,7 +697,7 @@ test('a watch closing ends the stream and stops everything else', async () => {
   const workspace: Workspace = {
     ...host.workspace(),
     account: {
-      state: () => ({ status: 'signed-out' }),
+      state: () => ({ provider: 'p', status: 'signed-out' }),
       onChange: () => stopAccount,
     } as unknown as Workspace['account'],
   }
