@@ -4,7 +4,7 @@ import type { RoomRegistry } from '../rooms/rooms.ts'
 import { localDay, localMinute } from '../time.ts'
 import { datesIn, type DateRange } from './dates.ts'
 import { placeOf } from './exchanges.ts'
-import { TERMS } from './search.ts'
+import { hasTerms, TERMS } from './search.ts'
 import type { Hit, MemoryView, SearchOptions } from './view.ts'
 
 /**
@@ -158,6 +158,12 @@ const daysIn = ({ start, end }: DateRange) =>
   (Date.parse(end) - Date.parse(start)) / (24 * 60 * 60 * 1000) + 1
 
 /**
+ * The most scheduled runs automatic recall finds. A frequent schedule's runs
+ * all match the same words, and would otherwise crowd out what people said.
+ */
+const SCHEDULED_RUNS = 3
+
+/**
  * What automatic recall found for a message, best first, before any is
  * left out: notes, and exchanges compaction took out of the model's view.
  * What falls on the days the message names comes first, then the rest: a
@@ -167,18 +173,24 @@ const daysIn = ({ start, end }: DateRange) =>
  * with the answer. `onDays` places those on the days in the note's groups
  * (see `recallNote`); a note counts as on them only if it was made then,
  * since an older fact that still holds is no answer to "what did I do last
- * weekend".
+ * weekend". Past the best few scheduled runs, the rest only count in `total`.
  */
 export type RecallHits = {
   query: string
   ranges: DateRange[]
   notes: Hit[]
   exchanges: Hit[]
+  /** Everything that matched, for the note to say how much of it is shown. */
+  total: number
   window: ReadonlySet<Hit>
   onDays: ReadonlyMap<Hit, 'matching' | 'also'>
 }
 
-/** Automatic recall's hits for `query`, read from `view` as it is now. */
+/**
+ * Automatic recall's hits for `query`, read from `view` as it is now. A
+ * query with no words to search on, such as "Can you?", finds nothing unless
+ * it names days.
+ */
 export function recallHits(
   view: MemoryView,
   query: string,
@@ -186,6 +198,17 @@ export function recallHits(
   timeZone: string,
 ): RecallHits {
   const ranges = datesIn(query, localDay(now, timeZone))
+  if (!ranges.length && !hasTerms(query)) {
+    return {
+      query,
+      ranges,
+      notes: [],
+      exchanges: [],
+      total: 0,
+      window: new Set(),
+      onDays: new Map(),
+    }
+  }
   const narrow =
     ranges.length > 0 &&
     ranges.reduce((days, range) => days + daysIn(range), 0) <= NARROW_DAYS
@@ -226,11 +249,18 @@ export function recallHits(
     before === undefined
       ? { hits: [], window: [] }
       : ranked({ now, kind: 'exchange', before })
+  let runs = 0
   return {
     query,
     ranges,
     notes: notes.hits,
-    exchanges: exchanges.hits,
+    exchanges: exchanges.hits.filter(
+      (hit) =>
+        hit.kind !== 'exchange' ||
+        !hit.exchange.scheduled ||
+        ++runs <= SCHEDULED_RUNS,
+    ),
+    total: notes.hits.length + exchanges.hits.length,
     window: new Set(exchanges.window),
     onDays,
   }
@@ -258,11 +288,10 @@ export function noteOf(
     ...within(notes, query, rooms, timeZone, RECALL.notes),
     ...within(exchanges, query, rooms, timeZone, RECALL.exchanges, window),
   ]
-  const total = notes.length + found.exchanges.length
   if (!kept.length) {
     return null
   }
-  const heading = `${RECALL_HEADING}: ${shown(kept.length, total)}, oldest first; use them only if relevant.`
+  const heading = `${RECALL_HEADING}: ${shown(kept.length, found.total)}, oldest first; use them only if relevant.`
   const group = (place: 'matching' | 'also' | undefined) =>
     inTimeOrder(
       kept.filter(({ hit }) => onDays.get(hit) === place),

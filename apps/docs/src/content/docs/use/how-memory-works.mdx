@@ -127,7 +127,7 @@ Filing in small batches keeps each call easy to get right. Running it nightly co
 
 The **memory section** of the prompt is short and stable:
 
-1. a paragraph explaining what memory is and how to search it;
+1. what memory is, how to search it and how to use what it holds;
 2. for each person who takes part, their name and profile;
 3. a roster of everyone and everything else, most recently changed first, within 2,000 characters, ending "…and N more, which recall finds" if it's cut.
 
@@ -138,19 +138,21 @@ It grows with the number of people, not with time, and changes only when a profi
 Before each reply, memory searches on the words of the incoming message and appends what it finds after the message, for that reply only. It shows:
 
 - notes that match;
-- past exchanges that match and are **no longer in the model's view**, because they were summarised out of its context. Anything still in view needs no recalling.
+- past exchanges that match and are **no longer in the model's view**, because they were summarised out of its context. Anything still in view needs no recalling. At most three are scheduled runs, so a frequent schedule can't crowd out what people said.
+
+A message with no words to search on, such as "Can you?", recalls nothing.
 
 With a decision model (see [Conversation and memory](/familiar/use/conversation-and-memory/#models-and-reasoning)), one call judges which of those exchanges help. The 12 likeliest are kept, plus search's best five whatever it judges. On LongMemEval this kept as much evidence in about a quarter of the tokens. If the call fails or takes over two seconds, everything found is shown.
 
 If the message names days or months ("in March", "on 4 June"), what falls on those days ranks first and everything else that matches follows. A date read wrongly, say last June for next June, only changes the order and never hides the evidence.
 
-It shows up to 20 items within about 6,000 tokens, in time order, each with its date, who said it and where. LongMemEval found dated evidence in time order helps the model reason across it. The result is remembered, so a retried request sees exactly what the first did.
+It shows up to 8 notes and 40 exchanges, within about 11,500 tokens, in time order, each with its date, who said it and where. LongMemEval found dated evidence in time order helps the model reason across it. The result is remembered, so a retried request sees exactly what the first did.
 
 ### Searched when needed
 
 The model has two memory tools:
 
-- **`recall`** searches notes and past conversations with their journal lines, optionally limited to a date range with `from` and `to`. It shows up to 25 results within about 8,000 tokens and says when they aren't all of the matches, so the model never mistakes a partial list for everything when it counts or compares.
+- **`recall`** searches notes and past conversations with their journal lines, optionally limited to a date range with `from` and `to`. It shows up to 40 results within about 10,000 tokens and says when they aren't all of the matches, so the model never mistakes a partial list for everything when it counts or compares.
 - **`read_memory`** opens what lies behind an ID: a page (`s…`) with its profile and notes, a note (`n…`) with the message it rests on, or an exchange (`x…`) with the ones either side.
 
 ### How search works
