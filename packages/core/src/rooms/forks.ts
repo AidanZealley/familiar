@@ -244,6 +244,29 @@ export async function writeBack(
   const last = messages.findLast(
     (message): message is AssistantMessage => message.role === 'assistant',
   )
+  if (process.env.FAMILIAR_FORKS_COPY === '1') {
+    // Probe: the run as the fork saw it, word for word. A tool call without
+    // its result (a stopped run) is dropped so every call keeps its pair.
+    const answered = new Set(
+      messages.flatMap((m) => (m.role === 'toolResult' ? [m.toolCallId] : [])),
+    )
+    const copied = messages.filter(
+      (m) =>
+        m.role !== 'assistant' ||
+        m.content.every((c) => c.type !== 'toolCall' || answered.has(c.id)),
+    )
+    const ending = endings[data.outcome]
+    await tx.appendEntry(familiar, {
+      kind: RUN_KIND,
+      data: { ...data, askedAt: asked.timestamp } satisfies RunData,
+      model: ending
+        ? [...copied, { role: 'user', content: ending, timestamp: data.at }]
+        : copied.length > 0
+          ? copied
+          : [{ role: 'user', content: '[Said nothing.]', timestamp: data.at }],
+    })
+    return
+  }
   const text =
     [condense(messages), endings[data.outcome]].filter(Boolean).join('\n') ||
     '[Said nothing.]'
