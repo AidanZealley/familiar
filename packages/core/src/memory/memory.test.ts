@@ -21,6 +21,7 @@ import {
   withoutRecall,
   withoutRepeats,
 } from './recall.ts'
+import { readMemory } from './tools.ts'
 import { keptExchanges } from './trim.ts'
 import type { Decide } from '../workspace/decisions.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
@@ -566,6 +567,46 @@ test('a long exchange is recalled with what was said to the Familiar, even when 
   )
   expect(note).toContain(input)
   expect(note).toContain('Mulch keeps tomatoes moist.')
+})
+
+test("an exchange never shows the Familiar's words as the person's, short or cut", () => {
+  const index = createMemoryIndex(TEST_ZONE)
+  const add = (id: string, input: string, reply: string) =>
+    index.addExchange({
+      id,
+      at: timeAt('2026-03-01 09:00'),
+      author: { id: 'maya', name: 'Maya' },
+      text: reply ? `${input}\n${reply}` : input,
+      input,
+      last: 2 as EntryId,
+    })
+  const padding = 'So it goes. '.repeat(700)
+  add('x1', 'A taxi is $60.', 'A bus is about $20.')
+  add('x3', 'The taxi was late.', '')
+  add('x5', `Taxi again. ${padding}`, `No taxi today. ${padding}`)
+  add('x7', 'One more taxi.', `Long taxi reply. ${padding}`)
+  const view = { ...index, viewStart: () => 10 as EntryId } as MemoryView
+  const rooms = { rooms: {} }
+  const items = recallNote(
+    view,
+    'taxi',
+    timeAt('2026-03-10 09:00'),
+    rooms,
+    TEST_ZONE,
+  )!.split(/\n(?=x\d+, )/)
+  const item = (id: string) => items.find((each) => each.startsWith(`${id},`))
+  expect(item('x1')).toMatch(
+    /Maya in a DM: A taxi is \$60\.\n {2}You replied: A bus is about \$20\.$/,
+  )
+  expect(item('x3')).toMatch(/The taxi was late\.$/)
+  expect(item('x5')).toMatch(/Taxi again.*…\n {2}You replied: No taxi today/)
+
+  const read = (id: string) => readMemory(view, id, rooms, TEST_ZONE)
+  expect(read('x1')).toContain(
+    'A taxi is $60.\n\nYou replied: A bus is about $20.',
+  )
+  expect(read('x3')).toContain('The taxi was late.\n\nAfter:')
+  expect(read('x7')).toMatch(/One more taxi\.\n\nYou replied: Long taxi.*…$/)
 })
 
 test('when the decision model rates every exchange helpful, only the likeliest are kept', async () => {

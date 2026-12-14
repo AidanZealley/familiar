@@ -5,7 +5,13 @@ import type { Context } from '@earendil-works/chord/context'
 import { Rooms, type RoomRegistry } from '../rooms/rooms.ts'
 import { localMinute } from '../time.ts'
 import { familiarFor } from '../workspace/familiars.ts'
-import { exchangeId, placeOf, type Exchange } from './exchanges.ts'
+import {
+  exchangeId,
+  placeOf,
+  REPLIED,
+  repliesOf,
+  type Exchange,
+} from './exchanges.ts'
 import { clipText } from './store.ts'
 import { describeHit, recallText } from './recall.ts'
 import type { MemoryView, ViewOf } from './view.ts'
@@ -19,16 +25,19 @@ const showExchange = (
   length: number,
   rooms: Readonly<RoomRegistry>,
   timeZone: string,
-) =>
-  [
+) => {
+  const replies = repliesOf(exchange)
+  const text = replies
+    ? `${exchange.input}\n\n${REPLIED}${replies}`
+    : exchange.input
+  return [
     `${exchange.id} (${localMinute(exchange.at, timeZone)}, ${exchange.author ? `${exchange.author.name} in ` : ''}${placeOf(rooms, exchange.room)}):`,
-    exchange.text.length > length
-      ? `${exchange.text.slice(0, length)}…`
-      : exchange.text,
+    text.length > length ? `${text.slice(0, length)}…` : text,
     ...view
       .linesOf(exchange.id)
       .map((line) => `Journal, on ${line.on}: ${line.text}`),
   ].join('\n')
+}
 
 /** What lies behind a subject, note or exchange ID. */
 export function readMemory(
