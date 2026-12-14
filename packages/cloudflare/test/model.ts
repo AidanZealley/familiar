@@ -20,6 +20,9 @@ export const SLOW_REPLY = Array.from(
 /** The reply to every due reminder. */
 export const REMINDER = 'Reminder.'
 
+/** What the test MCP server takes. */
+export const MCP_TOKEN = 'test-token'
+
 /**
  * `remind YYYY-MM-DD HH:MM <prompt>` schedules a reminder, `greet` calls the
  * MCP server's tool, `slow` streams a long reply, and anything else is echoed.

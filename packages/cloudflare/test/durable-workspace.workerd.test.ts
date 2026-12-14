@@ -1,7 +1,7 @@
 import { localMinute } from '@familiar-ai/core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { createTestHarness, type TestHarness } from 'wrangler'
-import { REMINDER, SLOW_REPLY } from './model.ts'
+import { MCP_TOKEN, REMINDER, SLOW_REPLY } from './model.ts'
 
 // DurableWorkspace in workerd, through the test Worker beside this file: what
 // it promises across eviction, reloads and termination. Its heartbeat is a
@@ -212,21 +212,29 @@ test('a terminated bot stays terminated, keeps its history and has no alarm', as
   expect(count).toBe(2)
 })
 
-test("a Familiar calls an MCP server's tool over the Worker's own fetch", async () => {
+test("a Familiar calls an MCP server's tool over the Worker's own fetch, and keeps its token through a reload", async () => {
   await api('mcp-user', '/mcp', 'POST', {
     name: 'test',
     mode: 'eager',
     transport: {
       type: 'http',
       url: new URL('/mcp', url).href,
-      auth: { type: 'none' },
+      auth: { type: 'bearer' },
     },
   })
-  await expect
-    .poll(async () => (await api('mcp-user', '/connections')).json())
-    .toContainEqual(
-      expect.objectContaining({ name: 'test', status: { type: 'connected' } }),
-    )
+  await api('mcp-user', '/connections/mcp/test/secrets/token', 'PUT', {
+    value: MCP_TOKEN,
+  })
+  const connected = () =>
+    expect
+      .poll(async () => (await api('mcp-user', '/connections')).json())
+      .toContainEqual(
+        expect.objectContaining({
+          name: 'test',
+          status: { type: 'connected' },
+        }),
+      )
+  await connected()
   const [{ id }] = (await (await api('mcp-user', '/familiars')).json()) as {
     id: number
   }[]
@@ -238,6 +246,13 @@ test("a Familiar calls an MCP server's tool over the Worker's own fetch", async 
   await expect
     .poll(async () => (await replies('mcp-user')).map(textOf).at(-1))
     .toBe('Hello from MCP.')
+
+  // Connecting again needs the token read back from storage. A reload, as
+  // the server's open event stream keeps the object from being evicted.
+  const { instance } = await status('mcp-user')
+  await server.update((options) => ({ ...options }))
+  await connected()
+  expect((await status('mcp-user')).instance).not.toBe(instance)
 })
 
 test("a plugin's WebSocket speaks first and reads binary messages", async () => {

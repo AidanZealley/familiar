@@ -61,7 +61,7 @@ export class Bot extends DurableObject {
 
 The factory returns `openWorkspace`'s options except storage, the clock and wake handling, which the adapter supplies. It runs each time the object opens, including after eviction, then `setup`, before any request or alarm reaches the workspace. A real host registers its provider, credentials and notifications in the factory, and creates its Familiars and rooms in `setup`.
 
-MCP servers the owner adds connect over HTTP through the Worker's `fetch`; pass `mcpFetch` to restrict where. Local MCP commands can't run in a Worker.
+MCP servers the owner adds connect over HTTP through the Worker's `fetch`; pass `mcpFetch` to restrict where. A connected server that holds its event stream open keeps the object awake, which Cloudflare bills for. Local MCP commands can't run in a Worker.
 
 To take images, pass `images: { processor: createCloudflarePhotonImages(), maxPixels: 16_000_000 }`, with the processor from `@familiar-ai/cloudflare/images`. The lower cap keeps decoding within the object's 128 MB of memory. An image blocks the object for up to about a second while it's prepared.
 
@@ -97,10 +97,37 @@ Import `upgradeWebSocket` from `@familiar-ai/cloudflare`, not from Hono: plugins
 
 `author` is whoever your Worker authenticated; decide what they may do as in [Serve the API](/familiar/build/serve-the-api/#decide-who-may-do-what). Each object is one workspace, so give each tenant its own object, chosen from the session as in [One workspace per tenant](/familiar/build/serve-the-api/#one-workspace-per-tenant). The repository's [Cloudflare Worker example](https://github.com/AidanZealley/familiar/tree/main/examples/cloudflare-worker) routes `/bots/<name>/api/*` to one object per name, behind one shared bearer token.
 
+## Keys and secrets
+
+Your host decides where these live. Keys you already have go in Worker secrets: a provider finds its usual one, such as `OPENAI_API_KEY`, by itself.
+
+Values that arrive or change while running, such as MCP tokens, plugin secrets and ChatGPT logins, need a store. Use your own `SecretStore` and `CredentialStore`, or these, which encrypt them in the object's storage:
+
+```ts
+import {
+  durableCredentialStore,
+  durableSecretStore,
+} from '@familiar-ai/cloudflare'
+
+// In the `workspace` factory:
+const { storage } = this.ctx
+const key = this.env.FAMILIAR_KEY
+const credentials = durableCredentialStore(storage, key)
+const models = createModels({ credentials })
+models.setProvider(openaiProvider())
+return {
+  models,
+  secrets: durableSecretStore(storage, key),
+  // …
+}
+```
+
+Make the key with `openssl rand -base64 32` and save it with `wrangler secret put FAMILIAR_KEY`. Values stored under another key read as unset, so if you lose it, enter them again.
+
 ## ChatGPT sign-in
 
-Call `registerSignIn()` from `@familiar-ai/cloudflare/sign-in` once, at the top of your Worker's module, then set up sign-in as in [Models and sign-in](/familiar/build/models-and-sign-in/#chatgpt-sign-in). Give `createModels` a `CredentialStore` that persists, such as one in the object's storage, or the login is lost when the object is evicted. Objects sharing a Worker process can't sign in at the same time: the second is told the port is in use.
+Call `registerSignIn()` from `@familiar-ai/cloudflare/sign-in` once, at the top of your Worker's module, then set up sign-in as in [Models and sign-in](/familiar/build/models-and-sign-in/#chatgpt-sign-in). Give `createModels` a credential store, as above, or the login is lost when the object is evicted. Objects sharing a Worker process can't sign in at the same time: the second is told the port is in use.
 
 ## What's been verified
 
-Local workerd tests cover reminders across eviction, recovery of an interrupted reply, termination, MCP tools, plugin WebSockets and starting a ChatGPT sign-in, with scripted models. Real models and a complete sign-in with OpenAI haven't been verified on Workers.
+Local workerd tests cover reminders across eviction, recovery of an interrupted reply, termination, MCP tools with a saved token, plugin WebSockets and starting a ChatGPT sign-in, with scripted models. Real models and a complete sign-in with OpenAI haven't been verified on Workers.
