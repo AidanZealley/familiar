@@ -1,8 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Placeholder until the real cat logo. Full-bleed so iOS can round it. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" shape-rendering="crispEdges">
+  <!-- The cat's first frame, from cat.svg, at 24× on the brand colour. Full-bleed so iOS can round it. -->
   <rect width="512" height="512" fill="#3b2fc9"/>
-  <path d="M124 404V196l40-92 64 70h56l64-70 40 92v208q-132 44-264 0Z" fill="#f5f3ff"/>
-  <ellipse cx="206" cy="282" rx="20" ry="26" fill="#3b2fc9"/>
-  <ellipse cx="306" cy="282" rx="20" ry="26" fill="#3b2fc9"/>
-  <path d="M242 334h28l-14 16Z" fill="#3b2fc9"/>
+  <path transform="translate(64 64) scale(24)" fill="#f5f3ff" d="M5 3h1v1h-1zM11 3h1v1h-1zM4 4h2v1h-2zM10 4h2v1h-2zM3 5h3v1h-3zM9 5h3v1h-3zM2 6h11v1h-11zM2 7h12v1h-12zM2 8h12v1h-12zM2 9h4v1h-4zM7 9h4v1h-4zM12 9h2v1h-2zM1 10h5v1h-5zM7 10h4v1h-4zM12 10h3v1h-3zM2 11h6v1h-6zM10 11h4v1h-4zM1 12h14v1h-14zM1 13h1v1h-1zM4 13h8v1h-8zM2 14h10v1h-10zM4 15h1v1h-1zM11 15h1v1h-1z"/>
 </svg>

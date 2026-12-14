@@ -1,0 +1,26 @@
+---
+import Cat from '../../../web/public/cat.svg'
+import Name from '../../../web/public/wordmark.svg'
+---
+
+{/* As in the web app's sidebar: the first of cat.svg's two 16×16 frames, then the name. */}
+<span class="wordmark">
+  <Cat viewBox="0 0 16 16" width={20} height={20} fill="currentColor" aria-hidden="true" />
+  <Name class="name" fill="currentColor" role="img" aria-label="familiar" />
+</span>
+
+<style>
+  .wordmark {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.3rem;
+    /* The landing page's text colour, or Starlight's. */
+    color: var(--text, var(--sl-color-white));
+    font-size: 1.0625rem;
+  }
+
+  .name {
+    width: 4.53em;
+    height: 0.804em;
+  }
+</style>

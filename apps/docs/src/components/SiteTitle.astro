@@ -1,0 +1,14 @@
+---
+import Wordmark from './Wordmark.astro'
+
+// Starlight's site title, as the logo.
+const { siteTitleHref } = Astro.locals.starlightRoute
+---
+
+<a href={siteTitleHref}><Wordmark /></a>
+
+<style>
+  a {
+    text-decoration: none;
+  }
+</style>
