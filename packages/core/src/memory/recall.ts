@@ -3,7 +3,7 @@ import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import type { RoomRegistry } from '../rooms/rooms.ts'
 import { localDay, localMinute } from '../time.ts'
 import { datesIn, type DateRange } from './dates.ts'
-import { placeOf, type Exchange } from './exchanges.ts'
+import { placeOf, REPLIED, repliesOf, type Exchange } from './exchanges.ts'
 import { hasTerms, TERMS } from './search.ts'
 import type { Hit, MemoryView, SearchOptions } from './view.ts'
 
@@ -74,19 +74,13 @@ export function excerpt(text: string, query: string, length = EXCERPT) {
 /**
  * `exchange` in brief: its input first, since replies run long and what was
  * said to the Familiar is what it most needs back, then the replies around
- * their first match.
+ * their first match, on a line of their own that says whose they are.
  */
-export function exchangeExcerpt({ input, text }: Exchange, query: string) {
-  if (text.length <= EXCERPT) {
-    return excerpt(text, query)
-  }
-  const said = excerpt(input, query, INPUT)
-  const replies = excerpt(
-    text.slice(input.length),
-    query,
-    EXCERPT - said.length,
-  )
-  return `${said} ${replies}`.trim()
+export function exchangeExcerpt(exchange: Exchange, query: string) {
+  const { input, text } = exchange
+  const said = excerpt(input, query, text.length <= EXCERPT ? EXCERPT : INPUT)
+  const replies = excerpt(repliesOf(exchange), query, EXCERPT - said.length)
+  return replies ? `${said}\n  ${REPLIED}${replies}` : said
 }
 
 const WORD = /[\p{L}\p{N}]+/gu

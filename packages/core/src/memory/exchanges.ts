@@ -47,6 +47,13 @@ export function placeOf(
   return record?.kind === 'room' ? `#${record.name}` : 'a DM'
 }
 
+/** What the Familiar said in an exchange, or nothing if it didn't reply. */
+export const repliesOf = ({ input, text }: Pick<Exchange, 'input' | 'text'>) =>
+  text.slice(input.length).trim()
+
+/** Starts the replies wherever an exchange is shown, so they never read as the person's words. */
+export const REPLIED = 'You replied: '
+
 /** An exchange's ID: `x` and its input's entry ID. */
 export const exchangeId = (entry: EntryId) => `x${entry}`
 
