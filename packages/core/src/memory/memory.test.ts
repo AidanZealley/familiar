@@ -119,48 +119,56 @@ const message = (
   shown,
 })
 
-test('applying keeps only what a quote supports, says who said it from the message, and replaces notes', async () => {
+const filingTime = { now: 5, timeZone: TEST_ZONE }
+
+const subject = (id: string, name: string) => ({
+  id,
+  kind: 'topic' as const,
+  name,
+  line: '',
+  changed: 0,
+  profiled: 0,
+})
+
+const note = (id: string, text: string) => ({
+  id,
+  text,
+  since: '2026-01-01',
+  quote: text,
+  source: 1 as EntryId,
+  saidBy: { id: 'theo', name: 'Theo' },
+})
+
+// Pages get s1, s2, … in the order given. Notes are numbered consecutively across pages.
+function filingStore(initial: Record<string, PageState['notes']>) {
+  const pages: Record<string, PageState> = {}
+  const subjects = Object.entries(initial).map(([name, notes], index) => {
+    const id = `s${index + 1}`
+    pages[id] = { profile: '', notes }
+    return subject(id, name)
+  })
   const memory: MemoryState = {
-    subjects: [
-      {
-        id: 's1',
-        kind: 'person',
-        name: 'Maya',
-        person: 'maya',
-        line: '',
-        changed: 0,
-        profiled: 0,
-      },
-    ],
-    next: { subject: 2, note: 2 },
+    subjects,
+    next: {
+      subject: subjects.length + 1,
+      note: Object.values(initial).flat().length + 1,
+    },
     months: [],
   }
-  const pages = new Map<string, PageState>([
-    [
-      's1',
-      {
-        profile: '',
-        notes: [
-          {
-            id: 'n1',
-            text: 'Maya is vegetarian.',
-            since: '2025-01-01',
-            quote: 'vegetarian',
-            source: 1 as EntryId,
-            saidBy: { id: 'maya', name: 'Maya' },
-          },
-        ],
-      },
-    ],
-  ])
   const months = new Map<string, JournalState>()
   const store = {
     memory,
-    page: async (id: string) =>
-      pages.get(id) ?? pages.set(id, { profile: '', notes: [] }).get(id)!,
+    page: async (id: string) => (pages[id] ??= { profile: '', notes: [] }),
     month: async (month: string) =>
       months.get(month) ?? months.set(month, { lines: [] }).get(month)!,
   }
+  return { store, pages, months }
+}
+
+test('applying keeps only what a quote supports, says who said it from the message, and replaces notes', async () => {
+  const { store, pages, months } = filingStore({
+    Maya: [note('n1', 'Maya is vegetarian.')],
+  })
   const { rejected } = await applyFiling(
     store,
     [
@@ -203,14 +211,12 @@ test('applying keeps only what a quote supports, says who said it from the messa
         },
       ],
     },
-    { now: 5, timeZone: TEST_ZONE },
+    filingTime,
   )
-  expect(pages.get('s1')!.notes.map((note) => note.text)).toEqual([
-    'Maya eats fish.',
-  ])
+  expect(pages.s1.notes.map((note) => note.text)).toEqual(['Maya eats fish.'])
   expect(rejected).toEqual([{ note: 1, reason: 'no evidence' }])
   // A subject is made only when a note lands on it.
-  expect(memory.subjects.map((subject) => subject.name)).toEqual(['Maya'])
+  expect(store.memory.subjects.map((subject) => subject.name)).toEqual(['Maya'])
   // Found in the room line shown with message 2, so it is Theo's words.
   expect(months.get('2026-03')!.lines).toMatchObject([
     { exchange: 20, on: '2026-03-05', saidBy: { id: 'theo' } },
@@ -229,37 +235,13 @@ test('every replaced note says what of it still holds, if only nothing', () => {
 })
 
 test('a note may name its page as filing is shown it, "s2 Rusty", but only by its own ID and name', async () => {
-  const subject = (id: string, name: string) => ({
-    id,
-    kind: 'topic' as const,
-    name,
-    line: '',
-    changed: 0,
-    profiled: 0,
+  const { pages, store } = filingStore({
+    Maya: [],
+    Rusty: [
+      note('n1', 'Rusty is an old Mazda track car.'),
+      note('n2', 'Rusty gets damp, so Aidan keeps the dehumidifier in it.'),
+    ],
   })
-  const memory: MemoryState = {
-    subjects: [subject('s1', 'Maya'), subject('s2', 'Rusty')],
-    next: { subject: 3, note: 3 },
-    months: [],
-  }
-  const known = (id: string, text: string) => ({
-    id,
-    text,
-    since: '2026-03-03',
-    quote: text,
-    source: 1 as EntryId,
-    saidBy: { id: 'maya', name: 'Maya' },
-  })
-  const pages: Record<string, PageState> = {
-    s1: { profile: '', notes: [] },
-    s2: {
-      profile: '',
-      notes: [
-        known('n1', 'Rusty is an old Mazda track car.'),
-        known('n2', 'Rusty gets damp, so Aidan keeps the dehumidifier in it.'),
-      ],
-    },
-  }
   const quote =
     "I've brought the dehumidifier back into the conservatory for good."
   // Filing's own proposal from an eval run, which it once left out.
@@ -272,11 +254,7 @@ test('a note may name its page as filing is shown it, "s2 Rusty", but only by it
     replaces: [{ note: 'n2', still: 'Rusty gets damp.' }],
   }
   const { rejected } = await applyFiling(
-    {
-      memory,
-      page: async (id) => pages[id]!,
-      month: async () => ({ lines: [] }),
-    },
+    store,
     [message(1, quote)],
     ['s1', 's2'],
     {
@@ -287,7 +265,7 @@ test('a note may name its page as filing is shown it, "s2 Rusty", but only by it
         { ...proposed, subject: 's9 Rusty', replaces: [] },
       ],
     },
-    { now: 5, timeZone: TEST_ZONE },
+    filingTime,
   )
   expect(rejected).toEqual([
     { note: 1, reason: 'unknown subject' },
@@ -299,57 +277,20 @@ test('a note may name its page as filing is shown it, "s2 Rusty", but only by it
     ['n2', 'Rusty gets damp.'],
     ['n3', proposed.text],
   ])
-  // Accepting it can't add what it never said: where the dehumidifier went.
-  expect(
-    pages.s2.notes.some((note) => note.text.includes('conservatory')),
-  ).toBe(false)
 })
 
 test('a replaced note keeps what still holds and its source, and one already noted is never lost', async () => {
-  const theo = { id: 'theo', name: 'Theo' }
-  const note = (id: string, text: string) => ({
-    id,
-    text,
-    since: '2026-01-01',
-    quote: text,
-    source: 1 as EntryId,
-    saidBy: theo,
-  })
-  const subject = (id: string, name: string) => ({
-    id,
-    kind: 'topic' as const,
-    name,
-    line: '',
-    changed: 0,
-    profiled: 0,
-  })
-  const pages: Record<string, PageState> = {
-    s1: {
-      profile: '',
-      notes: [
-        note('n1', 'The van holds the tent and the stove.'),
-        note('n2', 'The tent is damp in the van.'),
-      ],
-    },
-    s2: { profile: '', notes: [note('n3', 'The tent is in the attic.')] },
-    s3: { profile: '', notes: [note('n4', 'The tent is in the van.')] },
-  }
-  const memory: MemoryState = {
-    subjects: [
-      subject('s1', 'Van'),
-      subject('s2', 'House'),
-      subject('s3', 'Tent'),
+  const { pages, store } = filingStore({
+    Van: [
+      note('n1', 'The van holds the tent and the stove.'),
+      note('n2', 'The tent is damp in the van.'),
     ],
-    next: { subject: 4, note: 5 },
-    months: [],
-  }
+    House: [note('n3', 'The tent is in the attic.')],
+    Tent: [note('n4', 'The tent is in the van.')],
+  })
   const evidence = { m: [1], quote: 'put the tent back in the attic' }
   await applyFiling(
-    {
-      memory,
-      page: async (id) => pages[id]!,
-      month: async () => ({ lines: [] }),
-    },
+    store,
     [message(1, 'I put the tent back in the attic.')],
     // The tent's own page wasn't shown, so its note can't be replaced.
     ['s1', 's2'],
@@ -383,7 +324,7 @@ test('a replaced note keeps what still holds and its source, and one already not
         },
       ],
     },
-    { now: 5, timeZone: TEST_ZONE },
+    filingTime,
   )
   expect(pages.s1.notes).toEqual([
     {
@@ -396,52 +337,20 @@ test('a replaced note keeps what still holds and its source, and one already not
     expect.objectContaining({ text: 'The attic stores camping gear.' }),
   ])
   expect(pages.s3.notes).toHaveLength(1)
-  expect(memory.subjects[0].changed).toBe(5)
+  expect(store.memory.subjects[0].changed).toBe(5)
 })
 
 test('what still holds of a replaced note is never noted twice, in any order', async () => {
-  const theo = { id: 'theo', name: 'Theo' }
-  const note = (id: string, text: string) => ({
-    id,
-    text,
-    since: '2026-01-01',
-    quote: text,
-    source: 1 as EntryId,
-    saidBy: theo,
-  })
-  const subject = (id: string, name: string) => ({
-    id,
-    kind: 'topic' as const,
-    name,
-    line: '',
-    changed: 0,
-    profiled: 0,
-  })
   const evidence = { m: [1], quote: 'moved the tent up to the attic' }
   const WRENCH = 'The van holds the wrench.'
-  /** Files `notes` against a van page holding `van`, and returns both pages. */
-  const file = async (
-    van: PageState['notes'],
-    notes: NonNullable<FileArgs['notes']>,
-  ) => {
-    const pages: Record<string, PageState> = {
-      s1: { profile: '', notes: van },
-      s2: { profile: '', notes: [] },
-    }
+  const file = async (van: PageState['notes'], notes: FileArgs['notes']) => {
+    const { pages, store } = filingStore({ Van: van, House: [] })
     await applyFiling(
-      {
-        memory: {
-          subjects: [subject('s1', 'Van'), subject('s2', 'House')],
-          next: { subject: 3, note: 10 },
-          months: [],
-        },
-        page: async (id) => pages[id]!,
-        month: async () => ({ lines: [] }),
-      },
-      [message(1, "I've moved the tent up to the attic.")],
+      store,
+      [message(1, evidence.quote)],
       ['s1', 's2'],
       { notes },
-      { now: 5, timeZone: TEST_ZONE },
+      filingTime,
     )
     return pages
   }
@@ -514,31 +423,18 @@ test('what still holds of a replaced note is never noted twice, in any order', a
 
 test('filing is shown pages search finds, each message its best before any gets a second', () => {
   const index = createMemoryIndex(TEST_ZONE)
-  const subjects = Array.from({ length: 2 * BATCH_SIZE }, (_, i) => ({
-    id: `s${i}`,
-    kind: 'topic' as const,
-    name: `Place ${i}`,
-    line: '',
-    changed: 0,
-    profiled: 0,
-  }))
+  const subjects = Array.from({ length: 2 * BATCH_SIZE }, (_, i) =>
+    subject(`s${i}`, `Place ${i}`),
+  )
   index.setMemory({ subjects, next: { subject: 99, note: 99 }, months: [] })
-  subjects.forEach(({ id }, i) =>
+  subjects.forEach(({ id }, i) => {
+    // Two pages for each number, the first the better match.
+    const verb = i % 2 ? 'Somewhere else entirely holds' : 'Holds'
     index.setPage(id, {
       profile: '',
-      notes: [
-        {
-          id: `n${i}`,
-          // Two pages for each number, the first the better match.
-          text: `${i % 2 ? 'Somewhere else entirely holds' : 'Holds'} crate ${1000 + Math.floor(i / 2)}.`,
-          since: '2026-01-01',
-          quote: '',
-          source: 1 as EntryId,
-          saidBy: { id: 'maya', name: 'Maya' },
-        },
-      ],
-    }),
-  )
+      notes: [note(`n${i}`, `${verb} crate ${1000 + Math.floor(i / 2)}.`)],
+    })
+  })
   const messages = Array.from({ length: BATCH_SIZE }, (_, i) =>
     message(i + 1, `I sold ${1000 + i}.`),
   )
@@ -549,155 +445,87 @@ test('filing is shown pages search finds, each message its best before any gets 
   expect(related(index, [message(1, 'Can you?')], [], 0)).toEqual([])
 })
 
-test('a message replaces a note on the page of something it never names', async () => {
+test('nightly filing finds an unnamed page and reports rejected updates without exposing messages', async () => {
   const clock = fakeClock(timeAt('2026-03-06 09:00'))
+  const reports: FilingRejected[] = []
   const filing: string[] = []
-  const file = (args: FileArgs) =>
-    fauxAssistantMessage([fauxToolCall('file', args)], {
-      stopReason: 'toolUse',
-    })
-  const host = await testHost({
-    timeZone: TEST_ZONE,
-    now: clock.now,
-    setTimer: clock.setTimer,
-    models: scriptedModels((request) => {
-      const input = said(request.context)
-      if (input.includes('You keep the memory of')) {
-        filing.push(input)
-        return filing.length === 1
-          ? file({
-              subjects: [
-                { name: 'Rusty', kind: 'topic', line: 'The track car' },
-              ],
-              notes: [
-                {
-                  subject: 'Rusty',
-                  text: 'Rusty has the dehumidifier in it.',
-                  m: [1],
-                  quote: 'the dehumidifier is in Rusty',
-                },
-              ],
-            })
-          : file({
-              notes: [
-                {
-                  subject: 's1',
-                  text: 'Keeps the dehumidifier in the conservatory.',
-                  m: [1],
-                  quote: 'brought the dehumidifier into the conservatory',
-                  replaces: [{ note: 'n1', still: '' }],
-                },
-              ],
-            })
-      }
-      return fauxAssistantMessage('Noted.')
-    }),
-  })
-  const idle = async () => {
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    await vi.waitFor(() => expect(host.workspace().wake().active).toBe(false))
+  const move = {
+    subject: 's1',
+    text: 'The dehumidifier is in the conservatory.',
+    m: [1],
+    quote: 'brought the dehumidifier into the conservatory',
+    replaces: [{ note: 'n1', still: '' }],
   }
-  await host.say('For now the dehumidifier is in Rusty, my track car.')
-  clock.advanceTo(timeAt('2026-03-07 04:00'))
-  await idle()
-  await host.say("I've brought the dehumidifier into the conservatory.")
-  clock.advanceTo(timeAt('2026-03-08 04:00'))
-  await idle()
-
-  expect(filing[1]).toContain('Rusty has the dehumidifier in it.')
-  const { memory } = host.familiar()
-  expect((await memory.page('s2')).notes).toEqual([])
-  expect((await memory.page('s1')).notes).toMatchObject([
-    { text: 'Keeps the dehumidifier in the conservatory.' },
-  ])
-})
-
-test('filing reports the notes it leaves out by index and reason, and a left-out note replaces nothing', async () => {
-  const clock = fakeClock(timeAt('2026-03-06 09:00'))
-  const reports: unknown[] = []
-  let calls = 0
-  const file = (args: FileArgs) =>
-    fauxAssistantMessage([fauxToolCall('file', args)], {
-      stopReason: 'toolUse',
-    })
+  const calls: FileArgs[] = [
+    {
+      subjects: [{ name: 'Rusty', kind: 'topic', line: 'The track car' }],
+      notes: [
+        {
+          subject: 'Rusty',
+          text: 'Rusty has the dehumidifier.',
+          m: [1],
+          quote: 'the dehumidifier is in Rusty',
+        },
+        {
+          subject: 'Rusty',
+          text: 'Rusty gets damp.',
+          m: [1],
+          quote: 'Rusty gets damp',
+        },
+      ],
+    },
+    {
+      notes: [
+        move,
+        {
+          ...move,
+          subject: 'Dehumidifier',
+          replaces: [{ note: 'n2', still: '' }],
+        },
+        { ...move, text: ' ' },
+        { ...move, quote: 'carried it to the conservatory' },
+      ],
+    },
+  ]
   const host = await testHost({
     timeZone: TEST_ZONE,
     now: clock.now,
     setTimer: clock.setTimer,
-    onReport: ({ error }) => reports.push(error),
+    onReport: ({ error }) => {
+      if (error instanceof FilingRejected) {
+        reports.push(error)
+      }
+    },
     models: scriptedModels((request) => {
-      if (!said(request.context).includes('You keep the memory of')) {
+      if (request.type !== 'memory' || request.call !== 'file') {
         return fauxAssistantMessage('Noted.')
       }
-      calls++
-      return calls === 1
-        ? file({
-            subjects: [{ name: 'Rusty', kind: 'topic', line: 'The track car' }],
-            notes: [
-              {
-                subject: 'Rusty',
-                text: 'Rusty has the dehumidifier in it.',
-                m: [1],
-                quote: 'the dehumidifier is in Rusty',
-              },
-            ],
-          })
-        : file({
-            notes: [
-              {
-                // Never declared in `subjects`.
-                subject: 'Dehumidifier',
-                text: 'The dehumidifier is in the conservatory.',
-                m: [1],
-                quote: 'brought the dehumidifier into the conservatory',
-                replaces: [{ note: 'n1', still: '' }],
-              },
-              {
-                subject: 's1',
-                text: '  ',
-                m: [1],
-                quote: 'brought the dehumidifier into the conservatory',
-              },
-              {
-                subject: 's1',
-                text: 'The dehumidifier is in the conservatory.',
-                m: [1],
-                quote: 'carried it to the conservatory',
-                replaces: [{ note: 'n1', still: '' }],
-              },
-            ],
-          })
+      filing.push(said(request.context))
+      return fauxAssistantMessage([fauxToolCall('file', calls.shift()!)], {
+        stopReason: 'toolUse',
+      })
     }),
   })
-  const idle = async () => {
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    await vi.waitFor(() => expect(host.workspace().wake().active).toBe(false))
-  }
-  await host.say('For now the dehumidifier is in Rusty, my track car.')
+  const { memory } = host.familiar()
+  await host.say('Rusty gets damp, so the dehumidifier is in Rusty.')
   clock.advanceTo(timeAt('2026-03-07 04:00'))
-  await idle()
+  await vi.waitFor(async () =>
+    expect((await memory.page('s2')).notes).toHaveLength(2),
+  )
   await host.say("I've brought the dehumidifier into the conservatory.")
   clock.advanceTo(timeAt('2026-03-08 04:00'))
-  await idle()
-
-  expect(calls).toBe(2)
-  const { memory } = host.familiar()
-  // s1 is Aidan's page; Rusty's keeps the note no accepted one replaced.
+  await vi.waitFor(() => expect(reports).toHaveLength(1))
+  expect(filing[1]).toContain('Rusty has the dehumidifier.')
+  expect((await memory.page('s1')).notes).toMatchObject([{ text: move.text }])
   expect((await memory.page('s2')).notes).toMatchObject([
-    { id: 'n1', text: 'Rusty has the dehumidifier in it.' },
+    { id: 'n2', text: 'Rusty gets damp.' },
   ])
-  expect((await memory.page('s1')).notes).toEqual([])
-  const rejected = reports.filter((each) => each instanceof FilingRejected)
-  expect(rejected).toHaveLength(1)
-  expect(rejected[0]!.rejected).toEqual([
-    { note: 0, reason: 'unknown subject' },
-    { note: 1, reason: 'empty text' },
-    { note: 2, reason: 'no evidence' },
+  expect(reports[0].rejected).toEqual([
+    { note: 1, reason: 'unknown subject' },
+    { note: 2, reason: 'empty text' },
+    { note: 3, reason: 'no evidence' },
   ])
-  // Indexes and reasons alone: nothing anyone said.
-  expect(rejected[0]!.message).toBe(
-    'Filing left out 3 of 3 proposed notes: notes[0] unknown subject, notes[1] empty text, notes[2] no evidence.',
-  )
+  expect(reports[0].message).not.toMatch(/Rusty|dehumidifier|conservatory/i)
 })
 
 test('search finds an exchange by its journal lines and their days, and a note by its subject', () => {
