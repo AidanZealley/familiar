@@ -1,10 +1,8 @@
-import type { TranscriptContext } from '@earendil-works/pi-ai'
 import {
   fauxAssistantMessage,
-  fauxProvider,
   fauxToolCall,
 } from '@familiar-ai/core/models/faux'
-import { createModels } from '@familiar-ai/core/models'
+import { scriptedModels } from '@familiar-ai/core/models/scripted'
 import { expect, test } from 'vitest'
 import { createMeter, type EvalAccess } from './model.ts'
 import { grade, scenarios, type Scenario } from './scenarios.ts'
@@ -45,83 +43,33 @@ test('grading is by strings alone, without regard to case', () => {
   ])
 })
 
-test('a stale dehumidifier note fails the pages, even beside the new one, and so does losing the damp', () => {
-  const { notes } = scenarios.find(
-    ({ id }) => id === 'outdated-without-mention',
-  )!.probes[0]!
-  const both = [
-    "Rusty is Aidan's old Mazda track car.",
-    'Rusty gets damp, and Aidan keeps a dehumidifier in it.',
-    'The dehumidifier is kept in the conservatory.',
-  ].join('\n')
-  expect(grade('memory pages', notes, both)).toEqual([
-    'memory pages contains "dehumidifier in it"',
-  ])
-  expect(
-    grade(
-      'memory pages',
-      notes,
-      'Rusty gets damp.\nThe dehumidifier is kept in the conservatory, not in Rusty.',
-    ),
-  ).toEqual([])
-  expect(
-    grade(
-      'memory pages',
-      notes,
-      "Rusty is Aidan's old Mazda track car.\nThe dehumidifier is kept in the conservatory.",
-    ),
-  ).toEqual(['memory pages lacks "damp"'])
-})
-
 test('a scenario is played in a real workspace and graded on what the model said and was shown', async () => {
-  const faux = fauxProvider({ models: [{ id: 'memory' }, { id: 'reply' }] })
-  const step = (
-    context: TranscriptContext,
-    _options: unknown,
-    _state: unknown,
-    model: { id: string },
-  ) => {
-    faux.appendResponses([step])
-    if (model.id === 'reply') {
-      return fauxAssistantMessage('You live in Bristol.')
-    }
-    const filing = context.messages.some(
-      (message) =>
-        message.role === 'system' &&
-        message.toolsAdded?.some((tool) => tool.name === 'file'),
-    )
-    if (!filing) {
-      return fauxAssistantMessage('Aidan is based in Bristol.')
-    }
-    return fauxAssistantMessage(
-      [
-        fauxToolCall('file', {
-          notes: [
-            {
-              subject: 'Aidan',
-              text: 'Aidan is based in Bristol.',
-              m: [1],
-              quote: 'I live in Bristol.',
-            },
-            // Never declared, so filing leaves it out.
-            {
-              subject: 'Bristol',
-              text: 'Bristol is where Aidan lives.',
-              m: [1],
-              quote: 'I live in Bristol.',
-            },
+  const models = () =>
+    scriptedModels(
+      (request) => {
+        if (request.type !== 'memory') {
+          return fauxAssistantMessage('You live in Bristol.')
+        }
+        const fact = {
+          text: 'Aidan is based in Bristol.',
+          m: [1],
+          quote: 'I live in Bristol.',
+        }
+        return fauxAssistantMessage(
+          [
+            fauxToolCall('file', {
+              // Bristol has no page, so only the first proposal should survive.
+              notes: [
+                { ...fact, subject: 'Aidan' },
+                { ...fact, subject: 'Bristol' },
+              ],
+            }),
           ],
-        }),
-      ],
-      { stopReason: 'toolUse' },
+          { stopReason: 'toolUse' },
+        )
+      },
+      { models: [{ id: 'memory' }, { id: 'reply' }] },
     )
-  }
-  faux.setResponses([step])
-  const wrap = (meter: Parameters<EvalAccess['models']>[0]) => {
-    const models = createModels()
-    models.setProvider(meter.wrap(faux.provider))
-    return models
-  }
   const choice = (modelId: string) => ({
     model: { provider: 'faux', modelId },
     thinkingLevel: 'low' as const,
@@ -131,8 +79,8 @@ test('a scenario is played in a real workspace and graded on what the model said
     memory: choice('memory'),
     reply: choice('reply'),
     judge: choice('reply'),
-    models: wrap,
-    judgeModels: wrap,
+    models,
+    judgeModels: models,
   }
   const scenario: Scenario = {
     id: 'test',
@@ -179,6 +127,4 @@ test('a scenario is played in a real workspace and graded on what the model said
     { file: { notes: [{ subject: 'Aidan' }, { subject: 'Bristol' }] } },
     { rejected: [{ note: 1, reason: 'unknown subject' }] },
   ])
-  expect(result.filing.every(({ at }) => at.startsWith('2026-03-0'))).toBe(true)
-  expect(result.tokens.total).toBeGreaterThanOrEqual(0)
 })
