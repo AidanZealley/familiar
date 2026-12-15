@@ -7,7 +7,8 @@ import {
 import { expect, test, vi } from 'vitest'
 import { scriptedModels } from '../models/scripted.ts'
 import { fakeClock, testHost, TEST_ZONE, timeAt } from '../testing.ts'
-import { applyFiling, FilingRejected, type FileArgs } from './filing/apply.ts'
+import * as schema from '@earendil-works/pi-schema'
+import { applyFiling, FileArgs, FilingRejected } from './filing/apply.ts'
 import { BATCH_SIZE, related, type BatchMessage } from './filing/batch.ts'
 import type { JournalState, MemoryState, PageState } from './store.ts'
 import { datesIn } from './dates.ts'
@@ -183,7 +184,8 @@ test('applying keeps only what a quote supports, says who said it from the messa
           text: 'Maya eats fish.',
           m: [1],
           quote: 'eat fish again',
-          replaces: [{ note: 'n1' }],
+          // As a call made before \`still\` was required may have it.
+          replaces: [{ note: 'n1' } as { note: string; still: string }],
         },
         {
           subject: 's1',
@@ -213,6 +215,17 @@ test('applying keeps only what a quote supports, says who said it from the messa
   expect(months.get('2026-03')!.lines).toMatchObject([
     { exchange: 20, on: '2026-03-05', saidBy: { id: 'theo' } },
   ])
+})
+
+test('every replaced note says what of it still holds, if only nothing', () => {
+  const valid = schema.compile(FileArgs).check
+  const note = { subject: 's1', text: 'Maya eats fish.', m: [1], quote: 'fish' }
+  expect(valid({ notes: [{ ...note, replaces: [{ note: 'n1' }] }] })).toBe(
+    false,
+  )
+  expect(
+    valid({ notes: [{ ...note, replaces: [{ note: 'n1', still: '' }] }] }),
+  ).toBe(true)
 })
 
 test('a replaced note keeps what still holds and its source, and one already noted is never lost', async () => {
@@ -271,10 +284,10 @@ test('a replaced note keeps what still holds and its source, and one already not
           ...evidence,
           // Both stale notes go, though the new one is already there.
           replaces: [
-            { note: 'n1' },
-            { note: 'n2' },
-            { note: 'n3' },
-            { note: 'n4' },
+            { note: 'n1', still: '' },
+            { note: 'n2', still: '' },
+            { note: 'n3', still: '' },
+            { note: 'n4', still: '' },
           ],
         },
         {
@@ -495,7 +508,7 @@ test('a message replaces a note on the page of something it never names', async 
                   text: 'Keeps the dehumidifier in the conservatory.',
                   m: [1],
                   quote: 'brought the dehumidifier into the conservatory',
-                  replaces: [{ note: 'n1' }],
+                  replaces: [{ note: 'n1', still: '' }],
                 },
               ],
             })
@@ -560,7 +573,7 @@ test('filing reports the notes it leaves out by index and reason, and a left-out
                 text: 'The dehumidifier is in the conservatory.',
                 m: [1],
                 quote: 'brought the dehumidifier into the conservatory',
-                replaces: [{ note: 'n1' }],
+                replaces: [{ note: 'n1', still: '' }],
               },
               {
                 subject: 's1',
@@ -573,7 +586,7 @@ test('filing reports the notes it leaves out by index and reason, and a left-out
                 text: 'The dehumidifier is in the conservatory.',
                 m: [1],
                 quote: 'carried it to the conservatory',
-                replaces: [{ note: 'n1' }],
+                replaces: [{ note: 'n1', still: '' }],
               },
             ],
           })

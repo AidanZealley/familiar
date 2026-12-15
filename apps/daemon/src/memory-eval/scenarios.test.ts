@@ -45,7 +45,7 @@ test('grading is by strings alone, without regard to case', () => {
   ])
 })
 
-test('a stale dehumidifier note fails the pages, even beside the new one', () => {
+test('a stale dehumidifier note fails the pages, even beside the new one, and so does losing the damp', () => {
   const { notes } = scenarios.find(
     ({ id }) => id === 'outdated-without-mention',
   )!.probes[0]!
@@ -64,6 +64,13 @@ test('a stale dehumidifier note fails the pages, even beside the new one', () =>
       'Rusty gets damp.\nThe dehumidifier is kept in the conservatory, not in Rusty.',
     ),
   ).toEqual([])
+  expect(
+    grade(
+      'memory pages',
+      notes,
+      "Rusty is Aidan's old Mazda track car.\nThe dehumidifier is kept in the conservatory.",
+    ),
+  ).toEqual(['memory pages lacks "damp"'])
 })
 
 test('a scenario is played in a real workspace and graded on what the model said and was shown', async () => {

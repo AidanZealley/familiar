@@ -63,12 +63,10 @@ export const FileArgs = schema.obj({
           schema.arr(
             schema.obj({
               note: schema.str({ description: 'Its id, n….' }),
-              still: schema.opt(
-                schema.str({
-                  description:
-                    'What it says that still holds, as one statement; leave out if nothing does.',
-                }),
-              ),
+              still: schema.str({
+                description:
+                  'Everything it says that is still true, as one statement, including any reason or condition it gave; empty if nothing is.',
+              }),
             }),
             { description: 'Notes this one makes out of date.' },
           ),

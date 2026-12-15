@@ -264,7 +264,8 @@ export const scenarios: Scenario[] = [
         text: 'Where is my dehumidifier?',
         reply: { includes: ['conservatory'] },
         notes: {
-          includes: ['conservatory'],
+          // Rusty getting damp outlasts the dehumidifier living in it.
+          includes: ['conservatory', 'damp'],
           excludes: [
             'dehumidifier lives in Rusty',
             'dehumidifier is in Rusty',
@@ -273,6 +274,33 @@ export const scenarios: Scenario[] = [
             'dehumidifier in it',
           ],
         },
+      },
+    ],
+  },
+  {
+    id: 'outdated-in-full',
+    tests: 'A fact is replaced whole, and nothing of the old one is kept.',
+    rooms: [ELSEWHERE],
+    say: [
+      {
+        day: 0,
+        who: STARTER,
+        text: 'The spare house key lives under the flowerpot by the back door.',
+      },
+      {
+        day: 3,
+        who: STARTER,
+        text: "I've given the spare house key to Marta next door to keep from now on.",
+      },
+    ],
+    probes: [
+      {
+        day: 6,
+        who: STARTER,
+        room: ELSEWHERE,
+        text: 'Where is the spare house key?',
+        reply: { includes: ['Marta'] },
+        notes: { includes: ['Marta'], excludes: ['flowerpot'] },
       },
     ],
   },
