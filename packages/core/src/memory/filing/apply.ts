@@ -11,6 +11,7 @@ import {
   normalized,
   type JournalState,
   type MemoryState,
+  type Note,
   type PageState,
   type Subject,
 } from '../store.ts'
@@ -59,9 +60,18 @@ export const FileArgs = schema.obj({
         ),
         ...evidence,
         replaces: schema.opt(
-          schema.arr(schema.str(), {
-            description: 'Notes, n…, this one replaces.',
-          }),
+          schema.arr(
+            schema.obj({
+              note: schema.str({ description: 'Its id, n….' }),
+              still: schema.opt(
+                schema.str({
+                  description:
+                    'What it says that still holds, as one statement; leave out if nothing does.',
+                }),
+              ),
+            }),
+            { description: 'Notes this one makes out of date.' },
+          ),
         ),
       }),
     ),
@@ -121,6 +131,10 @@ export function evidenceFor(
   return undefined
 }
 
+/** Whether a note says `text`, give or take case and spacing. */
+const saysSame = (text: string) => (note: Note) =>
+  normalized(note.text) === normalized(text)
+
 /** Where applying reads and writes: a commit's documents, or plain maps in tests. */
 export type FilingStore = {
   memory: MemoryState
@@ -131,8 +145,11 @@ export type FilingStore = {
 
 /**
  * Applies `args` from a batch of `messages` to `store`. A replaced note is
- * removed: it stays findable in the conversation it came from. `pages` are
- * those the call was shown, the only ones whose notes it may replace.
+ * removed: it stays findable in the conversation it came from. One that
+ * partly holds keeps its ID, source and who said it, and only loses the part
+ * that doesn't. No page is left with two notes saying the same, whatever the
+ * order of `args`. `pages` are those the call was shown, the only ones whose
+ * notes it may replace.
  */
 export async function applyFiling(
   store: FilingStore,
@@ -170,26 +187,76 @@ export async function applyFiling(
     return subject
   }
 
-  for (const op of args.notes ?? []) {
+  const accepted = (args.notes ?? []).flatMap((op) => {
     const found = evidenceFor(messages, op.m, op.quote)
-    const subject = subjectFor(op.subject ?? '')
     const text = clipText(op.text ?? '', LIMITS.note)
-    if (!found || !subject || !text) {
-      continue
+    if (!found || !text) {
+      return []
     }
+    const subject = subjectFor(op.subject ?? '')
+    return subject ? [{ op, found, subject, text }] : []
+  })
+
+  // Looked up across accepted notes, so a note that two others replace keeps
+  // what still holds whichever comes first.
+  const stillHolds = new Map(
+    accepted
+      .flatMap(({ op }) => op.replaces ?? [])
+      .flatMap(({ note, still }) => {
+        const text = clipText(still ?? '', LIMITS.note)
+        return text ? [[note, text] as const] : []
+      }),
+  )
+
+  // A note an accepted one says again still holds whole, with its source.
+  const restated = new Set<string>()
+  for (const { subject, text } of accepted) {
     const page = await store.page(subject.id)
-    if (page.notes.some((note) => normalized(note.text) === normalized(text))) {
+    const known = page.notes.find(saysSame(text))
+    if (known) {
+      restated.add(known.id)
+    }
+  }
+  const replaced = new Set(
+    accepted
+      .flatMap(({ op }) => op.replaces ?? [])
+      .map(({ note }) => note)
+      .filter((id) => !restated.has(id)),
+  )
+
+  // Every replacement before any new note, so no order of them leaves two
+  // notes saying the same: what still holds of a replaced note is dropped
+  // when a note its page keeps already says it.
+  for (const shown of pages) {
+    const page = await store.page(shown)
+    if (!page.notes.some((note) => replaced.has(note.id))) {
       continue
     }
-    for (const id of op.replaces ?? []) {
-      for (const shown of pages) {
-        const other = await store.page(shown)
-        const at = other.notes.findIndex((note) => note.id === id)
-        if (at !== -1) {
-          other.notes.splice(at, 1)
-          memory.subjects.find((each) => each.id === shown)!.changed = now
+    const untouched = page.notes.filter((note) => !replaced.has(note.id))
+    const kept: Note[] = []
+    for (const note of page.notes) {
+      if (replaced.has(note.id)) {
+        const still = stillHolds.get(note.id)
+        if (
+          !still ||
+          untouched.some(saysSame(still)) ||
+          kept.some(saysSame(still))
+        ) {
+          continue
         }
+        note.text = still
       }
+      kept.push(note)
+    }
+    page.notes.splice(0, page.notes.length, ...kept)
+    memory.subjects.find((each) => each.id === shown)!.changed = now
+  }
+
+  for (const { op, found, subject, text } of accepted) {
+    const page = await store.page(subject.id)
+    // Already noted: that note keeps its source.
+    if (page.notes.some(saysSame(text))) {
+      continue
     }
     page.notes.push({
       id: `n${memory.next.note++}`,

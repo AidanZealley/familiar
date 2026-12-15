@@ -21,7 +21,7 @@ export type {
   Subject,
 } from './store.ts'
 
-export type MemoryOptions = FilingOptions & {
+export type MemoryOptions = Omit<FilingOptions, 'viewOf'> & {
   /** Familiar's clock. */
   now: () => number
   /** Leaves out what automatic recall finds that won't help (see trim.ts). */
@@ -44,7 +44,7 @@ export function createMemory(harness: Harness, options: MemoryOptions) {
   const context = BACKGROUND_CONTEXT
   // In this process for as long as the workspace runs, following its commits.
   const viewOf = memoryViews(harness, options.timeZone, context)
-  const filing = createFiling(options)
+  const filing = createFiling({ ...options, viewOf })
   const extension = createMemoryExtension({
     viewOf,
     timeZone: options.timeZone,

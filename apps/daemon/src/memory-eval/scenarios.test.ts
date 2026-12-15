@@ -1,3 +1,4 @@
+import type { TranscriptContext } from '@earendil-works/pi-ai'
 import {
   fauxAssistantMessage,
   fauxProvider,
@@ -16,7 +17,9 @@ test('every scenario states what it tests and grades at least one thing', () => 
     expect(scenario.tests).toBeTruthy()
     expect(scenario.probes.length).toBeGreaterThan(0)
     for (const probe of scenario.probes) {
-      expect(probe.reply ?? probe.section ?? probe.recalled).toBeDefined()
+      expect(
+        probe.reply ?? probe.section ?? probe.recalled ?? probe.notes,
+      ).toBeDefined()
     }
   }
 })
@@ -45,18 +48,38 @@ test('grading is by strings alone, without regard to case', () => {
 test('a scenario is played in a real workspace and graded on what the model said and was shown', async () => {
   const faux = fauxProvider({ models: [{ id: 'memory' }, { id: 'reply' }] })
   const step = (
-    _context: unknown,
+    context: TranscriptContext,
     _options: unknown,
     _state: unknown,
     model: { id: string },
   ) => {
     faux.appendResponses([step])
-    return model.id === 'reply'
-      ? fauxAssistantMessage('You live in Bristol.')
-      : // Memory files nothing, in its one call.
-        fauxAssistantMessage([fauxToolCall('file', {})], {
-          stopReason: 'toolUse',
-        })
+    if (model.id === 'reply') {
+      return fauxAssistantMessage('You live in Bristol.')
+    }
+    const filing = context.messages.some(
+      (message) =>
+        message.role === 'system' &&
+        message.toolsAdded?.some((tool) => tool.name === 'file'),
+    )
+    if (!filing) {
+      return fauxAssistantMessage('Aidan is based in Bristol.')
+    }
+    return fauxAssistantMessage(
+      [
+        fauxToolCall('file', {
+          notes: [
+            {
+              subject: 'Aidan',
+              text: 'Aidan is based in Bristol.',
+              m: [1],
+              quote: 'I live in Bristol.',
+            },
+          ],
+        }),
+      ],
+      { stopReason: 'toolUse' },
+    )
   }
   faux.setResponses([step])
   const wrap = (meter: Parameters<EvalAccess['models']>[0]) => {
@@ -90,6 +113,7 @@ test('a scenario is played in a real workspace and graded on what the model said
         who: 'Aidan',
         text: 'Where do I live?',
         reply: { includes: ['Bristol'], excludes: ['Leeds'] },
+        notes: { includes: ['Bristol'] },
         // The section is the memory section of the prompt; its heading is Familiar's.
         section: { includes: ['What you know about the people'] },
       },
@@ -107,6 +131,9 @@ test('a scenario is played in a real workspace and graded on what the model said
     [],
     ['reply lacks "Leeds"'],
   ])
+  // The question shares no searchable words with the filed note.
+  expect(result.probes[0].shown.notes).toBe('')
+  expect(result.probes[0].pageNotes).toBe('Aidan is based in Bristol.')
   expect(result.probes[0].shown.reply).toBe('You live in Bristol.')
   expect(result.probes[0].shown.section).toContain(
     'What you know about the people',

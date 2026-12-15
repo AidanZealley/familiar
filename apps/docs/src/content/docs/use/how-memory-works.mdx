@@ -97,9 +97,9 @@ The quote check follows [Nod](https://github.com/n8n-io/nod), n8n's personal age
 
 ### When something changes
 
-If a message gives a newer or different value for something a note says (a new address, a new date, how long something has been so), filing writes the new note and names the old one it replaces. The old note is removed from the page. It isn't lost: the conversation it came from is still there and still searchable.
+If a message gives a newer or different value for something a note says (a new address, a new date, how long something has been so), filing writes the new note and names the old one it replaces. The same goes for a message that makes a note untrue without mentioning it: "I've brought the dehumidifier in" replaces "the dehumidifier is in the track car". The old note is removed from the page, or, if part of it still holds, keeps only that part. It isn't lost: the conversation it came from is still there and still searchable.
 
-A separate event or a one-off exception changes nothing. "I had the fish tonight" doesn't end "vegetarian".
+A plan, a separate event or a one-off exception changes nothing. "I had the fish tonight" doesn't end "vegetarian".
 
 ## Filing, night by night
 
@@ -107,7 +107,7 @@ A separate event or a one-off exception changes nothing. "I had the fish tonight
 
 Filing runs once a night at 04:00 in the workspace's time zone, as one task per Familiar. It reads people's messages in **batches of up to 20**, oldest first, from wherever its **progress mark** left off. Each batch is one call on the Familiar's **memory model**, which can be a smaller, cheaper model than the chat one (see [Models and sign-in](/familiar/build/models-and-sign-in/)).
 
-The call is given the messages, each with who sent it, where and when; the Familiar's replies and schedules as context, never evidence; the roster of subjects; and the pages the messages touch, so it can see what a message changes. Dates such as "yesterday" are worked out from each message's own time, so a backlog files as live conversation would.
+The call is given the messages, each with who sent it, where and when; the Familiar's replies and schedules as context, never evidence; the roster of subjects; the pages the messages name, and up to 20 more whose notes search finds for them, so it can see what a message changes. Dates such as "yesterday" are worked out from each message's own time, so a backlog files as live conversation would.
 
 The model answers with one `file` call. Code checks every quote, writes the notes and journal lines, removes replaced notes and moves the progress mark **in one commit**, so a crash can't leave a batch half-filed or filed twice.
 
@@ -186,7 +186,7 @@ No document grows with the whole of memory. The search index is rebuilt from the
 Memory is tested two ways:
 
 - **[LongMemEval](https://arxiv.org/abs/2410.10813)**, a public benchmark of 500 questions, each asked after about 50 earlier conversations. Familiar writes each history into a real workspace with its original dates, lets memory file it, then asks. On a 40-question development set, with `gpt-6-luna` filing and `gpt-6.1-sol` answering and judging, it answers 36 to 37 correctly.
-- **Scripted scenarios** for what LongMemEval can't see, with several people and tasks: a schedule that mustn't leak into memory, a fact one person tells about another, a correction, a web page that tries to plant a memory and more. All ten pass.
+- **Scripted scenarios** for what LongMemEval can't see, with several people and tasks: a schedule that mustn't leak into memory, a fact one person tells about another, a correction, a fact that goes out of date without being mentioned, a web page that tries to plant a memory and more. The first ten passed when last run; the three on facts going out of date haven't been run yet.
 
 Contributors can run both with `pnpm eval:longmem` and `pnpm eval:memory-scenarios`; see [Development](/familiar/contribute/development/).
 

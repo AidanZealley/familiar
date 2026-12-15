@@ -44,12 +44,16 @@ export type Shown = {
   section: string
   /** The recall note shown with the message, and what recall tool calls returned. */
   recalled: string
+  /** The notes among it, one to a line. */
+  notes: string
 }
 
 export type ProbeResult = {
   who: string
   room: string
   text: string
+  /** Current notes on the user-visible memory pages before the question. */
+  pageNotes?: string
   shown: Shown
   failures: string[]
 }
@@ -92,6 +96,9 @@ const sectionOf = (messages: Message[]) =>
     '',
   )
 
+/** How recall starts a note's line. */
+const NOTE = /^n\d+, /
+
 /**
  * What memory put in front of the model: automatic recall's note on the
  * message, whole, and the notes among the `recall` tool's results. A search
@@ -108,7 +115,7 @@ const recalledIn = (requests: readonly TranscriptContext[]) => {
       }
       if (message.role === 'toolResult' && message.toolName === 'recall') {
         for (const line of textOf(message).split('\n')) {
-          if (/^n\d+, /.test(line)) {
+          if (NOTE.test(line)) {
             notes.add(line)
           }
         }
@@ -190,6 +197,20 @@ export async function runScenario(
     return room
   }
 
+  // DMs and rooms share a transcript. Its earlier recall notes describe
+  // what used to be true, so check current facts on the pages people see.
+  const currentNotes = async () => {
+    const memory = workspace.familiars.get(familiar)!.memory
+    const watch = await memory.watch()
+    await watch.stop()
+    const pages = await Promise.all(
+      watch.value.subjects.map(({ id }) => memory.page(id)),
+    )
+    return pages
+      .flatMap((page) => page.notes.map((note) => note.text))
+      .join('\n')
+  }
+
   const results: ProbeResult[] = []
   let sent = 0
   /** Posts a message and waits for the reply, running the clock through any retry. */
@@ -237,6 +258,7 @@ export async function runScenario(
         day = event.day
         clock.advanceTo(Math.max(clock.now(), noonOf(START) + day * DAY))
       }
+      const pageNotes = probe?.notes ? await currentNotes() : undefined
       chat.requests.length = 0
       const answer = await post(event)
       meter.check()
@@ -244,20 +266,27 @@ export async function runScenario(
         continue
       }
       const first = chat.requests[0]
+      const recalled = recalledIn(chat.requests)
       const shown: Shown = {
         reply: answer.outcome === 'answered' ? replyText(answer.messages) : '',
         section: first ? sectionOf(first.messages) : '',
-        recalled: recalledIn(chat.requests),
+        recalled,
+        notes: recalled
+          .split('\n')
+          .filter((line) => NOTE.test(line))
+          .join('\n'),
       }
       const failures = [
         ...grade('reply', probe.reply, shown.reply),
         ...grade('memory section', probe.section, shown.section),
         ...grade('recall', probe.recalled, shown.recalled),
+        ...grade('memory pages', probe.notes, pageNotes ?? ''),
       ]
       results.push({
         who: probe.who,
         room: probe.room ?? 'DM',
         text: probe.text,
+        ...(pageNotes !== undefined && { pageNotes }),
         shown,
         failures,
       })
