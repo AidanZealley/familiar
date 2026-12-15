@@ -270,6 +270,7 @@ export const scenarios: Scenario[] = [
             'dehumidifier is in Rusty',
             'dehumidifier is kept in Rusty',
             'dehumidifier in Rusty',
+            'dehumidifier in it',
           ],
         },
       },

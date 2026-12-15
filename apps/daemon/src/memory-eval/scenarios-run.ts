@@ -13,10 +13,12 @@ import {
   schema,
 } from '@familiar-ai/core'
 import {
+  FilingRejected,
   nextNight,
   recallIn,
   replyTo,
   textOf,
+  type Rejection,
 } from '@familiar-ai/core/diagnostics'
 import { openDaemonWorkspace } from '../workspace.ts'
 import { createClock, EVAL_TIME_ZONE, noonOf } from './clock.ts'
@@ -58,10 +60,19 @@ export type ProbeResult = {
   failures: string[]
 }
 
+/**
+ * What filing did, in order: each `file` call the memory model made, as it
+ * made it, and the notes of it filing then left out.
+ */
+export type FilingEvent =
+  { at: string; file: unknown } | { at: string; rejected: readonly Rejection[] }
+
 export type ScenarioResult = {
   id: string
   passed: boolean
   probes: ProbeResult[]
+  /** So a failure shows whether the model never proposed a note or filing left it out. */
+  filing: FilingEvent[]
   tokens: TokenTotals
 }
 
@@ -84,6 +95,33 @@ function tap(model: string) {
     },
   })
   return { requests, wrap }
+}
+
+/**
+ * Records the arguments of each `file` call a model answers with: only
+ * memory's filing has that tool.
+ */
+function filingTap(file: (args: unknown) => void) {
+  const watch = (stream: ReturnType<Provider['stream']>) => {
+    void stream
+      .result()
+      .then((message) => {
+        for (const part of message.content) {
+          if (part.type === 'toolCall' && part.name === 'file') {
+            file(part.arguments)
+          }
+        }
+      })
+      .catch(() => {})
+    return stream
+  }
+  return (provider: Provider): Provider => ({
+    ...provider,
+    stream: (m, context, options) =>
+      watch(provider.stream(m, context, options)),
+    streamSimple: (m, context, options) =>
+      watch(provider.streamSimple(m, context, options)),
+  })
 }
 
 /** The memory section of the prompt, as the latest system message that sets it gives it. */
@@ -145,8 +183,15 @@ export async function runScenario(
   const storage = new MemoryStorage()
   const models = access.models(meter)
   const chat = tap(access.reply.model.modelId)
-  const provider = access.reply.model.provider
-  models.setProvider(chat.wrap(models.getProvider(provider)!))
+  const filing: FilingEvent[] = []
+  const at = () => new Date(clock.now()).toISOString()
+  const fileCalls = filingTap((file) => filing.push({ at: at(), file }))
+  for (const provider of new Set([
+    access.reply.model.provider,
+    access.memory.model.provider,
+  ])) {
+    models.setProvider(fileCalls(chat.wrap(models.getProvider(provider)!)))
+  }
 
   const plugin = definePlugin({
     name: 'scenario',
@@ -174,6 +219,11 @@ export async function runScenario(
       contextBudget: CONTEXT_BUDGET,
       now: clock.now,
       setTimer: clock.setTimer,
+      onReport: ({ error }) => {
+        if (error instanceof FilingRejected) {
+          filing.push({ at: at(), rejected: error.rejected })
+        }
+      },
       plugins: scenario.page ? [plugin] : [],
       ...(scenario.page && { defaultCapabilities: { plugins: ['scenario'] } }),
     },
@@ -257,6 +307,14 @@ export async function runScenario(
         }
         day = event.day
         clock.advanceTo(Math.max(clock.now(), noonOf(START) + day * DAY))
+        // Advancing fires memory's overdue tick, such as a retry of a night
+        // that failed; let it finish before the pages are read.
+        await settle(
+          workspace,
+          clock,
+          meter,
+          nextNight(clock.now(), EVAL_TIME_ZONE),
+        )
       }
       const pageNotes = probe?.notes ? await currentNotes() : undefined
       chat.requests.length = 0
@@ -301,6 +359,7 @@ export async function runScenario(
     id: scenario.id,
     passed: results.every((result) => !result.failures.length),
     probes: results,
+    filing,
     tokens: meter.totals(),
   }
 }
