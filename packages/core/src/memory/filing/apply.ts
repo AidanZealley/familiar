@@ -133,6 +133,34 @@ export function evidenceFor(
 const saysSame = (text: string) => (note: Note) =>
   normalized(note.text) === normalized(text)
 
+/**
+ * A page's notes once those `outdatedBy` gives a `still` for are out of date,
+ * or undefined if none are. Each such note keeps its place, ID and source and
+ * says only what still holds of it; it goes when nothing does, or when a note
+ * the page keeps already says it.
+ */
+function reconcile(
+  notes: readonly Note[],
+  outdatedBy: (note: Note) => string | undefined,
+) {
+  if (!notes.some((note) => outdatedBy(note) !== undefined)) {
+    return undefined
+  }
+  const untouched = notes.filter((note) => outdatedBy(note) === undefined)
+  const kept: Note[] = []
+  for (const note of notes) {
+    const still = outdatedBy(note)
+    if (still !== undefined) {
+      if (!still || [...untouched, ...kept].some(saysSame(still))) {
+        continue
+      }
+      note.text = still
+    }
+    kept.push(note)
+  }
+  return kept
+}
+
 /** Where applying reads and writes: a commit's documents, or plain maps in tests. */
 export type FilingStore = {
   memory: MemoryState
@@ -239,59 +267,35 @@ export async function applyFiling(
     return [{ op, found, subject, text }]
   })
 
-  // Looked up across accepted notes, so a note that two others replace keeps
-  // what still holds whichever comes first.
-  const stillHolds = new Map(
-    accepted
-      .flatMap(({ op }) => op.replaces ?? [])
-      .flatMap(({ note, still }) => {
-        const text = clipText(still ?? '', LIMITS.note)
-        return text ? [[note, text] as const] : []
-      }),
-  )
-
-  // A note an accepted one says again still holds whole, with its source.
-  const restated = new Set<string>()
-  for (const { subject, text } of accepted) {
-    const page = await store.page(subject.id)
-    const known = page.notes.find(saysSame(text))
-    if (known) {
-      restated.add(known.id)
+  // Each note the call makes out of date, and what still holds of it: empty
+  // when nothing does. A later empty `still` never undoes an earlier one.
+  const outdated = new Map<string, string>()
+  for (const { note, still } of accepted.flatMap(
+    ({ op }) => op.replaces ?? [],
+  )) {
+    const text = clipText(still ?? '', LIMITS.note)
+    if (text || !outdated.has(note)) {
+      outdated.set(note, text)
     }
   }
-  const replaced = new Set(
-    accepted
-      .flatMap(({ op }) => op.replaces ?? [])
-      .map(({ note }) => note)
-      .filter((id) => !restated.has(id)),
-  )
 
-  // Every replacement before any new note, so no order of them leaves two
-  // notes saying the same: what still holds of a replaced note is dropped
-  // when a note its page keeps already says it.
+  // Every shown page is reconciled before any new note is added, so no order
+  // of the call's notes leaves two notes saying the same.
   for (const shown of pages) {
     const page = await store.page(shown)
-    if (!page.notes.some((note) => replaced.has(note.id))) {
-      continue
+    // The note an accepted one says again holds whole, with its source.
+    const restated = new Set(
+      accepted.flatMap(({ subject, text }) =>
+        subject.id === shown ? (page.notes.find(saysSame(text)) ?? []) : [],
+      ),
+    )
+    const reconciled = reconcile(page.notes, (note) =>
+      restated.has(note) ? undefined : outdated.get(note.id),
+    )
+    if (reconciled) {
+      page.notes.splice(0, page.notes.length, ...reconciled)
+      memory.subjects.find((each) => each.id === shown)!.changed = now
     }
-    const untouched = page.notes.filter((note) => !replaced.has(note.id))
-    const kept: Note[] = []
-    for (const note of page.notes) {
-      if (replaced.has(note.id)) {
-        const still = stillHolds.get(note.id)
-        if (
-          !still ||
-          untouched.some(saysSame(still)) ||
-          kept.some(saysSame(still))
-        ) {
-          continue
-        }
-        note.text = still
-      }
-      kept.push(note)
-    }
-    page.notes.splice(0, page.notes.length, ...kept)
-    memory.subjects.find((each) => each.id === shown)!.changed = now
   }
 
   for (const { op, found, subject, text } of accepted) {
