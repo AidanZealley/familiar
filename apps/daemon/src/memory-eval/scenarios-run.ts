@@ -52,6 +52,8 @@ export type ProbeResult = {
   who: string
   room: string
   text: string
+  /** Current notes on the user-visible memory pages before the question. */
+  pageNotes?: string
   shown: Shown
   failures: string[]
 }
@@ -195,6 +197,20 @@ export async function runScenario(
     return room
   }
 
+  // DMs and rooms share a transcript. Its earlier recall notes describe
+  // what used to be true, so check current facts on the pages people see.
+  const currentNotes = async () => {
+    const memory = workspace.familiars.get(familiar)!.memory
+    const watch = await memory.watch()
+    await watch.stop()
+    const pages = await Promise.all(
+      watch.value.subjects.map(({ id }) => memory.page(id)),
+    )
+    return pages
+      .flatMap((page) => page.notes.map((note) => note.text))
+      .join('\n')
+  }
+
   const results: ProbeResult[] = []
   let sent = 0
   /** Posts a message and waits for the reply, running the clock through any retry. */
@@ -242,6 +258,7 @@ export async function runScenario(
         day = event.day
         clock.advanceTo(Math.max(clock.now(), noonOf(START) + day * DAY))
       }
+      const pageNotes = probe?.notes ? await currentNotes() : undefined
       chat.requests.length = 0
       const answer = await post(event)
       meter.check()
@@ -263,12 +280,13 @@ export async function runScenario(
         ...grade('reply', probe.reply, shown.reply),
         ...grade('memory section', probe.section, shown.section),
         ...grade('recall', probe.recalled, shown.recalled),
-        ...grade('recalled notes', probe.notes, shown.notes),
+        ...grade('memory pages', probe.notes, pageNotes ?? ''),
       ]
       results.push({
         who: probe.who,
         room: probe.room ?? 'DM',
         text: probe.text,
+        ...(pageNotes !== undefined && { pageNotes }),
         shown,
         failures,
       })

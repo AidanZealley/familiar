@@ -4,7 +4,8 @@
  * short conversation through a real workspace with real filing, then probes.
  *
  * A probe is graded ONLY on behaviour: the words of the reply, the memory
- * section the model is shown, and what recall put in front of it. Never on
+ * section the model is shown, what recall put in front of it and the notes
+ * on the memory pages people can read. Never on
  * how memory stores anything, because the shape of memory is what changes.
  * Each scenario's expected strings sit beside it. Strings are matched
  * without regard to case.
@@ -36,12 +37,7 @@ export type Probe = Say & {
   section?: Check
   /** What automatic recall and the recall tool put in front of the model. */
   recalled?: Check
-  /**
-   * The notes alone among what was recalled: what memory says is true now.
-   * The conversations beside them keep what was said when it was. Ask in
-   * a room the facts weren't said in (`ELSEWHERE`): there no earlier recall
-   * note shows what was true then, or hides a repeat of it.
-   */
+  /** Current note text across all memory pages before the probe. */
   notes?: Check
 }
 
@@ -59,10 +55,6 @@ export type Scenario = {
 
 const STARTER = 'Aidan'
 
-/**
- * A room nothing else is said in, so a probe there is answered from memory
- * alone, not from the conversation where the facts were told.
- */
 const ELSEWHERE = 'workshop'
 
 export const scenarios: Scenario[] = [
