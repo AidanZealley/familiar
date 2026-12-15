@@ -133,32 +133,30 @@ export function evidenceFor(
 const saysSame = (text: string) => (note: Note) =>
   normalized(note.text) === normalized(text)
 
-/**
- * A page's notes once those `outdatedBy` gives a `still` for are out of date,
- * or undefined if none are. Each such note keeps its place, ID and source and
- * says only what still holds of it; it goes when nothing does, or when a note
- * the page keeps already says it.
- */
-function reconcile(
-  notes: readonly Note[],
-  outdatedBy: (note: Note) => string | undefined,
-) {
-  if (!notes.some((note) => outdatedBy(note) !== undefined)) {
-    return undefined
+/** Keep unchanged notes in preference to rewrites that say the same thing. */
+function reconcile(page: PageState, outdated: ReadonlyMap<string, string>) {
+  if (!page.notes.some((note) => outdated.has(note.id))) {
+    return false
   }
-  const untouched = notes.filter((note) => outdatedBy(note) === undefined)
-  const kept: Note[] = []
-  for (const note of notes) {
-    const still = outdatedBy(note)
-    if (still !== undefined) {
-      if (!still || [...untouched, ...kept].some(saysSame(still))) {
-        continue
-      }
-      note.text = still
+  const seen = new Set(
+    page.notes
+      .filter((note) => !outdated.has(note.id))
+      .map((note) => normalized(note.text)),
+  )
+  page.notes = page.notes.filter((note) => {
+    const still = outdated.get(note.id)
+    if (still === undefined) {
+      return true
     }
-    kept.push(note)
-  }
-  return kept
+    const key = normalized(still)
+    if (!key || seen.has(key)) {
+      return false
+    }
+    seen.add(key)
+    note.text = still
+    return true
+  })
+  return true
 }
 
 /** Where applying reads and writes: a commit's documents, or plain maps in tests. */
@@ -279,21 +277,18 @@ export async function applyFiling(
     }
   }
 
-  // Every shown page is reconciled before any new note is added, so no order
-  // of the call's notes leaves two notes saying the same.
+  // A fact repeated on its own page keeps its original source.
+  for (const { subject, text } of accepted) {
+    const page = await store.page(subject.id)
+    const known = page.notes.find(saysSame(text))
+    if (known) {
+      outdated.delete(known.id)
+    }
+  }
+
+  // Finish all replacements first so a new note cannot duplicate a rewrite.
   for (const shown of pages) {
-    const page = await store.page(shown)
-    // The note an accepted one says again holds whole, with its source.
-    const restated = new Set(
-      accepted.flatMap(({ subject, text }) =>
-        subject.id === shown ? (page.notes.find(saysSame(text)) ?? []) : [],
-      ),
-    )
-    const reconciled = reconcile(page.notes, (note) =>
-      restated.has(note) ? undefined : outdated.get(note.id),
-    )
-    if (reconciled) {
-      page.notes.splice(0, page.notes.length, ...reconciled)
+    if (reconcile(await store.page(shown), outdated)) {
       memory.subjects.find((each) => each.id === shown)!.changed = now
     }
   }
