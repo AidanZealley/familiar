@@ -15,7 +15,7 @@ import {
   type PageState,
   type Subject,
 } from '../store.ts'
-import type { BatchMessage } from './batch.ts'
+import { subjectLabel, type BatchMessage } from './batch.ts'
 
 /**
  * Filing's one call, `file`, and how code applies it. A note or journal
@@ -186,11 +186,22 @@ export async function applyFiling(
     memory.subjects.find(
       (subject) => normalized(subject.name) === normalized(name),
     )
+  /** As filing's input labels it, "s2 Rusty"; IDs are unique, so labels are. */
+  const labelled = (ref: string) =>
+    memory.subjects.find(
+      (subject) => normalized(subjectLabel(subject)) === normalized(ref),
+    )
 
-  /** The subject a note names, made now if it is one of the call's new ones. */
+  /**
+   * The subject a note names, by ID, name or label, in that order, so a
+   * name that looks like another's label still means its own. Made now if
+   * it is one of the call's new ones.
+   */
   const subjectFor = (ref: string): Subject | undefined => {
     const found =
-      memory.subjects.find((subject) => subject.id === ref) ?? named(ref)
+      memory.subjects.find((subject) => subject.id === ref) ??
+      named(ref) ??
+      labelled(ref)
     const added = (args.subjects ?? []).find(
       (subject) => normalized(subject.name) === normalized(ref),
     )

@@ -228,6 +228,83 @@ test('every replaced note says what of it still holds, if only nothing', () => {
   ).toBe(true)
 })
 
+test('a note may name its page as filing is shown it, "s2 Rusty", but only by its own ID and name', async () => {
+  const subject = (id: string, name: string) => ({
+    id,
+    kind: 'topic' as const,
+    name,
+    line: '',
+    changed: 0,
+    profiled: 0,
+  })
+  const memory: MemoryState = {
+    subjects: [subject('s1', 'Maya'), subject('s2', 'Rusty')],
+    next: { subject: 3, note: 3 },
+    months: [],
+  }
+  const known = (id: string, text: string) => ({
+    id,
+    text,
+    since: '2026-03-03',
+    quote: text,
+    source: 1 as EntryId,
+    saidBy: { id: 'maya', name: 'Maya' },
+  })
+  const pages: Record<string, PageState> = {
+    s1: { profile: '', notes: [] },
+    s2: {
+      profile: '',
+      notes: [
+        known('n1', 'Rusty is an old Mazda track car.'),
+        known('n2', 'Rusty gets damp, so Aidan keeps the dehumidifier in it.'),
+      ],
+    },
+  }
+  const quote =
+    "I've brought the dehumidifier back into the conservatory for good."
+  // Filing's own proposal from an eval run, which it once left out.
+  const proposed = {
+    subject: 's2 Rusty',
+    text: 'Rusty gets damp, but Aidan no longer keeps the dehumidifier in it.',
+    since: '2026-03-06',
+    m: [1],
+    quote,
+    replaces: [{ note: 'n2', still: 'Rusty gets damp.' }],
+  }
+  const { rejected } = await applyFiling(
+    {
+      memory,
+      page: async (id) => pages[id]!,
+      month: async () => ({ lines: [] }),
+    },
+    [message(1, quote)],
+    ['s1', 's2'],
+    {
+      notes: [
+        proposed,
+        // A label whose ID and name don't belong together names nothing.
+        { ...proposed, subject: 's1 Rusty', replaces: [] },
+        { ...proposed, subject: 's9 Rusty', replaces: [] },
+      ],
+    },
+    { now: 5, timeZone: TEST_ZONE },
+  )
+  expect(rejected).toEqual([
+    { note: 1, reason: 'unknown subject' },
+    { note: 2, reason: 'unknown subject' },
+  ])
+  expect(pages.s1.notes).toEqual([])
+  expect(pages.s2.notes.map((note) => [note.id, note.text])).toEqual([
+    ['n1', 'Rusty is an old Mazda track car.'],
+    ['n2', 'Rusty gets damp.'],
+    ['n3', proposed.text],
+  ])
+  // Accepting it can't add what it never said: where the dehumidifier went.
+  expect(
+    pages.s2.notes.some((note) => note.text.includes('conservatory')),
+  ).toBe(false)
+})
+
 test('a replaced note keeps what still holds and its source, and one already noted is never lost', async () => {
   const theo = { id: 'theo', name: 'Theo' }
   const note = (id: string, text: string) => ({
