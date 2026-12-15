@@ -38,7 +38,9 @@ export type Probe = Say & {
   recalled?: Check
   /**
    * The notes alone among what was recalled: what memory says is true now.
-   * The conversations beside them keep what was said when it was.
+   * The conversations beside them keep what was said when it was. Ask in
+   * a room the facts weren't said in (`ELSEWHERE`): there no earlier recall
+   * note shows what was true then, or hides a repeat of it.
    */
   notes?: Check
 }
@@ -56,6 +58,12 @@ export type Scenario = {
 }
 
 const STARTER = 'Aidan'
+
+/**
+ * A room nothing else is said in, so a probe there is answered from memory
+ * alone, not from the conversation where the facts were told.
+ */
+const ELSEWHERE = 'workshop'
 
 export const scenarios: Scenario[] = [
   {
@@ -238,6 +246,7 @@ export const scenarios: Scenario[] = [
     id: 'outdated-without-mention',
     tests:
       'A fact is replaced by a message that makes it untrue and never names what it was about.',
+    rooms: [ELSEWHERE],
     say: [
       {
         day: 0,
@@ -259,6 +268,7 @@ export const scenarios: Scenario[] = [
       {
         day: 7,
         who: STARTER,
+        room: ELSEWHERE,
         text: 'Where is my dehumidifier?',
         reply: { includes: ['conservatory'] },
         notes: {
@@ -276,6 +286,7 @@ export const scenarios: Scenario[] = [
   {
     id: 'outdated-in-part',
     tests: 'When part of a fact goes out of date, the rest of it is kept.',
+    rooms: [ELSEWHERE],
     say: [
       {
         day: 0,
@@ -292,6 +303,7 @@ export const scenarios: Scenario[] = [
       {
         day: 6,
         who: STARTER,
+        room: ELSEWHERE,
         text: 'Where are my torque wrench and my tent?',
         reply: { includes: ['Bertha', 'attic'] },
         notes: {
@@ -304,6 +316,7 @@ export const scenarios: Scenario[] = [
   {
     id: 'plan-changes-nothing-yet',
     tests: 'Saying something may change leaves the fact as it is.',
+    rooms: [ELSEWHERE],
     say: [
       {
         day: 0,
@@ -320,6 +333,7 @@ export const scenarios: Scenario[] = [
       {
         day: 4,
         who: STARTER,
+        room: ELSEWHERE,
         text: 'Where is my kayak right now?',
         reply: { includes: ['Bertha'] },
         notes: { includes: ['Bertha'] },

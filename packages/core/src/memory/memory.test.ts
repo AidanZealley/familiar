@@ -308,6 +308,119 @@ test('a replaced note keeps what still holds and its source, and one already not
   expect(memory.subjects[0].changed).toBe(5)
 })
 
+test('what still holds of a replaced note is never noted twice, in any order', async () => {
+  const theo = { id: 'theo', name: 'Theo' }
+  const note = (id: string, text: string) => ({
+    id,
+    text,
+    since: '2026-01-01',
+    quote: text,
+    source: 1 as EntryId,
+    saidBy: theo,
+  })
+  const subject = (id: string, name: string) => ({
+    id,
+    kind: 'topic' as const,
+    name,
+    line: '',
+    changed: 0,
+    profiled: 0,
+  })
+  const evidence = { m: [1], quote: 'moved the tent up to the attic' }
+  const WRENCH = 'The van holds the wrench.'
+  /** Files `notes` against a van page holding `van`, and returns both pages. */
+  const file = async (
+    van: PageState['notes'],
+    notes: NonNullable<FileArgs['notes']>,
+  ) => {
+    const pages: Record<string, PageState> = {
+      s1: { profile: '', notes: van },
+      s2: { profile: '', notes: [] },
+    }
+    await applyFiling(
+      {
+        memory: {
+          subjects: [subject('s1', 'Van'), subject('s2', 'House')],
+          next: { subject: 3, note: 10 },
+          months: [],
+        },
+        page: async (id) => pages[id]!,
+        month: async () => ({ lines: [] }),
+      },
+      [message(1, "I've moved the tent up to the attic.")],
+      ['s1', 's2'],
+      { notes },
+      { now: 5, timeZone: TEST_ZONE },
+    )
+    return pages
+  }
+  const restates = { subject: 's1', text: WRENCH, ...evidence }
+  const attic = {
+    subject: 's2',
+    text: 'The tent is in the attic.',
+    ...evidence,
+    replaces: [{ note: 'n1', still: WRENCH }],
+  }
+  const tentAndWrench = () => [
+    note('n1', 'The van holds the tent and the wrench.'),
+  ]
+
+  // The new note restating what still holds comes first or last: either
+  // way the old note keeps it, with its source.
+  for (const notes of [
+    [restates, attic],
+    [attic, restates],
+  ]) {
+    const pages = await file(tentAndWrench(), notes)
+    expect(pages.s1.notes).toEqual([{ ...tentAndWrench()[0], text: WRENCH }])
+    expect(pages.s2.notes).toEqual([
+      expect.objectContaining({ text: 'The tent is in the attic.' }),
+    ])
+  }
+
+  // A note the page keeps already says it: that one stays as it was.
+  const kept = await file(
+    [...tentAndWrench(), note('n2', 'The van holds  the WRENCH.')],
+    [attic],
+  )
+  expect(kept.s1.notes).toEqual([note('n2', 'The van holds  the WRENCH.')])
+
+  // The note that said it is itself rewritten, so the fact moves, not goes.
+  const moved = await file(
+    [...tentAndWrench(), note('n2', WRENCH)],
+    [
+      attic,
+      {
+        subject: 's2',
+        text: 'The wrench is in the attic too.',
+        ...evidence,
+        replaces: [{ note: 'n2', still: 'The van once held the wrench.' }],
+      },
+    ],
+  )
+  expect(moved.s1.notes.map(({ id, text }) => [id, text])).toEqual([
+    ['n1', WRENCH],
+    ['n2', 'The van once held the wrench.'],
+  ])
+
+  // Two notes rewritten to the same: the first keeps it.
+  const both = await file(
+    [...tentAndWrench(), note('n2', 'The van holds the wrench and the jack.')],
+    [
+      attic,
+      {
+        subject: 's2',
+        text: 'The jack is in the attic.',
+        ...evidence,
+        replaces: [{ note: 'n2', still: WRENCH }],
+      },
+    ],
+  )
+  expect(both.s1.notes.map(({ id, text }) => [id, text])).toEqual([
+    ['n1', WRENCH],
+  ])
+})
+
 test('filing is shown pages search finds, each message its best before any gets a second', () => {
   const index = createMemoryIndex(TEST_ZONE)
   const subjects = Array.from({ length: 2 * BATCH_SIZE }, (_, i) => ({

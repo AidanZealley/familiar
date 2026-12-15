@@ -21,6 +21,26 @@ test('every scenario states what it tests and grades at least one thing', () => 
   }
 })
 
+test('notes are graded only where nothing was said before, so only memory answers', () => {
+  const graded = scenarios.flatMap((scenario) =>
+    scenario.probes
+      .filter((probe) => probe.notes)
+      .map((probe) => ({ scenario, probe })),
+  )
+  expect(graded.length).toBeGreaterThan(0)
+  for (const { scenario, probe } of graded) {
+    // A DM, or a room something was said in, carries earlier recall notes:
+    // what was true then, and the cause of repeats left out of the probe's.
+    expect(probe.room, scenario.id).toBeDefined()
+    expect(
+      [...scenario.say, ...scenario.probes].filter(
+        (event) => event.room === probe.room,
+      ),
+      scenario.id,
+    ).toEqual([probe])
+  }
+})
+
 test('grading is by strings alone, without regard to case', () => {
   expect(
     grade(

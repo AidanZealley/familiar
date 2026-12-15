@@ -131,6 +131,10 @@ export function evidenceFor(
   return undefined
 }
 
+/** Whether a note says `text`, give or take case and spacing. */
+const saysSame = (text: string) => (note: Note) =>
+  normalized(note.text) === normalized(text)
+
 /** Where applying reads and writes: a commit's documents, or plain maps in tests. */
 export type FilingStore = {
   memory: MemoryState
@@ -143,7 +147,8 @@ export type FilingStore = {
  * Applies `args` from a batch of `messages` to `store`. A replaced note is
  * removed: it stays findable in the conversation it came from. One that
  * partly holds keeps its ID, source and who said it, and only loses the part
- * that doesn't. `pages` are those the call was shown, the only ones whose
+ * that doesn't. No page is left with two notes saying the same, whatever the
+ * order of `args`. `pages` are those the call was shown, the only ones whose
  * notes it may replace.
  */
 export async function applyFiling(
@@ -203,30 +208,54 @@ export async function applyFiling(
       }),
   )
 
+  // A note an accepted one says again still holds whole, with its source.
+  const restated = new Set<string>()
+  for (const { subject, text } of accepted) {
+    const page = await store.page(subject.id)
+    const known = page.notes.find(saysSame(text))
+    if (known) {
+      restated.add(known.id)
+    }
+  }
+  const replaced = new Set(
+    accepted
+      .flatMap(({ op }) => op.replaces ?? [])
+      .map(({ note }) => note)
+      .filter((id) => !restated.has(id)),
+  )
+
+  // Every replacement before any new note, so no order of them leaves two
+  // notes saying the same: what still holds of a replaced note is dropped
+  // when a note its page keeps already says it.
+  for (const shown of pages) {
+    const page = await store.page(shown)
+    if (!page.notes.some((note) => replaced.has(note.id))) {
+      continue
+    }
+    const untouched = page.notes.filter((note) => !replaced.has(note.id))
+    const kept: Note[] = []
+    for (const note of page.notes) {
+      if (replaced.has(note.id)) {
+        const still = stillHolds.get(note.id)
+        if (
+          !still ||
+          untouched.some(saysSame(still)) ||
+          kept.some(saysSame(still))
+        ) {
+          continue
+        }
+        note.text = still
+      }
+      kept.push(note)
+    }
+    page.notes.splice(0, page.notes.length, ...kept)
+    memory.subjects.find((each) => each.id === shown)!.changed = now
+  }
+
   for (const { op, found, subject, text } of accepted) {
     const page = await store.page(subject.id)
-    const saysThis = (note: Note) => normalized(note.text) === normalized(text)
-    const known = page.notes.find(saysThis)
-    for (const { note: id } of op.replaces ?? []) {
-      if (id === known?.id) {
-        continue
-      }
-      for (const shown of pages) {
-        const other = await store.page(shown)
-        const at = other.notes.findIndex((note) => note.id === id)
-        if (at !== -1) {
-          const still = stillHolds.get(id)
-          if (still) {
-            other.notes[at].text = still
-          } else {
-            other.notes.splice(at, 1)
-          }
-          memory.subjects.find((each) => each.id === shown)!.changed = now
-        }
-      }
-    }
     // Already noted: that note keeps its source.
-    if (page.notes.some(saysThis)) {
+    if (page.notes.some(saysSame(text))) {
       continue
     }
     page.notes.push({
