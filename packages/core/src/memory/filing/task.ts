@@ -35,7 +35,12 @@ import {
   type PageState,
 } from '../store.ts'
 import type { ViewOf } from '../view.ts'
-import { applyFiling, fileTool, type FileArgs } from './apply.ts'
+import {
+  applyFiling,
+  fileTool,
+  FilingRejected,
+  type FileArgs,
+} from './apply.ts'
 import {
   meetPeople,
   nextBatch,
@@ -251,7 +256,10 @@ export function createFiling(options: FilingOptions) {
         const call = content?.find(
           (part) => part.type === 'toolCall' && part.name === 'file',
         )
-        await runtime.commit(async (tx) => {
+        // Notes the call proposed that filing left out, reported only once
+        // the commit that applied it is stored.
+        let left: FilingRejected | undefined
+        const after = await runtime.commit(async (tx) => {
           const { familiar } = task.input
           if (!call) {
             if (content) {
@@ -260,7 +268,8 @@ export function createFiling(options: FilingOptions) {
             return next({ phase: 'sleep' })
           }
           const memory = await tx.doc(Memory, String(familiar), null)
-          await applyFiling(
+          const args = call.arguments as FileArgs
+          const { rejected } = await applyFiling(
             {
               memory,
               page: (subject) => tx.doc(Pages, keyOf(familiar, subject), null),
@@ -273,13 +282,20 @@ export function createFiling(options: FilingOptions) {
             },
             step.messages,
             step.pages,
-            call.arguments as FileArgs,
+            args,
             { now: runtime.now(), timeZone },
           )
+          left = rejected.length
+            ? new FilingRejected(rejected, args.notes?.length ?? 0)
+            : undefined
           // What was filed and the mark, in one commit.
           ;(await familiarDoc(tx, Filing, familiar)).through = step.through
           return next({ phase: 'select' })
         }, context)
+        if (left) {
+          runtime.report(left)
+        }
+        return after
       },
 
       profile: (task, runtime, context) =>

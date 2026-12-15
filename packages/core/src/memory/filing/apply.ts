@@ -143,13 +143,37 @@ export type FilingStore = {
   month(month: string): Promise<JournalState>
 }
 
+/** Why a proposed note was left out. */
+export type RejectionReason = 'no evidence' | 'unknown subject' | 'empty text'
+
+/** A proposed note left out: its index in the call's `notes`, and why. Holds no words of it. */
+export type Rejection = { note: number; reason: RejectionReason }
+
+/**
+ * Says which proposed notes filing left out and why, by index alone, so a
+ * report never carries what anyone said.
+ */
+export class FilingRejected extends Error {
+  readonly rejected: readonly Rejection[]
+  constructor(rejected: readonly Rejection[], proposed: number) {
+    super(
+      `Filing left out ${rejected.length} of ${proposed} proposed notes: ${rejected
+        .map(({ note, reason }) => `notes[${note}] ${reason}`)
+        .join(', ')}.`,
+    )
+    this.name = 'FilingRejected'
+    this.rejected = rejected
+  }
+}
+
 /**
  * Applies `args` from a batch of `messages` to `store`. A replaced note is
  * removed: it stays findable in the conversation it came from. One that
  * partly holds keeps its ID, source and who said it, and only loses the part
  * that doesn't. No page is left with two notes saying the same, whatever the
  * order of `args`. `pages` are those the call was shown, the only ones whose
- * notes it may replace.
+ * notes it may replace. Returns the proposed notes it left out, and why; a
+ * left-out note replaces nothing.
  */
 export async function applyFiling(
   store: FilingStore,
@@ -187,14 +211,23 @@ export async function applyFiling(
     return subject
   }
 
-  const accepted = (args.notes ?? []).flatMap((op) => {
+  const rejected: Rejection[] = []
+  const accepted = (args.notes ?? []).flatMap((op, note) => {
     const found = evidenceFor(messages, op.m, op.quote)
     const text = clipText(op.text ?? '', LIMITS.note)
-    if (!found || !text) {
+    const reason: RejectionReason | undefined = !text
+      ? 'empty text'
+      : !found
+        ? 'no evidence'
+        : undefined
+    // Resolved only for a note with evidence and text: a new subject is made
+    // only when a note lands on it.
+    const subject = reason ? undefined : subjectFor(op.subject ?? '')
+    if (!found || !subject) {
+      rejected.push({ note, reason: reason ?? 'unknown subject' })
       return []
     }
-    const subject = subjectFor(op.subject ?? '')
-    return subject ? [{ op, found, subject, text }] : []
+    return [{ op, found, subject, text }]
   })
 
   // Looked up across accepted notes, so a note that two others replace keeps
@@ -287,4 +320,5 @@ export async function applyFiling(
       ...(message.room !== undefined && { room: message.room }),
     })
   }
+  return { rejected }
 }

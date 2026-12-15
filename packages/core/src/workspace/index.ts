@@ -274,6 +274,12 @@ export type WorkspaceOptions = {
    * sleeping work, as in the daemon.
    */
   onWake?: (wake: Wake) => void
+  /**
+   * Hears what went wrong in background work without stopping it, such as a
+   * memory call that failed or notes filing left out. Familiar's own report
+   * messages name what failed, never what anyone said. Must not block.
+   */
+  onReport?: HarnessOptions['onReport']
 }
 
 /**

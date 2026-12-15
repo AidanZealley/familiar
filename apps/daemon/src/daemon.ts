@@ -79,6 +79,11 @@ export async function serve() {
       // Photon in a worker thread, which exits when idle to free its memory.
       images: { processor: await createNodePhotonImages() },
       files,
+      // Kind and message alone; Familiar's messages hold nothing anyone said.
+      onReport: (report) =>
+        console.error(
+          `Familiar reported ${report.kind}: ${report.error instanceof Error ? report.error.message : String(report.error)}`,
+        ),
     },
     config.name,
   )

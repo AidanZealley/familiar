@@ -70,7 +70,7 @@ export const compactionOf =
 export function harnessOptions(
   options: Pick<
     WorkspaceOptions,
-    'models' | 'chatModel' | 'now' | 'setTimer' | 'onWake'
+    'models' | 'chatModel' | 'now' | 'setTimer' | 'onWake' | 'onReport'
   > & { modelChoices: readonly ModelChoice[] },
   registry: Registry,
   budget: number,
@@ -111,5 +111,6 @@ export function harnessOptions(
     setTimer: options.setTimer,
     // With it, Pi arms no timer for sleeping tasks and the host wakes it.
     onWake: options.onWake,
+    onReport: options.onReport,
   }
 }

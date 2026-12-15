@@ -45,6 +45,27 @@ test('grading is by strings alone, without regard to case', () => {
   ])
 })
 
+test('a stale dehumidifier note fails the pages, even beside the new one', () => {
+  const { notes } = scenarios.find(
+    ({ id }) => id === 'outdated-without-mention',
+  )!.probes[0]!
+  const both = [
+    "Rusty is Aidan's old Mazda track car.",
+    'Rusty gets damp, and Aidan keeps a dehumidifier in it.',
+    'The dehumidifier is kept in the conservatory.',
+  ].join('\n')
+  expect(grade('memory pages', notes, both)).toEqual([
+    'memory pages contains "dehumidifier in it"',
+  ])
+  expect(
+    grade(
+      'memory pages',
+      notes,
+      'Rusty gets damp.\nThe dehumidifier is kept in the conservatory, not in Rusty.',
+    ),
+  ).toEqual([])
+})
+
 test('a scenario is played in a real workspace and graded on what the model said and was shown', async () => {
   const faux = fauxProvider({ models: [{ id: 'memory' }, { id: 'reply' }] })
   const step = (
@@ -72,6 +93,13 @@ test('a scenario is played in a real workspace and graded on what the model said
             {
               subject: 'Aidan',
               text: 'Aidan is based in Bristol.',
+              m: [1],
+              quote: 'I live in Bristol.',
+            },
+            // Never declared, so filing leaves it out.
+            {
+              subject: 'Bristol',
+              text: 'Bristol is where Aidan lives.',
               m: [1],
               quote: 'I live in Bristol.',
             },
@@ -139,5 +167,11 @@ test('a scenario is played in a real workspace and graded on what the model said
     'What you know about the people',
   )
   expect(result.passed).toBe(false)
+  // What the model proposed, then what filing left out of it.
+  expect(result.filing).toMatchObject([
+    { file: { notes: [{ subject: 'Aidan' }, { subject: 'Bristol' }] } },
+    { rejected: [{ note: 1, reason: 'unknown subject' }] },
+  ])
+  expect(result.filing.every(({ at }) => at.startsWith('2026-03-0'))).toBe(true)
   expect(result.tokens.total).toBeGreaterThanOrEqual(0)
 })

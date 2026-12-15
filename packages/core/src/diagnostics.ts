@@ -5,6 +5,11 @@
  */
 export { Filing, nextNight, type FilingState } from './memory/filing/task.ts'
 export {
+  FilingRejected,
+  type FileArgs,
+  type Rejection,
+} from './memory/filing/apply.ts'
+export {
   formatMessage,
   MESSAGE_KIND,
   saidBy,

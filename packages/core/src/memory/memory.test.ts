@@ -7,7 +7,7 @@ import {
 import { expect, test, vi } from 'vitest'
 import { scriptedModels } from '../models/scripted.ts'
 import { fakeClock, testHost, TEST_ZONE, timeAt } from '../testing.ts'
-import { applyFiling, type FileArgs } from './filing/apply.ts'
+import { applyFiling, FilingRejected, type FileArgs } from './filing/apply.ts'
 import { BATCH_SIZE, related, type BatchMessage } from './filing/batch.ts'
 import type { JournalState, MemoryState, PageState } from './store.ts'
 import { datesIn } from './dates.ts'
@@ -160,7 +160,7 @@ test('applying keeps only what a quote supports, says who said it from the messa
     month: async (month: string) =>
       months.get(month) ?? months.set(month, { lines: [] }).get(month)!,
   }
-  await applyFiling(
+  const { rejected } = await applyFiling(
     store,
     [
       message(1, 'I eat fish again now.'),
@@ -206,6 +206,7 @@ test('applying keeps only what a quote supports, says who said it from the messa
   expect(pages.get('s1')!.notes.map((note) => note.text)).toEqual([
     'Maya eats fish.',
   ])
+  expect(rejected).toEqual([{ note: 1, reason: 'no evidence' }])
   // A subject is made only when a note lands on it.
   expect(memory.subjects.map((subject) => subject.name)).toEqual(['Maya'])
   // Found in the room line shown with message 2, so it is Theo's words.
@@ -519,6 +520,94 @@ test('a message replaces a note on the page of something it never names', async 
   expect((await memory.page('s1')).notes).toMatchObject([
     { text: 'Keeps the dehumidifier in the conservatory.' },
   ])
+})
+
+test('filing reports the notes it leaves out by index and reason, and a left-out note replaces nothing', async () => {
+  const clock = fakeClock(timeAt('2026-03-06 09:00'))
+  const reports: unknown[] = []
+  let calls = 0
+  const file = (args: FileArgs) =>
+    fauxAssistantMessage([fauxToolCall('file', args)], {
+      stopReason: 'toolUse',
+    })
+  const host = await testHost({
+    timeZone: TEST_ZONE,
+    now: clock.now,
+    setTimer: clock.setTimer,
+    onReport: ({ error }) => reports.push(error),
+    models: scriptedModels((request) => {
+      if (!said(request.context).includes('You keep the memory of')) {
+        return fauxAssistantMessage('Noted.')
+      }
+      calls++
+      return calls === 1
+        ? file({
+            subjects: [{ name: 'Rusty', kind: 'topic', line: 'The track car' }],
+            notes: [
+              {
+                subject: 'Rusty',
+                text: 'Rusty has the dehumidifier in it.',
+                m: [1],
+                quote: 'the dehumidifier is in Rusty',
+              },
+            ],
+          })
+        : file({
+            notes: [
+              {
+                // Never declared in `subjects`.
+                subject: 'Dehumidifier',
+                text: 'The dehumidifier is in the conservatory.',
+                m: [1],
+                quote: 'brought the dehumidifier into the conservatory',
+                replaces: [{ note: 'n1' }],
+              },
+              {
+                subject: 's1',
+                text: '  ',
+                m: [1],
+                quote: 'brought the dehumidifier into the conservatory',
+              },
+              {
+                subject: 's1',
+                text: 'The dehumidifier is in the conservatory.',
+                m: [1],
+                quote: 'carried it to the conservatory',
+                replaces: [{ note: 'n1' }],
+              },
+            ],
+          })
+    }),
+  })
+  const idle = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await vi.waitFor(() => expect(host.workspace().wake().active).toBe(false))
+  }
+  await host.say('For now the dehumidifier is in Rusty, my track car.')
+  clock.advanceTo(timeAt('2026-03-07 04:00'))
+  await idle()
+  await host.say("I've brought the dehumidifier into the conservatory.")
+  clock.advanceTo(timeAt('2026-03-08 04:00'))
+  await idle()
+
+  expect(calls).toBe(2)
+  const { memory } = host.familiar()
+  // s1 is Aidan's page; Rusty's keeps the note no accepted one replaced.
+  expect((await memory.page('s2')).notes).toMatchObject([
+    { id: 'n1', text: 'Rusty has the dehumidifier in it.' },
+  ])
+  expect((await memory.page('s1')).notes).toEqual([])
+  const rejected = reports.filter((each) => each instanceof FilingRejected)
+  expect(rejected).toHaveLength(1)
+  expect(rejected[0]!.rejected).toEqual([
+    { note: 0, reason: 'unknown subject' },
+    { note: 1, reason: 'empty text' },
+    { note: 2, reason: 'no evidence' },
+  ])
+  // Indexes and reasons alone: nothing anyone said.
+  expect(rejected[0]!.message).toBe(
+    'Filing left out 3 of 3 proposed notes: notes[0] unknown subject, notes[1] empty text, notes[2] no evidence.',
+  )
 })
 
 test('search finds an exchange by its journal lines and their days, and a note by its subject', () => {
