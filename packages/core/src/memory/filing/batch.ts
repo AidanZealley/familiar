@@ -259,9 +259,13 @@ export function related(
 
 const indent = (text: string, by: string) => text.replace(/^/gm, by)
 
+/** How filing's input names a subject: on the roster and over its page. */
+export const subjectLabel = (subject: Subject) =>
+  `${subject.id} ${subject.name}`
+
 /** A subject on the roster. */
 const rosterLine = (subject: Subject) =>
-  `${subject.id} ${subject.name} (${subject.person ? 'takes part' : subject.kind})${subject.line ? `: ${subject.line}` : ''}`
+  `${subjectLabel(subject)} (${subject.person ? 'takes part' : subject.kind})${subject.line ? `: ${subject.line}` : ''}`
 
 /** The input filing's call is given. */
 export function renderBatch(
@@ -328,7 +332,7 @@ export function renderBatch(
     return page
       ? [
           [
-            `${subject.id} ${subject.name}`,
+            subjectLabel(subject),
             ...page.notes.map(
               (note) =>
                 `  ${note.id} (since ${note.since}, said by ${note.saidBy.name}): ${note.text}`,

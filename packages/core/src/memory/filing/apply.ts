@@ -15,7 +15,7 @@ import {
   type PageState,
   type Subject,
 } from '../store.ts'
-import type { BatchMessage } from './batch.ts'
+import { subjectLabel, type BatchMessage } from './batch.ts'
 
 /**
  * Filing's one call, `file`, and how code applies it. A note or journal
@@ -63,12 +63,10 @@ export const FileArgs = schema.obj({
           schema.arr(
             schema.obj({
               note: schema.str({ description: 'Its id, n….' }),
-              still: schema.opt(
-                schema.str({
-                  description:
-                    'What it says that still holds, as one statement; leave out if nothing does.',
-                }),
-              ),
+              still: schema.str({
+                description:
+                  'Everything it says that is still true, as one statement, including any reason or condition it gave; empty if nothing is.',
+              }),
             }),
             { description: 'Notes this one makes out of date.' },
           ),
@@ -135,6 +133,32 @@ export function evidenceFor(
 const saysSame = (text: string) => (note: Note) =>
   normalized(note.text) === normalized(text)
 
+/** Keep unchanged notes in preference to rewrites that say the same thing. */
+function reconcile(page: PageState, outdated: ReadonlyMap<string, string>) {
+  if (!page.notes.some((note) => outdated.has(note.id))) {
+    return false
+  }
+  const seen = new Set(
+    page.notes
+      .filter((note) => !outdated.has(note.id))
+      .map((note) => normalized(note.text)),
+  )
+  page.notes = page.notes.filter((note) => {
+    const still = outdated.get(note.id)
+    if (still === undefined) {
+      return true
+    }
+    const key = normalized(still)
+    if (!key || seen.has(key)) {
+      return false
+    }
+    seen.add(key)
+    note.text = still
+    return true
+  })
+  return true
+}
+
 /** Where applying reads and writes: a commit's documents, or plain maps in tests. */
 export type FilingStore = {
   memory: MemoryState
@@ -188,11 +212,22 @@ export async function applyFiling(
     memory.subjects.find(
       (subject) => normalized(subject.name) === normalized(name),
     )
+  /** As filing's input labels it, "s2 Rusty"; IDs are unique, so labels are. */
+  const labelled = (ref: string) =>
+    memory.subjects.find(
+      (subject) => normalized(subjectLabel(subject)) === normalized(ref),
+    )
 
-  /** The subject a note names, made now if it is one of the call's new ones. */
+  /**
+   * The subject a note names, by ID, name or label, in that order, so a
+   * name that looks like another's label still means its own. Made now if
+   * it is one of the call's new ones.
+   */
   const subjectFor = (ref: string): Subject | undefined => {
     const found =
-      memory.subjects.find((subject) => subject.id === ref) ?? named(ref)
+      memory.subjects.find((subject) => subject.id === ref) ??
+      named(ref) ??
+      labelled(ref)
     const added = (args.subjects ?? []).find(
       (subject) => normalized(subject.name) === normalized(ref),
     )
@@ -230,59 +265,32 @@ export async function applyFiling(
     return [{ op, found, subject, text }]
   })
 
-  // Looked up across accepted notes, so a note that two others replace keeps
-  // what still holds whichever comes first.
-  const stillHolds = new Map(
-    accepted
-      .flatMap(({ op }) => op.replaces ?? [])
-      .flatMap(({ note, still }) => {
-        const text = clipText(still ?? '', LIMITS.note)
-        return text ? [[note, text] as const] : []
-      }),
-  )
+  // Each note the call makes out of date, and what still holds of it: empty
+  // when nothing does. A later empty `still` never undoes an earlier one.
+  const outdated = new Map<string, string>()
+  for (const { note, still } of accepted.flatMap(
+    ({ op }) => op.replaces ?? [],
+  )) {
+    const text = clipText(still ?? '', LIMITS.note)
+    if (text || !outdated.has(note)) {
+      outdated.set(note, text)
+    }
+  }
 
-  // A note an accepted one says again still holds whole, with its source.
-  const restated = new Set<string>()
+  // A fact repeated on its own page keeps its original source.
   for (const { subject, text } of accepted) {
     const page = await store.page(subject.id)
     const known = page.notes.find(saysSame(text))
     if (known) {
-      restated.add(known.id)
+      outdated.delete(known.id)
     }
   }
-  const replaced = new Set(
-    accepted
-      .flatMap(({ op }) => op.replaces ?? [])
-      .map(({ note }) => note)
-      .filter((id) => !restated.has(id)),
-  )
 
-  // Every replacement before any new note, so no order of them leaves two
-  // notes saying the same: what still holds of a replaced note is dropped
-  // when a note its page keeps already says it.
+  // Finish all replacements first so a new note cannot duplicate a rewrite.
   for (const shown of pages) {
-    const page = await store.page(shown)
-    if (!page.notes.some((note) => replaced.has(note.id))) {
-      continue
+    if (reconcile(await store.page(shown), outdated)) {
+      memory.subjects.find((each) => each.id === shown)!.changed = now
     }
-    const untouched = page.notes.filter((note) => !replaced.has(note.id))
-    const kept: Note[] = []
-    for (const note of page.notes) {
-      if (replaced.has(note.id)) {
-        const still = stillHolds.get(note.id)
-        if (
-          !still ||
-          untouched.some(saysSame(still)) ||
-          kept.some(saysSame(still))
-        ) {
-          continue
-        }
-        note.text = still
-      }
-      kept.push(note)
-    }
-    page.notes.splice(0, page.notes.length, ...kept)
-    memory.subjects.find((each) => each.id === shown)!.changed = now
   }
 
   for (const { op, found, subject, text } of accepted) {
