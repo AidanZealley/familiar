@@ -3,6 +3,7 @@ import { mkdirSync, realpathSync } from 'node:fs'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { computer } from '@familiar-ai/computer'
 import { dockerHost } from '@familiar-ai/computer/docker'
+import { FilingRejected } from '@familiar-ai/core/diagnostics'
 import {
   createNodePhotonImages,
   fileSecretStore,
@@ -79,11 +80,11 @@ export async function serve() {
       // Photon in a worker thread, which exits when idle to free its memory.
       images: { processor: await createNodePhotonImages() },
       files,
-      // Kind and message alone; Familiar's messages hold nothing anyone said.
-      onReport: (report) =>
-        console.error(
-          `Familiar reported ${report.kind}: ${report.error instanceof Error ? report.error.message : String(report.error)}`,
-        ),
+      onReport: ({ error }) => {
+        if (error instanceof FilingRejected) {
+          console.error(error.message)
+        }
+      },
     },
     config.name,
   )
