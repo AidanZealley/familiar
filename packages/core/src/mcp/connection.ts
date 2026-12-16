@@ -37,8 +37,8 @@ import {
 import { declarationTokens, defineTool } from '../tools.ts'
 import { toolResult } from './tool-result.ts'
 
-/** One model call of a server tool. */
-type McpInvocation = {
+/** One call of a server tool, by a model or a person's run. */
+export type McpInvocation = {
   /** The server's own name for the tool. */
   name: string
   args: JsonObject
@@ -453,6 +453,8 @@ export function openConnection(
         weight,
       })
     },
+    /** Calls a tool once, as a model's call does, outside any task. */
+    call: invoke,
     /** The owner changed this server's mode or tool settings. */
     configure: (next: McpChoices) => {
       choices = next

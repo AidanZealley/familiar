@@ -18,6 +18,8 @@ import type {
 import type {
   Author,
   HANDOFF_KIND as CoreHandoffKind,
+  TOOL_RUN_KIND as CoreToolRunKind,
+  ToolRunData,
   HandoffData,
   MESSAGE_KIND as CoreMessageKind,
   FileRef,
@@ -40,6 +42,7 @@ export const REPLY_KIND: typeof CoreReplyKind = 'familiar.reply'
 const SCHEDULED_KIND: typeof CoreScheduledKind = 'familiar.scheduled'
 export const HANDOFF_KIND: typeof CoreHandoffKind = 'familiar.handoff'
 export const NOTE_KIND: typeof CoreNoteKind = 'familiar.note'
+const TOOL_RUN_KIND: typeof CoreToolRunKind = 'familiar.tool-run'
 
 // Pi's code mode tool, typed against it without loading its runtime.
 const CODEMODE_TOOL_NAME: typeof PiCodemodeToolName = 'codemode'
@@ -147,6 +150,8 @@ export type TranscriptItem =
       /** When it was posted, in ms since the epoch. */
       at: number
     }
+  /** A tool a person ran for a Familiar, with no model. */
+  | ({ type: 'tool-run'; id: string } & Omit<ToolRunData, 'requestId'>)
   /**
    * A schedule's prompt that came due, once a reply follows it: one whose
    * run stayed quiet, or is still under way, isn't shown.
@@ -316,6 +321,10 @@ function toItems(entry: EntryRecord, retryable: boolean): TranscriptItem[] {
     case NOTE_KIND: {
       const { text, at } = entry.data as unknown as NoteData
       return [{ type: 'note', id, text, at }]
+    }
+    case TOOL_RUN_KIND: {
+      const { requestId: _, ...run } = entry.data as unknown as ToolRunData
+      return [{ type: 'tool-run', id, ...run }]
     }
     case REPLY_KIND: {
       const items = toReplies(id, entry.data as unknown as ReplyData)
