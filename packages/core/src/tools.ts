@@ -20,10 +20,12 @@ import {
   MESSAGE_KIND,
   RELAY_KIND,
   SCHEDULED_KIND,
+  SETUP_KIND,
   type Author,
   type InRoom,
   type MessageData,
   type ScheduledData,
+  type SetupData,
 } from './conversation/message.ts'
 import type { Form, FormContent } from './questions/form.ts'
 import type { Notification } from './notify.ts'
@@ -176,8 +178,9 @@ export function withServices<P extends object, D extends JsonValue>(
 /**
  * The person a tool call runs for, resolved through its persisted call
  * ancestry, never from its arguments: a message's author, or the creator of
- * a scheduled run, or whoever started a chain of Familiars' replies.
- * Undefined for any other input, such as memory filing.
+ * a scheduled run, or the person a monitor's set-up turn is for, or whoever
+ * started a chain of Familiars' replies. Undefined for any other input, such
+ * as memory filing.
  */
 export async function toolAuthor(
   tx: Tx,
@@ -194,7 +197,9 @@ export async function toolAuthor(
     ? (input.data as MessageData).author
     : input?.kind === SCHEDULED_KIND
       ? (input.data as ScheduledData).creator
-      : undefined
+      : input?.kind === SETUP_KIND
+        ? (input.data as SetupData).creator
+        : undefined
 }
 
 /**
@@ -222,7 +227,7 @@ async function startedBy(
 
 /**
  * The input a tool call's run answers: a person's message, a scheduled
- * prompt or another Familiar's reply, whose data says who it's for and
+ * prompt, a monitor's set-up turn or another Familiar's reply, whose data says who it's for and
  * which room it came from (`InRoom`). Nested calls follow their parent. The
  * assistant entry bounds the search, so later queued or placed messages
  * cannot steal it. Undefined for any other input, such as memory filing.
@@ -246,6 +251,7 @@ export async function callInput(
     if (
       entry.kind === MESSAGE_KIND ||
       entry.kind === SCHEDULED_KIND ||
+      entry.kind === SETUP_KIND ||
       entry.kind === RELAY_KIND ||
       entry.kind === HANDOFF_KIND
     ) {

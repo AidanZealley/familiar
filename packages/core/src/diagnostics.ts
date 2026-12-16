@@ -4,6 +4,7 @@
  * part of the API a host gives people.
  */
 export { Filing, nextNight, type FilingState } from './memory/filing/task.ts'
+export { SETUP_TASK } from './monitors/setup.ts'
 export {
   FilingRejected,
   type FileArgs,

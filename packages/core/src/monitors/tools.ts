@@ -1,7 +1,7 @@
 import * as schema from '@earendil-works/pi-schema'
 import type { JsonValue } from '@earendil-works/chord/json'
 import type { JsonObject } from '@earendil-works/pi-durable'
-import type { InRoom } from '../conversation/message.ts'
+import { SETUP_KIND, type InRoom } from '../conversation/message.ts'
 import type { RoomId } from '../rooms/rooms.ts'
 import { callInput, defineTool, familiar } from '../tools.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
@@ -30,10 +30,12 @@ export type ContextSignal = {
 
 /** What the tools need of monitors, for the Familiar whose chat calls them. */
 export type MonitorToolsApi = {
+  /** `automatic` for a set-up turn's: see `addMonitor`. */
   create(
     familiar: FamiliarId,
     monitor: NewMonitor,
     announce: string,
+    automatic: boolean,
   ): Promise<{ monitor: Monitor; dryRun: DryRun }>
   list(familiar: FamiliarId): Promise<MonitorView[]>
   remove(familiar: FamiliarId, id: string): Promise<void>
@@ -153,12 +155,11 @@ export function monitorTools(api: MonitorToolsApi) {
       const services = familiar(context)
       const owner = await services.familiarId()
       const creator = await services.author()
-      const room = await tool.commit(
-        async (tx) =>
-          ((await callInput(tx, tool.taskId))?.data as InRoom | undefined)
-            ?.room,
+      const input = await tool.commit(
+        async (tx) => (await callInput(tx, tool.taskId)) ?? null,
         context,
       )
+      const room = (input?.data as InRoom | undefined)?.room
       if (room === undefined || !creator) {
         throw new Error('A monitor is made in a room, for someone in it.')
       }
@@ -177,6 +178,7 @@ export function monitorTools(api: MonitorToolsApi) {
           creator,
         } as NewMonitor,
         announce,
+        input?.kind === SETUP_KIND,
       )
       const holds =
         dryRun.when === null ? 'unknown yet' : dryRun.when ? 'yes' : 'no'

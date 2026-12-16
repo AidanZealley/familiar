@@ -85,6 +85,12 @@ export const FileArgs = schema.obj({
       }),
     ),
   ),
+  watch: schema.opt(
+    schema.obj({
+      about: schema.str({ description: 'A few words' }),
+      quote: evidence.quote,
+    }),
+  ),
 })
 
 export type FileArgs = schema.Static<typeof FileArgs>

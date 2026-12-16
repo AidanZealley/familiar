@@ -16,6 +16,7 @@ import {
   MESSAGE_KIND,
   RELAY_KIND,
   SCHEDULED_KIND,
+  SETUP_KIND,
   type InRoom,
 } from '../conversation/message.ts'
 import type { RoomId } from '../rooms/rooms.ts'
@@ -107,8 +108,14 @@ export type Projection = {
 
 export const EMPTY: Projection = { upTo: undefined, requests: [], input: {} }
 
-/** The entry kinds a room turn or reminder is delivered to a chat as. */
-const INPUTS = new Set([MESSAGE_KIND, SCHEDULED_KIND, HANDOFF_KIND, RELAY_KIND])
+/** The entry kinds a room turn, reminder or monitor set-up is delivered to a chat as. */
+const INPUTS = new Set([
+  MESSAGE_KIND,
+  SCHEDULED_KIND,
+  SETUP_KIND,
+  HANDOFF_KIND,
+  RELAY_KIND,
+])
 
 export const tokensOf = (usage: {
   input: number

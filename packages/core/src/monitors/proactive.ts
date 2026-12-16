@@ -13,6 +13,7 @@ import type { ModelChoice } from '../conversation/models.ts'
 import { hourOn, localDay } from '../time.ts'
 import type { UsageApi } from '../usage/index.ts'
 import {
+  NO_USAGE,
   ProactiveEntry,
   recordCall,
   type Decide,
@@ -29,7 +30,8 @@ import { MONITOR_LIMITS, type Monitor, type Occurrence } from './monitors.ts'
  * counts this month's proactive calls in the usage ledger plus those in
  * flight, admitting one at a time, so the cap holds even when deliveries
  * run at once. Over the cap, or with no
- * decision model, a notice goes as written.
+ * decision model, a notice goes as written. A monitor's set-up turn passes
+ * the same gate (see setup.ts).
  */
 
 /** Proactive calls a workspace makes in a calendar month, by default. */
@@ -240,6 +242,30 @@ export function createProactive(options: ProactiveOptions) {
   }
 
   return {
+    /**
+     * Whether a monitor's set-up turn for `familiar` may run: admitted
+     * under the cap and recorded as one proactive call, with no usage, as
+     * its tokens are counted with its chat's. False over the cap.
+     */
+    setup: async (familiar: FamiliarId): Promise<boolean> =>
+      (await gated(async () => {
+        await recordCall(
+          harness,
+          familiar,
+          {
+            kind: ProactiveEntry.kind,
+            data: {
+              provider: 'familiar',
+              model: 'set-up turn',
+              at: now(),
+              usage: NO_USAGE as JsonRepresentation<Usage>,
+              call: 'setup',
+            },
+          },
+          context,
+        )
+        return true
+      })) ?? false,
     /**
      * The words `input`'s notice goes with: undefined to send it as
      * written, as with no context to judge by, no decision model, a failed

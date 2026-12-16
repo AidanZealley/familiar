@@ -21,7 +21,7 @@ const MINUTE = 60_000
 const START = new Date('2026-12-16T12:00:00').getTime()
 export const PERSON = { id: 'sam', name: 'Sam' }
 const SERVER = 'home'
-const toolName = (tool: string) => `mcp__${SERVER}__${tool}`
+export const toolName = (tool: string) => `mcp__${SERVER}__${tool}`
 
 /** Waits, in real time, for work the replay set off. */
 async function until(what: string, done: () => boolean | Promise<boolean>) {
@@ -35,7 +35,9 @@ async function until(what: string, done: () => boolean | Promise<boolean>) {
 }
 
 export async function openHomeWorkspace(
-  scenario: Scenario,
+  /** A timeline to replay is optional: eval 4 only converses. */
+  scenario: Pick<Scenario, 'initial' | 'watched'> &
+    Partial<Pick<Scenario, 'timeline' | 'minutes'>>,
   options: Pick<
     WorkspaceOptions,
     'models' | 'chatModel' | 'modelChoices' | 'memoryModel' | 'onReport'
@@ -140,8 +142,9 @@ export async function openHomeWorkspace(
       }
       // Each poller reads once as it starts.
       await settle('minute 0')
-      for (let minute = 1; minute <= scenario.minutes; minute++) {
-        for (const { at, entity, state } of scenario.timeline) {
+      const { minutes = 0, timeline = [] } = scenario
+      for (let minute = 1; minute <= minutes; minute++) {
+        for (const { at, entity, state } of timeline) {
           if (at === minute) {
             home.set(entity, state)
           }
@@ -153,7 +156,7 @@ export async function openHomeWorkspace(
       return fired
     }
 
-    return { home, workspace, familiar, dm, clock, replay }
+    return { home, workspace, familiar, dm, clock, storage, replay }
   } catch (error) {
     await workspace.dismiss()
     throw error
@@ -161,7 +164,7 @@ export async function openHomeWorkspace(
 }
 
 /** The entity a monitor's signal reads, or a description of what else it does. */
-function entityOf(
+export function entityOf(
   home: ReturnType<typeof createHome>,
   { tool, args, path }: { tool: string; args: object; path: string },
 ) {
@@ -176,7 +179,7 @@ function entityOf(
   return `${tool} ${path}`
 }
 
-const names = (when: Monitor['when']): string[] =>
+export const names = (when: Monitor['when']): string[] =>
   'all' in when
     ? when.all.flatMap(names)
     : 'any' in when

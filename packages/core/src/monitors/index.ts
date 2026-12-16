@@ -61,6 +61,7 @@ import {
   type SourcesState,
   type WebhookSource,
 } from './sources.ts'
+import { createSetup } from './setup.ts'
 import { MONITORS_NAMESPACE, monitorTools } from './tools.ts'
 
 export type { Condition } from './conditions.ts'
@@ -196,6 +197,10 @@ export function createMonitors(
     triage: (input: NoticeInput) => Promise<string | undefined>
     /** What a Familiar's memory, and so its judgement turns, runs on. */
     memoryOf: (tx: Tx, record: FamiliarRecord) => Promise<ModelChoice>
+    /** The MCP connections a Familiar uses, as of `tx`: what filing says it can watch through. */
+    connections: (tx: Tx, familiar: FamiliarId) => Promise<string[]>
+    /** Admits a set-up turn under the proactive cap (see `createProactive`). */
+    admitSetup: (familiar: FamiliarId) => Promise<boolean>
     now: () => number
     setTimer?: SetTimer
     report: (error: unknown) => void
@@ -237,6 +242,11 @@ export function createMonitors(
     report: options.report,
   })
   void harness.closed.then(() => evaluator.stop())
+  const setup = createSetup(harness, {
+    tools,
+    connections: options.connections,
+    admit: options.admitSetup,
+  })
 
   /** Changes the sources through the evaluator, their copy's one writer. */
   const changeSources = <T>(
@@ -372,12 +382,15 @@ export function createMonitors(
 
   /**
    * Adds `monitor` for `familiar` and dry-runs it, posting `announce` as
-   * its announcement in its room in the same commit, if given.
+   * its announcement in its room in the same commit, if given. An
+   * `automatic` one, from a set-up turn, is also checked against what this
+   * Familiar watches and has stopped (see `addMonitor`).
    */
   const create = async (
     familiar: FamiliarId,
     monitor: NewMonitor,
     announce?: string,
+    automatic = false,
   ): Promise<{ monitor: Monitor; dryRun: DryRun }> => {
     if (!options.live) {
       throw new MonitorError("This host can't run monitors.")
@@ -400,6 +413,7 @@ export function createMonitors(
         { ...monitor, actions },
         now(),
         options.uses,
+        automatic,
       )
       const valueOf = (name: string) => {
         const ref = added.signals[name]!
@@ -462,7 +476,9 @@ export function createMonitors(
     api,
     extension: defineExtension({
       name: 'familiar.monitors',
-      tasks: [delivery],
+      tasks: [delivery, setup.task],
+      // A set-up turn may only read, whatever it was told.
+      hooks: options.live ? [setup.gate] : [],
       ...(options.live && { namespace: MONITORS_NAMESPACE }),
       // The evaluator needs a process that stays up.
       tools: options.live
@@ -518,6 +534,11 @@ export function createMonitors(
           })
         : [],
     }),
+    /**
+     * What memory filing is told a Familiar can watch, and where its
+     * candidates go: a gated set-up turn. None where monitors can't run.
+     */
+    filing: options.live ? setup.watch : undefined,
     /** Starts the evaluator from what's stored: a reconcile, not a replay. */
     start: () => evaluator.start(),
     /**

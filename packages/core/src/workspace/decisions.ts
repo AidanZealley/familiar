@@ -71,15 +71,18 @@ export type DecisionData = {
 export const DecisionEntry = defineEntry<DecisionData>('familiar.decision')
 
 /**
- * The record of one proactive call: a monitor's triage, or a judgement
- * turn writing its notice. Like `DecisionEntry`, display-only, in the
+ * The record of one proactive call: a monitor's triage, a judgement turn
+ * writing its notice, or a monitor's set-up turn being admitted (its
+ * tokens are its chat's, so it records none). Like `DecisionEntry`, display-only, in the
  * upkeep of the Familiar it was for; the cap on proactive calls counts
  * these.
  */
 export const ProactiveEntry = defineEntry<ProactiveData>('familiar.proactive')
 
 /** A proactive call's spend, and which call it was. */
-export type ProactiveData = DecisionData & { call: 'triage' | 'judgement' }
+export type ProactiveData = DecisionData & {
+  call: 'triage' | 'judgement' | 'setup'
+}
 
 /**
  * Appends a call's record to the upkeep of `familiar`, if it still has one.
@@ -158,7 +161,7 @@ export function decisionChoices(
 export type DecisionChoices = ReturnType<typeof decisionChoices>
 
 /** A call's usage when its service reported none. */
-const NO_USAGE: Usage = {
+export const NO_USAGE: Usage = {
   input: 0,
   output: 0,
   cacheRead: 0,

@@ -1,6 +1,10 @@
 /** What memory's two model calls are told: filing, and writing one page's profile. */
 
-export const filingInstructions = (name: string) =>
+/** Asks filing for a monitor candidate, when the Familiar has something to watch through. */
+const watchInstructions = (name: string) =>
+  `Give at most one \`watch\` when a person clearly cares about the ongoing state of something ${name} can read (under "What ${name} can watch"), such as a tank that fills or a print under way, and would want to hear when it changes; never what it watches or stopped. Most batches have none.`
+
+export const filingInstructions = (name: string, watching = false) =>
   `You keep the memory of ${name}, an assistant that works with several people in direct messages and shared rooms. Nobody reads what you write except ${name}, later.
 
 You're given messages people sent, each with a number, who sent it, where and when. Between them, so you can follow the conversation, is what ${name} did: its replies, shortened, the scheduled jobs it ran, and where a reply set up, changed or cancelled one of its schedules. That is context, never evidence. You're also given the schedules ${name} keeps and runs itself, the roster of everyone and everything it already knows about, and the pages of those these messages touch.
@@ -21,7 +25,7 @@ Each note and journal line gives the numbers of the messages it rests on and a s
 
 A note goes on a page on the roster, by its id, or on a new subject you add: a person who will come up again, or something with a life of its own such as a home, a pet or a project. People who take part already have pages.
 
-Call \`file\` once with everything. If nothing is worth keeping, call it with nothing.`
+${watching ? `${watchInstructions(name)}\n\n` : ''}Call \`file\` once with everything. If nothing is worth keeping, call it with nothing.`
 
 export const profileInstructions = (
   name: string,

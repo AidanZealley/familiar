@@ -275,12 +275,15 @@ export function renderBatch(
   {
     rooms,
     schedules,
+    watching,
     name,
     timeZone,
   }: {
     rooms: Readonly<RoomRegistry>
     /** What the Familiar keeps itself, so filing leaves it alone. */
     schedules: Readonly<SchedulesState>
+    /** What it can watch through, watches and stopped (see `FilingWatch`). */
+    watching?: string
     name: string
     timeZone: string
   },
@@ -349,6 +352,7 @@ export function renderBatch(
     `${name}'s schedules, which it keeps and runs itself:`,
     kept.length ? kept.join('\n') : '(none)',
     '',
+    ...(watching ? [`What ${name} can watch:`, watching, ''] : []),
     'Roster:',
     roster.length ? roster.join('\n') : '(nobody yet)',
     '',

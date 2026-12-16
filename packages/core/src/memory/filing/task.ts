@@ -37,6 +37,7 @@ import {
 import type { ViewOf } from '../view.ts'
 import {
   applyFiling,
+  evidenceFor,
   fileTool,
   FilingRejected,
   type FileArgs,
@@ -50,6 +51,7 @@ import {
   type BatchMessage,
 } from './batch.ts'
 import { filingInstructions, profileInstructions } from './prompts.ts'
+import type { FilingWatch } from './watch.ts'
 
 /**
  * Memory's background work: one task per Familiar that sleeps until
@@ -111,6 +113,11 @@ export type FilingOptions = {
   timeZone: string
   /** Suggests pages a batch may change; the pages themselves are read in its commit. */
   viewOf: ViewOf
+  /**
+   * What the Familiar can watch, and what becomes of filing's candidate;
+   * without it, filing proposes none.
+   */
+  watch?: FilingWatch
 }
 
 /** The first subject whose notes changed since its profile was written. */
@@ -228,9 +235,11 @@ export function createFiling(options: FilingOptions) {
               await tx.doc(Pages, keyOf(familiar, subject), null),
             )
           }
+          const watching = await options.watch?.summary(tx, familiar)
           const input = renderBatch(selected, memory, pages, {
             rooms: await tx.doc(Rooms),
             schedules: await familiarDoc(tx, Schedules, familiar),
+            ...(watching && { watching }),
             name: record.name,
             timeZone,
           })
@@ -242,7 +251,7 @@ export function createFiling(options: FilingOptions) {
             ...(await startCall(
               tx,
               record,
-              filingInstructions(record.name),
+              filingInstructions(record.name, !!watching),
               true,
               input,
             )),
@@ -288,6 +297,23 @@ export function createFiling(options: FilingOptions) {
           left = rejected.length
             ? new FilingRejected(rejected, args.notes?.length ?? 0)
             : undefined
+          // A candidate rests on a person's words, like a note.
+          const watch =
+            args.watch && evidenceFor(step.messages, [], args.watch.quote)
+          const about = clipText(args.watch?.about ?? '', LIMITS.line)
+          if (
+            options.watch &&
+            watch &&
+            about &&
+            watch.message.room !== undefined
+          ) {
+            await options.watch.candidate(tx, familiar, {
+              about,
+              quote: clipText(args.watch!.quote, LIMITS.quote),
+              author: watch.said,
+              room: watch.message.room,
+            })
+          }
           // What was filed and the mark, in one commit.
           ;(await familiarDoc(tx, Filing, familiar)).through = step.through
           return next({ phase: 'select' })

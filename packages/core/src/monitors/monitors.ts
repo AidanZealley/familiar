@@ -299,7 +299,10 @@ export type Uses = (
 /**
  * Adds a monitor for `familiar`, or throws a MonitorError saying why not:
  * its room, its webhook sources, the connections its tools come from and
- * the one-Familiar-per-signal-per-person rule are checked here, in the same
+ * the one-Familiar-per-signal-per-person rule are checked here, and for an
+ * `automatic` one (a set-up turn's), that none of this Familiar's monitors
+ * for its people holds one of its signals and no removal record names one.
+ * All in the same
  * commit, which pi-durable runs alone, so two Familiars can't claim a
  * signal at once and no source or connection is lost between the check
  * and the write. Every fact about its tools is settled here.
@@ -310,6 +313,7 @@ export async function addMonitor(
   monitor: NewMonitor,
   now: number,
   uses: Uses,
+  automatic = false,
 ): Promise<Monitor> {
   const record = (await tx.doc(Rooms)).rooms[monitor.room]
   if (!record || !membersOf(record).includes(familiar)) {
@@ -372,6 +376,28 @@ export async function addMonitor(
   }
 
   const held = new Set(heldSignals(added))
+  // Made from memory, never asked for: it may not watch what this Familiar
+  // already watches for them, or bring back what was stopped.
+  if (automatic) {
+    const covered = Object.values(own.monitors).find(
+      (monitor) =>
+        monitor.people.some((person) => added.people.includes(person)) &&
+        heldSignals(monitor).some((key) => held.has(key)),
+    )
+    if (covered) {
+      throw new MonitorError(
+        `You already keep an eye on that ("${covered.notice.title}"): change nothing.`,
+      )
+    }
+    const stopped = own.removed.find(({ signals }) =>
+      signals.some((key) => held.has(key)),
+    )
+    if (stopped) {
+      throw new MonitorError(
+        `Watching "${stopped.title}" was stopped, so don't watch it again unasked.`,
+      )
+    }
+  }
   const { familiars } = await tx.doc(Familiars)
   for (const [id, other] of Object.entries(familiars)) {
     if (Number(id) === familiar) {

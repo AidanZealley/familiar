@@ -8,6 +8,7 @@ import {
   type ModelRef,
   type SessionEnd,
   type Storage,
+  type Tx,
   type Wake,
   type WatchHandle,
 } from '@earendil-works/pi-durable'
@@ -541,6 +542,14 @@ export async function openWorkspace(
       memoryModelOf: settings.memoryOf,
       timeZone: options.timeZone,
       decide,
+      // Monitors, made below, take filing's candidates where they can run.
+      ...(!options.onWake && {
+        watch: {
+          summary: (tx, familiar) => monitors.filing!.summary(tx, familiar),
+          candidate: (tx, familiar, candidate) =>
+            monitors.filing!.candidate(tx, familiar, candidate),
+        },
+      }),
     })
 
     const rooms = createRooms(harness, {
@@ -593,6 +602,16 @@ export async function openWorkspace(
       now: options.now ?? Date.now,
       context,
     })
+    /** The MCP connections `familiar` uses, as of `tx`. */
+    const connectionsOf = async (tx: Tx, familiar: FamiliarId) => {
+      const { servers } = await tx.doc(McpServers)
+      return capabilitiesOf(
+        await tx.doc(AgentDoc, familiar),
+        available(),
+      ).mcp.filter((connection) =>
+        servers.some(({ name }) => name === connection),
+      )
+    }
     const monitors = createMonitors(harness, {
       tools: toolRuns,
       triage: proactive.notice,
@@ -605,13 +624,9 @@ export async function openWorkspace(
       // Read in the commit that adds a monitor, which every removal of a
       // connection, or a Familiar's use of one, also commits through.
       uses: async (tx, familiar, connection) =>
-        (await tx.doc(McpServers)).servers.some(
-          ({ name }) => name === connection,
-        ) &&
-        capabilitiesOf(
-          await tx.doc(AgentDoc, familiar),
-          available(),
-        ).mcp.includes(connection),
+        (await connectionsOf(tx, familiar)).includes(connection),
+      connections: (tx, familiar) => connectionsOf(tx, familiar),
+      admitSetup: proactive.setup,
       now: options.now ?? Date.now,
       ...(options.setTimer && { setTimer: options.setTimer }),
       report: (error) =>

@@ -335,6 +335,24 @@ export type ScheduledData = InRoom & {
 }
 
 /**
+ * The entry kind a monitor's set-up turn is submitted as: memory filing
+ * found something a person cares about the state of, and the Familiar
+ * looks, with read-only tools only, for a signal to watch it by (see
+ * monitors/setup.ts). It names its room but answers no room entry, so
+ * nothing of its run is shown or posted but a monitor's announcement.
+ */
+export const SETUP_KIND = 'familiar.setup'
+
+export type SetupData = Required<Pick<InRoom, 'room'>> & {
+  /** Who it's for: the person whose words it came from. */
+  creator: Author
+  /** What they care about, in filing's words. */
+  about: string
+  /** Their words it rests on. */
+  quote: string
+}
+
+/**
  * A stored handoff names the Familiar who made it and what they asked.
  */
 export type HandedOnData = InRoom & {
