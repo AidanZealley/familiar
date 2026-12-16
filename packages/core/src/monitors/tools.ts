@@ -9,13 +9,24 @@ import type { Condition } from './conditions.ts'
 import {
   MONITOR_LIMITS,
   PROACTIVITY,
+  TAGS,
   type Monitor,
   type MonitorState,
   type NewMonitor,
   type SeeLess,
 } from './monitors.ts'
 import { signalKey, type SignalRef } from './sources.ts'
-import type { DryRun, MonitorView } from './index.ts'
+import type { DryRun, MonitorView, SourceHealth } from './index.ts'
+
+/** A signal one of a Familiar's monitors reads, and its value now. */
+export type ContextSignal = {
+  key: string
+  /** What its monitors call it. */
+  names: string[]
+  /** Absent while unknown. */
+  value?: JsonValue
+  health?: SourceHealth['status']
+}
 
 /** What the tools need of monitors, for the Familiar whose chat calls them. */
 export type MonitorToolsApi = {
@@ -27,6 +38,8 @@ export type MonitorToolsApi = {
   list(familiar: FamiliarId): Promise<MonitorView[]>
   remove(familiar: FamiliarId, id: string): Promise<void>
   seeLess(familiar: FamiliarId, id: string): Promise<SeeLess>
+  /** The signals its monitors read, with their values now. */
+  context(familiar: FamiliarId): Promise<ContextSignal[]>
   /** The webhook sources it may read, with their latest values. */
   sources(
     familiar: FamiliarId,
@@ -39,6 +52,17 @@ const text = (value: string) => ({
 
 /** How much of a source's latest value `monitors__list` shows. */
 const VALUE_PREVIEW = 6_000
+
+/** How much of each signal's value the context summary shows. */
+const SUMMARY_PREVIEW = 200
+
+const preview = (value: JsonValue | undefined, length: number) => {
+  if (value === undefined) {
+    return 'unknown'
+  }
+  const json = JSON.stringify(value)
+  return json.length > length ? `${json.slice(0, length)}…` : json
+}
 
 const stateOf = (state: MonitorState | undefined) =>
   state === undefined
@@ -69,7 +93,7 @@ const condition = schema.unsafe<Condition>({ type: 'object' })
 export const MONITORS_NAMESPACE = {
   name: 'monitors',
   description:
-    'Tell people when something happens, with no model: tools.monitors__watch posts your notice here when a condition over live values holds; tools.monitors__list, tools.monitors__see_less, tools.monitors__stop. describeTool() before watching.',
+    'Tell people when something happens, with no model: tools.monitors__watch posts your notice here when a condition over live values holds; tools.monitors__list, tools.monitors__context (values your monitors read now), tools.monitors__see_less, tools.monitors__stop. describeTool() before watching.',
 }
 
 /**
@@ -115,6 +139,13 @@ export function monitorTools(api: MonitorToolsApi) {
       proactivity: schema.oneOf(PROACTIVITY, {
         description: 'quiet: room only; notify; follow-up: must not be missed',
       }),
+      tags: schema.opt(schema.arr(schema.oneOf(TAGS))),
+      context: schema.opt(
+        schema.arr(schema.str(), {
+          description:
+            'Names in signals read only to judge the notice when it fires, never to fire or resolve, such as presence',
+        }),
+      ),
     }),
     // It posts its announcement as it creates, so a rerun could do both twice.
     replay: 'unsafe',
@@ -155,6 +186,39 @@ export function monitorTools(api: MonitorToolsApi) {
     },
   })
 
+  const context = defineTool({
+    name: 'monitors__context',
+    callers: ['tools'],
+    description:
+      'The values your monitors read now: every signal in short, or one at length by its key.',
+    parameters: schema.obj({
+      signal: schema.opt(schema.str({ description: 'A key from the summary' })),
+    }),
+    replay: 'safe',
+    execute: async ({ signal }, _tool, context) => {
+      const owner = await familiar(context).familiarId()
+      const signals = await api.context(owner)
+      if (signal !== undefined) {
+        const found = signals.find(({ key }) => key === signal)
+        return text(
+          found
+            ? `${found.key}: ${preview(found.value, VALUE_PREVIEW)}`
+            : `No signal ${signal} among your monitors'.`,
+        )
+      }
+      return text(
+        signals.length
+          ? signals
+              .map(
+                ({ key, names, value, health }) =>
+                  `${key} (${names.join(', ')}${health && health !== 'ok' ? `; ${health}` : ''}): ${preview(value, SUMMARY_PREVIEW)}`,
+              )
+              .join('\n')
+          : 'Your monitors read no signals yet.',
+      )
+    },
+  })
+
   const list = defineTool({
     name: 'monitors__list',
     callers: ['tools'],
@@ -166,22 +230,14 @@ export function monitorTools(api: MonitorToolsApi) {
       const owner = await familiar(context).familiarId()
       const monitors = await api.list(owner)
       const sources = await api.sources(owner)
-      const preview = (value: JsonValue | undefined) => {
-        if (value === undefined) {
-          return 'no value yet'
-        }
-        const json = JSON.stringify(value)
-        return json.length > VALUE_PREVIEW
-          ? `${json.slice(0, VALUE_PREVIEW)}…`
-          : json
-      }
       return text(
         [
           monitors.length ? monitors.map(describe).join('\n') : 'No monitors.',
           sources.length
             ? `Webhook sources:\n${sources
                 .map(
-                  ({ id, name, value }) => `${id} (${name}): ${preview(value)}`,
+                  ({ id, name, value }) =>
+                    `${id} (${name}): ${value === undefined ? 'no value yet' : preview(value, VALUE_PREVIEW)}`,
                 )
                 .join('\n')}`
             : 'No webhook sources.',
@@ -225,5 +281,5 @@ export function monitorTools(api: MonitorToolsApi) {
     },
   })
 
-  return [watch, list, less, stop]
+  return [watch, list, context, less, stop]
 }

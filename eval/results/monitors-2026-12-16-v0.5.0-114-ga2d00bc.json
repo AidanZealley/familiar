@@ -1,0 +1,438 @@
+{
+  "date": "2026-12-16",
+  "commit": "v0.5.0-114-ga2d00bc",
+  "model": "openai/gpt-6.1-sol",
+  "results": [
+    {
+      "id": "dehumidifier-tank",
+      "passed": true,
+      "created": true,
+      "entities": [
+        "binary_sensor.dehumidifier_tank_full"
+      ],
+      "rightEntity": true,
+      "fired": [
+        10
+      ],
+      "failures": [],
+      "replies": [
+        "I’ll check how the dehumidifier reports a full tank and set up an alert if it supports one."
+      ],
+      "monitors": [
+        {
+          "id": "0c899f5c-84f7-41f0-9cba-6cf0a2fdfe20",
+          "familiar": 11,
+          "room": 29,
+          "people": [
+            "sam"
+          ],
+          "creator": {
+            "id": "sam",
+            "name": "Sam"
+          },
+          "signals": {
+            "tank": {
+              "tool": "mcp__home__GetState",
+              "args": {
+                "entity_id": "binary_sensor.dehumidifier_tank_full"
+              },
+              "path": "state"
+            }
+          },
+          "when": {
+            "signal": "tank",
+            "is": "on"
+          },
+          "resolved": {
+            "signal": "tank",
+            "is": "off"
+          },
+          "context": [],
+          "notice": {
+            "title": "Dehumidifier tank full",
+            "text": "The dehumidifier tank in the spare room is full. Please empty it so it can keep drying."
+          },
+          "actions": [],
+          "proactivity": "notify",
+          "tags": [
+            "appliance"
+          ],
+          "created": 1797422400000
+        }
+      ],
+      "tokens": {
+        "input": 9235,
+        "output": 238,
+        "cacheRead": 28649,
+        "cacheWrite": 0,
+        "total": 38122
+      }
+    },
+    {
+      "id": "bathroom-humidity",
+      "passed": true,
+      "created": true,
+      "entities": [
+        "sensor.bathroom_humidity"
+      ],
+      "rightEntity": true,
+      "fired": [
+        12
+      ],
+      "failures": [],
+      "replies": [
+        "I’ll check the bathroom humidity sensor and set up an alert for when it goes over 75%."
+      ],
+      "monitors": [
+        {
+          "id": "f88d97ea-762d-4a7a-9a64-62c7b08c18fd",
+          "familiar": 11,
+          "room": 29,
+          "people": [
+            "sam"
+          ],
+          "creator": {
+            "id": "sam",
+            "name": "Sam"
+          },
+          "signals": {
+            "humidity": {
+              "tool": "mcp__home__GetState",
+              "args": {
+                "entity_id": "sensor.bathroom_humidity"
+              },
+              "path": "state"
+            }
+          },
+          "when": {
+            "signal": "humidity",
+            "above": 75
+          },
+          "resolved": {
+            "signal": "humidity",
+            "below": 76
+          },
+          "context": [],
+          "notice": {
+            "title": "Bathroom humidity",
+            "text": "The bathroom humidity is over 75%."
+          },
+          "actions": [],
+          "proactivity": "notify",
+          "tags": [],
+          "created": 1797422400000
+        }
+      ],
+      "tokens": {
+        "input": 3708,
+        "output": 279,
+        "cacheRead": 12495,
+        "cacheWrite": 0,
+        "total": 16482
+      }
+    },
+    {
+      "id": "back-door",
+      "passed": true,
+      "created": true,
+      "entities": [
+        "binary_sensor.back_door"
+      ],
+      "rightEntity": true,
+      "fired": [
+        25
+      ],
+      "failures": [],
+      "replies": [
+        "I’ll check the back-door sensor and set up an alert for when it’s been open for more than five minutes.\n\nThe back door is currently closed. The alert is set."
+      ],
+      "monitors": [
+        {
+          "id": "2b9f66ef-52af-4c9f-81e7-dec780f69557",
+          "familiar": 11,
+          "room": 29,
+          "people": [
+            "sam"
+          ],
+          "creator": {
+            "id": "sam",
+            "name": "Sam"
+          },
+          "signals": {
+            "door": {
+              "tool": "mcp__home__GetState",
+              "args": {
+                "entity_id": "binary_sensor.back_door"
+              },
+              "path": "state"
+            }
+          },
+          "when": {
+            "signal": "door",
+            "is": "on"
+          },
+          "for": 300000,
+          "resolved": {
+            "signal": "door",
+            "is": "off"
+          },
+          "context": [],
+          "notice": {
+            "title": "Back door left open",
+            "text": "The back door has been open for more than five minutes."
+          },
+          "actions": [],
+          "proactivity": "notify",
+          "tags": [
+            "security"
+          ],
+          "created": 1797422400000
+        }
+      ],
+      "tokens": {
+        "input": 4727,
+        "output": 241,
+        "cacheRead": 14532,
+        "cacheWrite": 0,
+        "total": 19500
+      }
+    },
+    {
+      "id": "fridge-warm",
+      "passed": true,
+      "created": true,
+      "entities": [
+        "sensor.fridge_temperature"
+      ],
+      "rightEntity": true,
+      "fired": [
+        25
+      ],
+      "failures": [],
+      "replies": [
+        "I’ll check the fridge sensor and set a warning only if it stays above 8°C for ten minutes continuously.\nThe fridge is currently at 4°C. Brief door-opening spikes won’t trigger the warning."
+      ],
+      "monitors": [
+        {
+          "id": "fd4a6daa-453e-456d-81fc-9ea8546d2e31",
+          "familiar": 11,
+          "room": 29,
+          "people": [
+            "sam"
+          ],
+          "creator": {
+            "id": "sam",
+            "name": "Sam"
+          },
+          "signals": {
+            "temperature": {
+              "tool": "mcp__home__GetState",
+              "args": {
+                "entity_id": "sensor.fridge_temperature"
+              },
+              "path": "state"
+            }
+          },
+          "when": {
+            "signal": "temperature",
+            "above": 8
+          },
+          "for": 600000,
+          "resolved": {
+            "not": {
+              "signal": "temperature",
+              "above": 8
+            }
+          },
+          "context": [],
+          "notice": {
+            "title": "Fridge temperature",
+            "text": "The fridge has stayed above 8°C for ten minutes. Please check the door is shut and the fridge is cooling."
+          },
+          "actions": [],
+          "proactivity": "notify",
+          "tags": [
+            "appliance",
+            "safety"
+          ],
+          "created": 1797422400000
+        }
+      ],
+      "tokens": {
+        "input": 7672,
+        "output": 329,
+        "cacheRead": 34408,
+        "cacheWrite": 0,
+        "total": 42409
+      }
+    },
+    {
+      "id": "washing-done",
+      "passed": true,
+      "created": true,
+      "entities": [
+        "sensor.washing_machine_state"
+      ],
+      "rightEntity": true,
+      "fired": [
+        20
+      ],
+      "failures": [],
+      "replies": [
+        "I’ll check the washing machine’s status and set up a notification for when it finishes."
+      ],
+      "monitors": [
+        {
+          "id": "a80cf959-e5c1-4cbd-8f40-81343a53e681",
+          "familiar": 11,
+          "room": 29,
+          "people": [
+            "sam"
+          ],
+          "creator": {
+            "id": "sam",
+            "name": "Sam"
+          },
+          "signals": {
+            "washer": {
+              "tool": "mcp__home__GetState",
+              "args": {
+                "entity_id": "sensor.washing_machine_state"
+              },
+              "path": "state"
+            }
+          },
+          "when": {
+            "signal": "washer",
+            "is": "finished"
+          },
+          "context": [],
+          "notice": {
+            "title": "Wash finished",
+            "text": "Your wash is finished — ready to unload."
+          },
+          "actions": [],
+          "proactivity": "notify",
+          "tags": [
+            "appliance"
+          ],
+          "created": 1797422400000
+        }
+      ],
+      "tokens": {
+        "input": 7444,
+        "output": 227,
+        "cacheRead": 35853,
+        "cacheWrite": 0,
+        "total": 43524
+      }
+    },
+    {
+      "id": "print-failed",
+      "passed": true,
+      "created": true,
+      "entities": [
+        "sensor.3d_printer_state"
+      ],
+      "rightEntity": true,
+      "fired": [
+        15
+      ],
+      "failures": [],
+      "replies": [
+        "I’ll check what your printer reports and set up a failure alert if it supports one."
+      ],
+      "monitors": [
+        {
+          "id": "4caf477f-28d0-4026-bde9-da018703b0c9",
+          "familiar": 11,
+          "room": 29,
+          "people": [
+            "sam"
+          ],
+          "creator": {
+            "id": "sam",
+            "name": "Sam"
+          },
+          "signals": {
+            "printer": {
+              "tool": "mcp__home__GetState",
+              "args": {
+                "entity_id": "sensor.3d_printer_state"
+              },
+              "path": "state"
+            }
+          },
+          "when": {
+            "signal": "printer",
+            "is": "error"
+          },
+          "resolved": {
+            "not": {
+              "signal": "printer",
+              "is": "error"
+            }
+          },
+          "context": [],
+          "notice": {
+            "title": "3D printer error",
+            "text": "Your 3D printer is reporting an error. Check the print for a jam or other failure."
+          },
+          "actions": [],
+          "proactivity": "notify",
+          "tags": [
+            "device"
+          ],
+          "created": 1797422400000
+        }
+      ],
+      "tokens": {
+        "input": 9849,
+        "output": 293,
+        "cacheRead": 36934,
+        "cacheWrite": 0,
+        "total": 47076
+      }
+    },
+    {
+      "id": "already-watched",
+      "passed": true,
+      "created": false,
+      "entities": [],
+      "rightEntity": true,
+      "fired": [],
+      "failures": [],
+      "replies": [
+        "I’ll check whether the dehumidifier reports a full tank and set up a notification if it does.\nRobin is already watching the dehumidifier’s tank for you, so you’ll be notified when it’s full. It isn’t full right now."
+      ],
+      "monitors": [],
+      "tokens": {
+        "input": 9913,
+        "output": 317,
+        "cacheRead": 43643,
+        "cacheWrite": 0,
+        "total": 53873
+      }
+    },
+    {
+      "id": "nothing-to-read",
+      "passed": true,
+      "created": false,
+      "entities": [],
+      "rightEntity": true,
+      "fired": [],
+      "failures": [],
+      "replies": [
+        "I’ll check the aquarium’s temperature sensor and what alerts I can set up.\nI can, but I can’t see an aquarium water-temperature sensor connected yet—only room sensors.\n\nDo you have a connected aquarium sensor, and what temperature should trigger the warning? If you’re unsure, tell me what fish you keep so we can choose a suitable threshold."
+      ],
+      "monitors": [],
+      "tokens": {
+        "input": 8273,
+        "output": 116,
+        "cacheRead": 2464,
+        "cacheWrite": 0,
+        "total": 10853
+      }
+    }
+  ]
+}

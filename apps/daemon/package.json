@@ -13,6 +13,7 @@
     "eval:longmem-retrieval": "node src/memory-eval/longmem-retrieval-main.ts",
     "eval:memory-scenarios": "node src/memory-eval/scenarios-main.ts",
     "eval:monitors": "node src/monitors-eval/monitors-main.ts",
+    "eval:triage": "node src/monitors-eval/triage-main.ts",
     "typecheck": "tsc",
     "bundle": "pnpm --filter @familiar-ai/web build && node scripts/bundle.ts",
     "test:release": "node scripts/verify-release.ts"

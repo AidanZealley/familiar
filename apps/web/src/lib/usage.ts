@@ -18,6 +18,7 @@ export const KIND_LABELS: Record<RequestKind, string> = {
   chat: 'Chat',
   memory: 'Memory',
   decision: 'Decision',
+  proactive: 'Proactive',
 }
 
 /** The most series a chart colours; models past it fold into one. */

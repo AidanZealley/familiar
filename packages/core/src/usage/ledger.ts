@@ -19,7 +19,7 @@ import {
   type InRoom,
 } from '../conversation/message.ts'
 import type { RoomId } from '../rooms/rooms.ts'
-import { DecisionEntry } from '../workspace/decisions.ts'
+import { DecisionEntry, ProactiveEntry } from '../workspace/decisions.ts'
 import type { FamiliarId, FamiliarsState } from '../workspace/familiars.ts'
 
 /**
@@ -35,8 +35,17 @@ import type { FamiliarId, FamiliarsState } from '../workspace/familiars.ts'
  * them the largest conversations.
  */
 
-/** What a call was for: a chat, memory's filing and tidying, or a decision. */
-export type RequestKind = 'chat' | 'memory' | 'decision'
+/**
+ * What a call was for: a chat, memory's filing and tidying, a decision, or
+ * a proactive call (a monitor's triage or judgement turn).
+ */
+export type RequestKind = 'chat' | 'memory' | 'decision' | 'proactive'
+
+/** The kinds core records itself, which Pi's totals don't count. */
+export const RECORDED_KINDS: ReadonlySet<RequestKind> = new Set([
+  'decision',
+  'proactive',
+])
 
 /** A call's tokens and their cost at the model catalogue's price. */
 export type Tokens = {
@@ -146,13 +155,13 @@ export function fold(
         ...tokensOf(message.usage),
         ...(source.chat && input),
       })
-    } else if (DecisionEntry.is(entry)) {
+    } else if (DecisionEntry.is(entry) || ProactiveEntry.is(entry)) {
       const { provider, model, at, usage } = entry.data
       requests.push({
         entry: entry.id,
         at,
         familiar: source.familiar,
-        kind: 'decision',
+        kind: DecisionEntry.is(entry) ? 'decision' : 'proactive',
         provider,
         model,
         ...tokensOf(usage),

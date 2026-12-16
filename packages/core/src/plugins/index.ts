@@ -57,6 +57,7 @@ export const CORE_TOOLS: ReadonlySet<string> = new Set([
   'cancel_schedule',
   'monitors__watch',
   'monitors__list',
+  'monitors__context',
   'monitors__see_less',
   'monitors__stop',
   'stay_quiet',

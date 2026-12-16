@@ -7,6 +7,7 @@ import {
   type Tx,
   type WatchHandle,
 } from '@earendil-works/pi-durable'
+import type { ModelChoice } from '../conversation/models.ts'
 import type { ImagesApi } from '../images/index.ts'
 import type { Notify } from '../notify.ts'
 import { argsProblem, type ToolRunsApi } from '../tool-runs/index.ts'
@@ -16,6 +17,7 @@ import {
   readFamiliarDoc,
   watchFamiliarDoc,
   type FamiliarId,
+  type FamiliarRecord,
 } from '../workspace/familiars.ts'
 import { evaluate, pick } from './conditions.ts'
 import {
@@ -45,10 +47,13 @@ import {
   type MonitorState,
   type NewMonitor,
 } from './monitors.ts'
+import type { NoticeInput } from './proactive.ts'
 import {
   addSource,
   PushedValues,
+  signalKey,
   sourceKey,
+  valueKey,
   SourceError,
   sourceOf,
   granted,
@@ -78,6 +83,16 @@ export {
   type Tag,
 } from './monitors.ts'
 export { SILENT_AFTER_MS } from './evaluator.ts'
+export {
+  createProactive,
+  judgementPrompt,
+  MAX_PROACTIVE_CALLS,
+  TRIAGE_TIMEOUT_MS,
+  triageOf,
+  triageQuestion,
+  type Proactive,
+  type Triage,
+} from './proactive.ts'
 export { FOLLOW_UP_AFTER_MS } from './delivery.ts'
 export { SourceError, type SignalRef, type WebhookSource } from './sources.ts'
 export type { PostNotice } from './delivery.ts'
@@ -174,6 +189,13 @@ export function createMonitors(
     live: boolean
     /** Whether a Familiar uses a connection, read in the commit that asks. */
     uses: Uses
+    /**
+     * A firing's words from proactive calls (see `createProactive`);
+     * undefined sends it as written.
+     */
+    triage: (input: NoticeInput) => Promise<string | undefined>
+    /** What a Familiar's memory, and so its judgement turns, runs on. */
+    memoryOf: (tx: Tx, record: FamiliarRecord) => Promise<ModelChoice>
     now: () => number
     setTimer?: SetTimer
     report: (error: unknown) => void
@@ -187,6 +209,8 @@ export function createMonitors(
     tools,
     images: options.images,
     now,
+    triage: options.triage,
+    memoryOf: options.memoryOf,
   })
   const evaluator = createEvaluator(harness, {
     read: tools.read,
@@ -447,6 +471,37 @@ export function createMonitors(
             list,
             remove,
             seeLess: stepDown,
+            context: async (familiar) => {
+              const health = evaluator.health()
+              const signals = new Map<
+                string,
+                {
+                  key: string
+                  names: string[]
+                  value?: JsonValue
+                  health?: SourceHealth['status']
+                }
+              >()
+              for (const monitor of await list(familiar)) {
+                for (const [name, ref] of Object.entries(monitor.signals)) {
+                  const key = signalKey(ref)
+                  const value = evaluator.valueOf(monitor, ref)
+                  const signal = signals.get(key) ?? {
+                    key,
+                    names: [],
+                    ...(value !== undefined && { value }),
+                    ...(health[valueKey(familiar, ref)] && {
+                      health: health[valueKey(familiar, ref)]!.status,
+                    }),
+                  }
+                  if (!signal.names.includes(name)) {
+                    signal.names.push(name)
+                  }
+                  signals.set(key, signal)
+                }
+              }
+              return [...signals.values()]
+            },
             sources: async (familiar) => {
               const state = await harness.snapshot(Sources, context)
               const readable = Object.values(state?.sources ?? {}).filter(
