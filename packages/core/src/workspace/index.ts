@@ -254,9 +254,11 @@ export type WorkspaceOptions = {
   contextBudget?: number
   /**
    * Delivers a notification: each scheduled run's reply, or its prompt if
-   * it went unanswered, and whatever plugins send. A run that stayed quiet
-   * notifies no one. Without it, schedules still run in the chat. Scheduled runs pass a `NotificationContext` with the
-   * schedule's ID and stored creator; the host chooses who sees it and how,
+   * it went unanswered, each monitor's notice unless the monitor is quiet,
+   * and whatever plugins send. A run that stayed quiet notifies no one.
+   * Without it, schedules still run in the chat and notices are still
+   * posted. Scheduled runs and notices pass a `NotificationContext` with
+   * the schedule's or monitor's ID and stored creator; the host chooses who sees it and how,
    * such as Web Push or its own notification system. Familiar never picks
    * recipients, and the creator isn't one by default.
    */
@@ -277,7 +279,8 @@ export type WorkspaceOptions = {
    * `resume()` when it fires. Called after the commit that changed the value,
    * so arm a recovery wakeup before opening and before each call that can
    * start work. Must not block. Without it, an in-process timer resumes
-   * sleeping work, as in the daemon.
+   * sleeping work, as in the daemon. With it, Familiars can't create
+   * monitors, whose evaluator needs a process that stays up.
    */
   onWake?: (wake: Wake) => void
   /**
