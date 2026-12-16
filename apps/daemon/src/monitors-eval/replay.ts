@@ -99,9 +99,6 @@ export async function openHomeWorkspace(
       })
     }
 
-    const monitorsOf = (id: FamiliarId) =>
-      workspace.familiars.get(id)!.monitors.list()
-
     const delivered = async () => {
       const { items } = await storage.scanTasks(
         { kind: 'familiar.monitors.delivery' },
@@ -125,33 +122,15 @@ export async function openHomeWorkspace(
      * returns the minutes at which the Familiar's notices were posted.
      */
     const replay = async () => {
-      // One per source each Familiar's monitors poll.
-      const pollers = new Set<string>()
-      for (const id of familiars) {
-        for (const monitor of await monitorsOf(id)) {
-          for (const ref of Object.values(monitor.signals)) {
-            if ('tool' in ref) {
-              pollers.add(`${id} ${ref.tool} ${JSON.stringify(ref.args)}`)
-            }
-          }
-        }
-      }
       const start = clock.now()
       const fired: number[] = []
       // From none, so a monitor that fires on its first read is minute 0's.
       let seen = 0
       /**
-       * Waits for `reads` answers from the home, then for the evaluator to
-       * take them in, then for their notices: an answered read reaches
-       * the evaluator's mailbox within the same turn of the event loop, so
-       * by the next check it's queued ahead of `settled`.
+       * Waits for the polls the clock set off and the evaluator's work on
+       * them, then for their notices to be delivered.
        */
-      const settle = async (
-        what: string,
-        read: () => boolean | Promise<boolean>,
-      ) => {
-        await until(`${what}'s reads`, read)
-        await setTimeout(0)
+      const settle = async (what: string) => {
         await workspace.monitors.settled()
         await until(`${what}'s notices`, delivered)
         const count = await occurrences()
@@ -159,28 +138,17 @@ export async function openHomeWorkspace(
           fired.push(Math.round((clock.now() - start) / MINUTE))
         }
       }
-      // Each poller reads once on starting; its source then leaves `waiting`.
-      await settle('minute 0', () => {
-        const health = Object.entries(workspace.monitors.health())
-        return (
-          health.filter(
-            ([key, { status }]) =>
-              key.startsWith('poll ') && status !== 'waiting',
-          ).length >= pollers.size
-        )
-      })
+      // Each poller reads once as it starts.
+      await settle('minute 0')
       for (let minute = 1; minute <= scenario.minutes; minute++) {
         for (const { at, entity, state } of scenario.timeline) {
           if (at === minute) {
             home.set(entity, state)
           }
         }
-        const before = home.reads()
+        // Due polls start as the clock moves, so `settled` waits for them.
         clock.advanceTo(start + minute * MINUTE)
-        await settle(
-          `minute ${minute}`,
-          () => home.reads() >= before + pollers.size,
-        )
+        await settle(`minute ${minute}`)
       }
       return fired
     }

@@ -162,6 +162,8 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   const health = new Map<string, SourceHealth>()
   /** Running pollers by value key. */
   const pollers = new Map<string, { stop(): void }>()
+  /** Each poll under way: its read, then its result's turn in the mailbox. */
+  const polling = new Set<Promise<void>>()
   let cancelTimer: (() => void) | undefined
   let loaded = false
   let stopped = false
@@ -298,7 +300,7 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   const startPoller = (key: string, poll: Poll) => {
     let cancel: (() => void) | undefined
     let running = true
-    const tick = async () => {
+    const read = async () => {
       const result = await options
         .read(poll)
         .catch((error: unknown): ToolRead => ({
@@ -331,10 +333,13 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
         )
       }).catch(() => {})
       if (running) {
-        cancel = options.setTimer(() => void tick(), POLL_EVERY_MS, {
-          background: false,
-        })
+        cancel = options.setTimer(tick, POLL_EVERY_MS, { background: false })
       }
+    }
+    const tick = () => {
+      const under = read()
+      polling.add(under)
+      void under.finally(() => polling.delete(under))
     }
     pollers.set(key, {
       stop: () => {
@@ -459,7 +464,17 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
         })
       }),
     /** Resolves once every message sent before it is done. */
-    settled: () => send(async () => {}),
+    /**
+     * Resolves once no poll is under way and every message sent so far is
+     * done: what a replay waits for after moving its clock.
+     */
+    settled: async () => {
+      do {
+        await Promise.all(polling)
+        // Stopped: nothing more will run.
+        await send(async () => {}).catch(() => {})
+      } while (polling.size > 0 && !stopped)
+    },
     /** A signal's current value as the evaluator holds it, for a dry run. */
     valueOf: (monitor: Monitor, ref: SignalRef) =>
       valueIn(values, monitor, ref),

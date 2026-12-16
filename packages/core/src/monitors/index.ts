@@ -122,9 +122,8 @@ export type WorkspaceMonitorsApi = {
    */
   push(token: string, value: JsonValue): Promise<boolean>
   /**
-   * Resolves once everything the evaluator was given before this call is
-   * done, such as a poll whose read has answered: for hosts and evals that
-   * replay timelines.
+   * Resolves once no poll is under way and the evaluator has done
+   * everything it was given: for hosts and evals that replay timelines.
    */
   settled(): Promise<void>
 }

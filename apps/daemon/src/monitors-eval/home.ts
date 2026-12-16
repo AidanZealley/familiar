@@ -208,9 +208,6 @@ export function createHome() {
           entity.entity_id.startsWith(`${args.domain}.`)),
     )
 
-  /** How many reads the home has answered: one per poll. */
-  let reads = 0
-
   const server = () => {
     const server = new Server(
       { name: 'home-assistant', version: '1.0.0' },
@@ -249,9 +246,6 @@ export function createHome() {
         content: [{ type: 'text' as const, text: value }],
         isError,
       })
-      if (params.name === TOOLS.live || params.name === TOOLS.state) {
-        reads++
-      }
       if (params.name === TOOLS.live) {
         // One a line, so the whole list stays within a tool result's limits.
         return text(
@@ -275,7 +269,6 @@ export function createHome() {
 
   return {
     entities: all,
-    reads: () => reads,
     get,
     live,
     set: (entityId: string, state: string) => {
