@@ -12,6 +12,7 @@ import {
   type Monitor,
   type MonitorState,
   type NewMonitor,
+  type SeeLess,
 } from './monitors.ts'
 import { signalKey, type SignalRef } from './sources.ts'
 import type { DryRun, MonitorView } from './index.ts'
@@ -25,6 +26,7 @@ export type MonitorToolsApi = {
   ): Promise<{ monitor: Monitor; dryRun: DryRun }>
   list(familiar: FamiliarId): Promise<MonitorView[]>
   remove(familiar: FamiliarId, id: string): Promise<void>
+  seeLess(familiar: FamiliarId, id: string): Promise<SeeLess>
   /** The webhook sources it may read, with their latest values. */
   sources(
     familiar: FamiliarId,
@@ -45,8 +47,10 @@ const stateOf = (state: MonitorState | undefined) =>
       ? `holding since ${new Date(state.since).toISOString()}`
       : `fired at ${new Date(state.occurrence.firedAt).toISOString()}`
 
-const describe = ({ id, notice, signals, state }: MonitorView) =>
-  `${id}: ${notice.title} (${stateOf(state)}); signals ${Object.entries(signals)
+const describe = ({ id, notice, signals, state, proactivity }: MonitorView) =>
+  `${id}: ${notice.title} (${stateOf(state)}, ${proactivity}); signals ${Object.entries(
+    signals,
+  )
     .map(([name, ref]) => `${name} = ${signalKey(ref)}`)
     .join(', ')}`
 
@@ -65,7 +69,7 @@ const condition = schema.unsafe<Condition>({ type: 'object' })
 export const MONITORS_NAMESPACE = {
   name: 'monitors',
   description:
-    'Tell people when something happens, with no model: tools.monitors__watch posts your notice here when a condition over live values holds; tools.monitors__list, tools.monitors__stop. describeTool() before watching.',
+    'Tell people when something happens, with no model: tools.monitors__watch posts your notice here when a condition over live values holds; tools.monitors__list, tools.monitors__see_less, tools.monitors__stop. describeTool() before watching.',
 }
 
 /**
@@ -202,5 +206,24 @@ export function monitorTools(api: MonitorToolsApi) {
     },
   })
 
-  return [watch, list, stop]
+  const less = defineTool({
+    name: 'monitors__see_less',
+    callers: ['tools'],
+    description:
+      'When they\'d hear less of one of your monitors ("not every time"): one step down, follow-up → notify → quiet, by its ID.',
+    parameters: schema.obj({ id: schema.str() }),
+    // A rerun would step down twice.
+    replay: 'unsafe',
+    execute: async ({ id }, _tool, context) => {
+      const owner = await familiar(context).familiarId()
+      const stepped = await api.seeLess(owner, id)
+      return text(
+        stepped.outcome === 'quieter'
+          ? `Now ${stepped.now} (was ${stepped.was}).`
+          : "It's already quiet: ask them whether to stop watching it (monitors__stop). Don't stop it unasked.",
+      )
+    },
+  })
+
+  return [watch, list, less, stop]
 }

@@ -54,6 +54,8 @@ export type FamiliarOperation =
   | 'schedules.resume'
   | 'monitors.list'
   | 'monitors.remove'
+  | 'monitors.seeLess'
+  | 'monitors.setProactivity'
   | 'model.options'
   | 'model.set'
   | 'model.setThinkingLevel'
@@ -63,6 +65,7 @@ export type FamiliarOperation =
   | 'events.model'
   | 'events.memory'
   | 'events.schedules'
+  | 'events.monitors'
 
 /**
  * A plugin's routes, all named by the plugin, as `plugins.<name>`, and

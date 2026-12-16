@@ -208,6 +208,8 @@ const ROUTES = {
   'schedules.resume': ['POST', '/familiars/7/schedules/s1/resume'],
   'monitors.list': ['GET', '/familiars/7/monitors'],
   'monitors.remove': ['DELETE', '/familiars/7/monitors/m1'],
+  'monitors.seeLess': ['POST', '/familiars/7/monitors/m1/see-less'],
+  'monitors.setProactivity': ['PUT', '/familiars/7/monitors/m1/proactivity'],
   'model.options': ['GET', '/familiars/7/model/options'],
   'model.set': ['PUT', '/familiars/7/model'],
   'model.setThinkingLevel': ['PUT', '/familiars/7/model/thinking-level'],
@@ -269,6 +271,7 @@ test('each route asks about its own operation and resource alone, and is refused
       'events.model',
       'events.memory',
       'events.schedules',
+      'events.monitors',
     ],
     '/rooms/9/events': ['events.room'],
   }

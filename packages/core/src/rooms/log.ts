@@ -261,11 +261,17 @@ export type NoticeData = {
   monitor: string
   /**
    * The occurrence it tells of; absent on a new monitor's announcement,
-   * which says what it will watch and has no actions.
+   * which says what it will watch and has no actions, and on a no-data
+   * notice.
    */
   occurrence?: string
+  /**
+   * Only on a no-data notice: since when the sources its monitor fires on
+   * have had no value. It has no occurrence and no actions.
+   */
+  silent?: number
   title: string
-  /** The Familiar's words, as written with the monitor. */
+  /** The Familiar's words, as written with the monitor; empty on a no-data notice. */
   text: string
   /**
    * Each signal's value when it fired, by the monitor's names for them;
@@ -411,7 +417,8 @@ function previewOf(
       return {
         entry: id,
         at,
-        text: excerpt(`${title}: ${text}`),
+        // A no-data notice has no words of its own.
+        text: excerpt(text ? `${title}: ${text}` : title),
         kind: 'notice',
         familiar,
         name: nameOf(familiar),

@@ -1,6 +1,7 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
-import { BellIcon, EyeIcon, EyeSlashIcon } from '@phosphor-icons/react'
+import { useMutation } from '@tanstack/react-query'
+import { BellIcon, EyeIcon, WifiSlashIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
+import type { Proactivity } from '@familiar-ai/client'
 import { LoadingButton } from '@/components/loading-button'
 import { Button } from '@/components/ui/button'
 import {
@@ -12,37 +13,75 @@ import {
 } from '@/components/ui/card'
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker'
 import { workspace } from '@/lib/familiar'
-import { monitorsKey, monitorsQuery } from '@/lib/monitors'
+import { formatTime } from '@/lib/format'
+import { useMonitor } from '@/lib/monitors'
 import { MessageImages } from '../../../message-images'
 import { NoticeAction } from './components/notice-action'
+import { NoticeAfter } from './components/notice-after'
 import { NoticeMenu } from './components/notice-menu'
-import type { MonitorNoticeProps } from './types'
+import type { MonitorNoticeProps, NoticeAfter as After } from './types'
 import { valuesLine } from './values'
 
 /**
  * A monitor's notice as a card, under a marker saying what it is: `Watching`
- * for a new monitor's announcement, else `Noticed`. The notice never
- * changes; its buttons show how their runs came out, and its menu stops the
- * monitor, while that still exists.
+ * for a new monitor's announcement, `No data` when its source went silent,
+ * else `Noticed`. The notice never changes; its buttons show how their runs
+ * came out, and while the monitor exists (live, from its Familiar's
+ * stream) its menu steps it down a level, with undo, and at quiet asks
+ * whether to stop watching.
  */
 export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
-  const announcement = notice.occurrence === undefined
-  const { data: monitors } = useQuery(monitorsQuery(notice.familiar))
-  const exists = monitors?.some(({ id }) => id === notice.monitor) ?? false
-  const [asking, setAsking] = useState(false)
-  const stop = useMutation({
-    mutationKey: monitorsKey(notice.familiar),
-    mutationFn: () =>
-      workspace.monitors.remove(notice.familiar, notice.monitor),
-    onSuccess: () => setAsking(false),
+  const announcement = notice.occurrence === undefined && !notice.silent
+  const monitor = useMonitor(notice.familiar, notice.monitor)
+  const [after, setAfter] = useState<After>()
+  const { familiar, monitor: id } = notice
+  const less = useMutation({
+    mutationFn: () => workspace.monitors.seeLess(familiar, id),
+    onSuccess: (stepped) =>
+      setAfter(
+        stepped.outcome === 'quieter'
+          ? { kind: 'quieter', was: stepped.was }
+          : { kind: 'asking' },
+      ),
   })
+  const undo = useMutation({
+    mutationFn: (was: Proactivity) =>
+      workspace.monitors.setProactivity(familiar, id, was),
+    onSuccess: () => setAfter(undefined),
+  })
+  const stop = useMutation({
+    mutationFn: () => workspace.monitors.remove(familiar, id),
+    onSuccess: () => setAfter({ kind: 'stopped' }),
+  })
+  const error = less.error ?? undo.error ?? stop.error
+  const asking = after?.kind === 'asking'
+  const stopped = after?.kind === 'stopped'
   const values = valuesLine(notice.values)
+
+  const seeLess = () => {
+    // Quiet is the bottom: only the person stops it.
+    if (monitor?.proactivity === 'quiet') {
+      setAfter({ kind: 'asking' })
+    } else {
+      less.mutate()
+    }
+  }
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <Marker>
-        <MarkerIcon>{announcement ? <EyeIcon /> : <BellIcon />}</MarkerIcon>
-        <MarkerContent>{announcement ? 'Watching' : 'Noticed'}</MarkerContent>
+        <MarkerIcon>
+          {announcement ? (
+            <EyeIcon />
+          ) : notice.silent ? (
+            <WifiSlashIcon />
+          ) : (
+            <BellIcon />
+          )}
+        </MarkerIcon>
+        <MarkerContent>
+          {announcement ? 'Watching' : notice.silent ? 'No data' : 'Noticed'}
+        </MarkerContent>
       </Marker>
       <Card
         role="group"
@@ -53,12 +92,12 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
           <CardTitle className="min-w-0 wrap-anywhere">
             {notice.title}
           </CardTitle>
-          {exists && !asking && !stop.isSuccess && (
+          {monitor && !asking && !stopped && (
             <CardAction>
               <NoticeMenu
                 title={notice.title}
                 announcement={announcement}
-                onSeeLess={() => setAsking(true)}
+                onSeeLess={seeLess}
                 onStop={() => stop.mutate()}
               />
             </CardAction>
@@ -66,7 +105,9 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
         </CardHeader>
         <CardContent className="flex min-w-0 flex-col gap-4">
           <p className="text-sm wrap-anywhere whitespace-pre-wrap">
-            {notice.text}
+            {notice.silent
+              ? `Nothing from its source since ${formatTime(notice.silent)}.`
+              : notice.text}
           </p>
           {values && (
             <p className="truncate text-muted-foreground tabular-nums">
@@ -76,10 +117,7 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
           {notice.picture && <MessageImages images={[notice.picture]} />}
           {notice.actions.length > 0 && (
             // Hidden, not removed, so a run under way keeps its hourglass.
-            <div
-              className="flex flex-wrap gap-2"
-              hidden={asking || stop.isSuccess}
-            >
+            <div className="flex flex-wrap gap-2" hidden={asking || stopped}>
               {notice.actions.map((action, index) => (
                 <NoticeAction
                   key={index}
@@ -107,26 +145,25 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
                   disabled={stop.isPending}
                   onClick={() => {
                     stop.reset()
-                    setAsking(false)
+                    setAfter({ kind: 'kept' })
                   }}
                 >
-                  Keep
+                  Keep, quietly
                 </Button>
               </div>
             </>
           )}
-          {stop.error && (
+          {error && (
             <p role="alert" className="text-destructive">
-              {stop.error.message}
+              {error.message}
             </p>
           )}
-          {stop.isSuccess && (
-            <Marker>
-              <MarkerIcon>
-                <EyeSlashIcon />
-              </MarkerIcon>
-              <MarkerContent>Stopped watching</MarkerContent>
-            </Marker>
+          {after && after.kind !== 'asking' && (
+            <NoticeAfter
+              after={after}
+              undoing={undo.isPending}
+              onUndo={() => after.kind === 'quieter' && undo.mutate(after.was)}
+            />
           )}
         </CardContent>
       </Card>

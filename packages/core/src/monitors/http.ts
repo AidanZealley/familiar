@@ -6,7 +6,9 @@ import { can, type AccessEnv } from '../access.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import {
   MonitorError,
+  PROACTIVITY,
   SourceError,
+  type Proactivity,
   type MonitorsApi,
   type WorkspaceMonitorsApi,
 } from './index.ts'
@@ -88,6 +90,28 @@ export const monitorRoutes = (monitorsOf: (c: Context) => MonitorsApi) =>
         await monitorsOf(c).remove(c.req.param('id'))
         return c.body(null, 204)
       }),
+    )
+    .post('/:id/see-less', can('monitors.seeLess'), (c) =>
+      refused(c, 404, async () =>
+        c.json(await monitorsOf(c).seeLess(c.req.param('id')), 200),
+      ),
+    )
+    .put(
+      '/:id/proactivity',
+      can('monitors.setProactivity'),
+      validator('json', (body, c) =>
+        PROACTIVITY.includes(body?.proactivity)
+          ? { proactivity: body.proactivity as Proactivity }
+          : c.json({ error: `one of ${PROACTIVITY.join(', ')}` }, 400),
+      ),
+      (c) =>
+        refused(c, 404, async () => {
+          await monitorsOf(c).setProactivity(
+            c.req.param('id'),
+            c.req.valid('json').proactivity,
+          )
+          return c.body(null, 204)
+        }),
     )
 
 /** The most a webhook's body may be: a value, not a document. */

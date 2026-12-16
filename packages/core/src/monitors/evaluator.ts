@@ -9,13 +9,16 @@ import {
 } from '@earendil-works/pi-durable'
 import type { ToolRead, ToolRunsApi } from '../tool-runs/index.ts'
 import {
+  familiarDoc,
   Familiars,
   readFamiliarDoc,
   type FamiliarId,
 } from '../workspace/familiars.ts'
-import { canonical, evaluate, pick } from './conditions.ts'
+import { canonical, evaluate, pick, signalsIn } from './conditions.ts'
 import {
   Monitors,
+  removeMonitor,
+  RETIRE_AFTER_MS,
   type Monitor,
   type MonitorState,
   type Occurrence,
@@ -35,6 +38,12 @@ import {
  */
 export const MonitorStates = defineDoc<{
   states: Record<string, MonitorState>
+  /**
+   * The follow-up monitors whose no-data notice went out, by ID: when
+   * the silence it told of began. Dropped once their sources have values
+   * again, so each silence is told of once, across restarts.
+   */
+  silent?: Record<string, number>
 }>({
   kind: 'familiar.monitors.states',
   version: 1,
@@ -45,6 +54,24 @@ export const MonitorStates = defineDoc<{
 
 /** How often a polled source is read. */
 export const POLL_EVERY_MS = 60_000
+
+/**
+ * The least silence a no-data notice waits for, whatever a monitor's
+ * `for`: a few missed polls, so one failed read, or a poller that hasn't
+ * read yet, is never news.
+ */
+export const SILENT_AFTER_MS = 5 * POLL_EVERY_MS
+
+/** The longest delay setTimeout keeps; a longer wait wakes early and re-arms. */
+const LONGEST_TIMER_MS = 2 ** 31 - 1
+
+/** When `monitor` retires for going unused; undefined once it has been used. */
+const retiresAt = (monitor: Monitor) =>
+  monitor.used ? undefined : monitor.created + RETIRE_AFTER_MS
+
+/** How long `monitor`'s sources must be silent before its no-data notice. */
+const silenceWindow = (monitor: Monitor) =>
+  Math.max(monitor.for ?? 0, SILENT_AFTER_MS)
 
 /** How a source is doing, kept in memory: a restart starts over. */
 export type SourceHealth = {
@@ -132,6 +159,12 @@ export type EvaluatorOptions = {
    * delivery attaches, so it starts with the firing or not at all.
    */
   onFire?: (tx: Tx, monitor: Monitor, occurrence: Occurrence) => Promise<void>
+  /**
+   * Called in the commit that first finds a follow-up monitor's `when`
+   * sources silent longer than its window, once per silence: `since` is
+   * when it began.
+   */
+  onSilent?: (tx: Tx, monitor: Monitor, since: number) => Promise<void>
   /** Hears what failed without stopping the evaluator. */
   report: (error: unknown) => void
 }
@@ -157,6 +190,8 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   let monitors: Monitor[] = []
   let sources: SourcesState = { sources: {} }
   let states: Record<string, MonitorState> = {}
+  /** As `MonitorStates.silent`. */
+  let silent: Record<string, number> = {}
   /** The latest value of each source in use, by value key; absent is unknown. */
   let values = new Map<string, JsonValue>()
   const health = new Map<string, SourceHealth>()
@@ -205,6 +240,24 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   ) => pick(held.get(valueKey(monitor.familiar, ref)), ref.path)
 
   /**
+   * When `monitor`'s silence began: the earliest health `since` of the
+   * sources its `when` reads that hold no value in `held`, or `time` for
+   * one with no health yet (a poller about to start). Undefined only while
+   * they all hold one: that alone ends a silence.
+   */
+  const silentSince = (
+    held: ReadonlyMap<string, JsonValue>,
+    monitor: Monitor,
+    time: number,
+  ) => {
+    const since = [...new Set(signalsIn(monitor.when))].flatMap((name) => {
+      const key = valueKey(monitor.familiar, monitor.signals[name]!)
+      return held.has(key) ? [] : [health.get(key)?.since ?? time]
+    })
+    return since.length > 0 ? Math.min(...since) : undefined
+  }
+
+  /**
    * Evaluates every monitor against the values with `changes` applied, and
    * commits what moved, with `also` in the same commit. Values and states
    * are published only once that commit succeeds.
@@ -225,6 +278,8 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     const time = now()
     const next: Record<string, MonitorState> = {}
     const fired: [Monitor, Occurrence][] = []
+    const nextSilent: Record<string, number> = {}
+    const silenced: [Monitor, number][] = []
     for (const monitor of monitors) {
       const read = (name: string) =>
         valueIn(nextValues, monitor, monitor.signals[name]!)
@@ -254,47 +309,103 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
       if (state) {
         next[monitor.id] = state
       }
+
+      // A silence is told of once, and only for follow-up.
+      const since = silentSince(nextValues, monitor, time)
+      if (since === undefined) {
+        continue
+      }
+      if (silent[monitor.id] !== undefined) {
+        nextSilent[monitor.id] = silent[monitor.id]!
+      } else if (
+        monitor.proactivity === 'follow-up' &&
+        time >= since + silenceWindow(monitor)
+      ) {
+        nextSilent[monitor.id] = since
+        silenced.push([monitor, since])
+      }
     }
 
     if (
       also ||
       fired.length > 0 ||
-      JSON.stringify(next) !== JSON.stringify(states)
+      JSON.stringify(next) !== JSON.stringify(states) ||
+      JSON.stringify(nextSilent) !== JSON.stringify(silent)
     ) {
       await harness.commit(async (tx) => {
-        ;(await tx.doc(MonitorStates)).states = next
+        const doc = await tx.doc(MonitorStates)
+        doc.states = next
+        doc.silent = nextSilent
         for (const [monitor, occurrence] of fired) {
           await options.onFire?.(tx, monitor, occurrence)
+        }
+        for (const [monitor, since] of silenced) {
+          await options.onSilent?.(tx, monitor, since)
         }
         await also?.(tx)
       }, context)
     }
     values = nextValues
     states = next
+    silent = nextSilent
     armTimer(time)
     reconcilePollers()
   }
 
   /**
-   * One timer, for the earliest `for` window still open at `time`, the
-   * evaluation's: one that ended since then runs at once.
+   * One timer, for the earliest deadline after `time`, the evaluation's:
+   * a `for` window's end, a follow-up monitor's silence growing long enough
+   * to tell of, or a retirement (one already due runs at once). Each is
+   * derived from what's stored, so a restart arms them again.
    */
   const armTimer = (time: number) => {
     cancelTimer?.()
     cancelTimer = undefined
     const ends = monitors.flatMap((monitor) => {
       const state = states[monitor.id]
-      const end =
-        state?.status === 'pending' ? state.since + (monitor.for ?? 0) : 0
-      return end > time ? [end] : []
+      const since = silentSince(values, monitor, time)
+      const deadlines = [
+        state?.status === 'pending' ? state.since + (monitor.for ?? 0) : 0,
+        monitor.proactivity === 'follow-up' &&
+        since !== undefined &&
+        silent[monitor.id] === undefined
+          ? since + silenceWindow(monitor)
+          : 0,
+      ].filter((end) => end > time)
+      const retires = retiresAt(monitor)
+      return retires === undefined ? deadlines : [...deadlines, retires]
     })
     if (ends.length > 0 && !stopped) {
       cancelTimer = options.setTimer(
-        () => void send(() => evaluateAll(new Map())).catch(() => {}),
-        Math.max(0, Math.min(...ends) - now()),
+        () => void send(due).catch(() => {}),
+        Math.min(LONGEST_TIMER_MS, Math.max(0, Math.min(...ends) - now())),
         { background: false },
       )
     }
+  }
+
+  /**
+   * The timer's message: retires the monitors that went unused long enough,
+   * reading `used` in the commit that removes them, not this copy, which a
+   * firing may have made stale; otherwise evaluates as time has moved.
+   */
+  const due = async () => {
+    const time = now()
+    const retiring = monitors.filter(
+      (monitor) => (retiresAt(monitor) ?? Infinity) <= time,
+    )
+    if (retiring.length === 0) {
+      return evaluateAll(new Map())
+    }
+    await harness.commit(async (tx) => {
+      for (const { familiar, id } of retiring) {
+        const state = await familiarDoc(tx, Monitors, familiar)
+        if (state.monitors[id] && !state.monitors[id].used) {
+          removeMonitor(state, id, time)
+        }
+      }
+    }, context)
+    await reconcile()
   }
 
   const startPoller = (key: string, poll: Poll) => {
@@ -403,9 +514,9 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     monitors = all
     sources = (await harness.snapshot(Sources, context)) ?? { sources: {} }
     if (!loaded) {
-      states = {
-        ...(await harness.snapshot(MonitorStates, context))?.states,
-      }
+      const stored = await harness.snapshot(MonitorStates, context)
+      states = { ...stored?.states }
+      silent = { ...stored?.silent }
       loaded = true
     }
     const changes = new Map<string, JsonValue | undefined>()

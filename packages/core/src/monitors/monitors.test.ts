@@ -6,9 +6,10 @@ import { createWebhookApi } from '../http/index.ts'
 import { fakeClock, testHost } from '../testing.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import { harnessOptions } from '../workspace/harness.ts'
-import { step } from './evaluator.ts'
-import { addMonitor, MonitorError } from './monitors.ts'
+import { SILENT_AFTER_MS, step } from './evaluator.ts'
+import { addMonitor, MonitorError, RETIRE_AFTER_MS } from './monitors.ts'
 import type { Monitor, NewMonitor } from './index.ts'
+import type { NoticeData } from '../rooms/log.ts'
 
 const MINUTE = 60_000
 const start = Date.UTC(2026, 11, 16, 9)
@@ -419,4 +420,103 @@ test("a monitor can't poll a tool from a connection its Familiar doesn't use, ch
   } finally {
     await harness.close(BACKGROUND_CONTEXT)
   }
+})
+
+test("a follow-up monitor's silent source is told of once per silence, across a restart", async () => {
+  const clock = fakeClock(start)
+  const { printer: status, transport } = printer()
+  const host = await testHost({
+    now: clock.now,
+    setTimer: clock.setTimer,
+    mcpStdio: transport,
+  })
+  const workspace = () => host.workspace()
+  await workspace().mcp.add({
+    name: 'printer',
+    transport: { type: 'stdio', command: 'printer', args: [] },
+  })
+  await expect
+    .poll(async () => {
+      const [connection] = await workspace().connections.list()
+      return connection?.kind === 'mcp' && connection.status.type
+    })
+    .toBe('connected')
+  await host.familiar().setCapabilities({ mcp: ['printer'] })
+  await host.familiar().monitors.create({
+    room: host.dm().id,
+    people: ['aidan'],
+    signals: {
+      state: { tool: 'mcp__printer__printer_status', args: {}, path: 'state' },
+    },
+    when: { signal: 'state', is: 'error' },
+    notice: { title: 'Print failed', text: 'The print stopped.' },
+    proactivity: 'follow-up',
+  })
+  const silent = async () =>
+    (await host.dm().history({ order: 'ascending' }, 100)).items.flatMap(
+      ({ kind, data }) =>
+        kind === 'familiar.notice' && (data as NoticeData).silent
+          ? [(data as NoticeData).silent]
+          : [],
+    )
+  /** Moves the clock on a minute at a time, each poll read and evaluated. */
+  const wait = async (ms: number) => {
+    const end = clock.now() + ms
+    while (clock.now() < end) {
+      clock.advanceTo(Math.min(end, clock.now() + MINUTE))
+      await workspace().monitors.settled()
+    }
+  }
+
+  status.broken = true
+  await wait(MINUTE)
+  const since = clock.now()
+  await wait(SILENT_AFTER_MS - MINUTE)
+  expect(await silent()).toEqual([])
+  await wait(MINUTE)
+  await expect.poll(silent).toEqual([since])
+
+  // Still silent after a restart: nothing new.
+  await host.reopen()
+  await wait(2 * SILENT_AFTER_MS)
+  expect(await silent()).toEqual([since])
+
+  // Heard from, then silent again: a new silence.
+  status.broken = false
+  await wait(MINUTE)
+  status.broken = true
+  await wait(MINUTE + SILENT_AFTER_MS)
+  await expect.poll(async () => (await silent()).length).toBe(2)
+})
+
+test('a monitor never used retires after 30 days, and one that fired stays', async () => {
+  const clock = fakeClock(start)
+  const host = await testHost({ now: clock.now, setTimer: clock.setTimer })
+  const familiar = host.familiar()
+  const source = await host.workspace().monitors.sources.add({
+    name: 'Home',
+    familiars: [familiar.id],
+  })
+  const monitor = (title: string, signal: string): NewMonitor => ({
+    ...tankFull(source.id, host.dm().id),
+    signals: { tank: { source: source.id, path: signal } },
+    for: undefined,
+    notice: { title, text: title },
+  })
+  await familiar.monitors.create(monitor('Unused', 'humidity'))
+  await familiar.monitors.create(monitor('Fired', 'tank'))
+  await host.workspace().monitors.push(source.token, { tank: 'full' })
+
+  const titles = async () =>
+    (await familiar.monitors.list()).map(({ notice }) => notice.title)
+  clock.advanceTo(start + RETIRE_AFTER_MS - MINUTE)
+  await host.workspace().monitors.settled()
+  expect(await titles()).toEqual(['Unused', 'Fired'])
+  // Past 30 days, a look at a time, as the timer wakes and re-arms.
+  await expect
+    .poll(async () => {
+      clock.advanceTo(clock.now() + MINUTE)
+      return titles()
+    })
+    .toEqual(['Fired'])
 })

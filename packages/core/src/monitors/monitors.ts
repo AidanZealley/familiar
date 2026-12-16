@@ -83,6 +83,11 @@ export type Monitor = {
   proactivity: Proactivity
   tags: Tag[]
   created: number
+  /**
+   * It fired, or a person changed its proactivity: it is never retired
+   * for going unused. Set in the commit that does either; never unset.
+   */
+  used?: true
 }
 
 /** What a removal leaves, so automatic creation never brings back one stopped. */
@@ -130,11 +135,14 @@ export const MONITOR_LIMITS = {
   removed: 100,
 } as const
 
+/** How long a monitor that is never used lasts before it retires. */
+export const RETIRE_AFTER_MS = 30 * 24 * 60 * 60 * 1000
+
 const SIGNAL_NAME = /^[a-z][a-z0-9_]{0,31}$/
 
 export type NewMonitor = Omit<
   Monitor,
-  'id' | 'familiar' | 'created' | 'context' | 'actions' | 'tags'
+  'id' | 'familiar' | 'created' | 'used' | 'context' | 'actions' | 'tags'
 > & {
   context?: string[]
   actions?: MonitorAction[]
@@ -377,12 +385,48 @@ export async function addMonitor(
   return added
 }
 
-/** Removes a monitor, leaving a record of it; throws a MonitorError if there's none. */
-export function removeMonitor(state: MonitorsState, id: string, now: number) {
+/** `state`'s monitor `id`, or a MonitorError if there's none. */
+export function monitorOf(state: MonitorsState, id: string) {
   const monitor = state.monitors[id]
   if (!monitor) {
     throw new MonitorError(`No monitor ${id}.`)
   }
+  return monitor
+}
+
+/** What a step down in proactivity did: quieter, or nothing, so ask whether to stop. */
+export type SeeLess =
+  | { outcome: 'quieter'; was: Proactivity; now: Proactivity }
+  | { outcome: 'ask' }
+
+/**
+ * One step down: follow-up → notify → quiet. Quiet is the bottom: it changes
+ * nothing, and the person is asked whether to stop watching, never stopped
+ * for. A step marks the monitor used.
+ */
+export function seeLess(monitor: Monitor): SeeLess {
+  const was = monitor.proactivity
+  const now = PROACTIVITY[PROACTIVITY.indexOf(was) - 1]
+  if (!now) {
+    return { outcome: 'ask' }
+  }
+  monitor.proactivity = now
+  monitor.used = true
+  return { outcome: 'quieter', was, now }
+}
+
+/** Sets proactivity, such as undoing a step down; marks the monitor used. */
+export function setProactivity(monitor: Monitor, proactivity: Proactivity) {
+  if (!PROACTIVITY.includes(proactivity)) {
+    throw new MonitorError(`proactivity is one of ${PROACTIVITY.join(', ')}.`)
+  }
+  monitor.proactivity = proactivity
+  monitor.used = true
+}
+
+/** Removes a monitor, leaving a record of it; throws a MonitorError if there's none. */
+export function removeMonitor(state: MonitorsState, id: string, now: number) {
+  const monitor = monitorOf(state, id)
   delete state.monitors[id]
   state.removed = [
     ...state.removed,
