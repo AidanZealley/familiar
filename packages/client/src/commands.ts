@@ -27,6 +27,8 @@ import type {
   ModelOption,
   ModelSetting,
   MonitorView,
+  Proactivity,
+  SeeLess,
   NoticeAction,
   ToolSettings,
   Question,
@@ -213,6 +215,28 @@ export const workspaceCommands = (api: Api) => ({
       succeed(
         api.familiars[':familiar'].monitors[':id'].$delete({
           param: { familiar: String(familiar), id: monitor },
+        }),
+      ),
+    /**
+     * One step down in proactivity, with the level it was for undo; at
+     * quiet, nothing changes and the answer says to ask whether to stop.
+     */
+    seeLess: (familiar: number, monitor: string): Promise<SeeLess> =>
+      read(
+        api.familiars[':familiar'].monitors[':id']['see-less'].$post({
+          param: { familiar: String(familiar), id: monitor },
+        }),
+      ),
+    /** Sets its proactivity, such as undoing See less. */
+    setProactivity: (
+      familiar: number,
+      monitor: string,
+      proactivity: Proactivity,
+    ) =>
+      succeed(
+        api.familiars[':familiar'].monitors[':id'].proactivity.$put({
+          param: { familiar: String(familiar), id: monitor },
+          json: { proactivity },
         }),
       ),
   },

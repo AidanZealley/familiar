@@ -6,14 +6,24 @@ self.addEventListener('activate', (event) =>
   event.waitUntil(self.clients.claim()),
 )
 
-// The daemon sends a core Notification as JSON: { title, body, url? }.
+// The daemon sends a core Notification as JSON: { title, body, url? },
+// with how to show it for a monitor: { tag?, renotify?, requireInteraction? }.
 self.addEventListener('push', (event) => {
-  const { title = 'Familiar', body = '', url = '/' } = event.data?.json() ?? {}
+  const {
+    title = 'Familiar',
+    body = '',
+    url = '/',
+    tag,
+    renotify = false,
+    requireInteraction = false,
+  } = event.data?.json() ?? {}
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
       icon: '/icon-192.png',
       data: { url },
+      ...(tag && { tag, renotify }),
+      requireInteraction,
     }),
   )
 })

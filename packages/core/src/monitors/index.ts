@@ -5,6 +5,7 @@ import {
   type Harness,
   type SetTimer,
   type Tx,
+  type WatchHandle,
 } from '@earendil-works/pi-durable'
 import type { ImagesApi } from '../images/index.ts'
 import type { Notify } from '../notify.ts'
@@ -13,6 +14,7 @@ import {
   familiarDoc,
   Familiars,
   readFamiliarDoc,
+  watchFamiliarDoc,
   type FamiliarId,
 } from '../workspace/familiars.ts'
 import { evaluate, pick } from './conditions.ts'
@@ -26,13 +28,19 @@ import { createEvaluator, readValue, type SourceHealth } from './evaluator.ts'
 import {
   addMonitor,
   MonitorError,
+  monitorOf,
   monitorProblem,
   Monitors,
   removeMonitor,
   removeReaders,
+  seeLess,
+  setProactivity,
   type Monitor,
   type MonitorAction,
+  type MonitorsState,
+  type Proactivity,
   type Reads,
+  type SeeLess,
   type Uses,
   type MonitorState,
   type NewMonitor,
@@ -56,16 +64,21 @@ export {
   MONITOR_LIMITS,
   MonitorError,
   PROACTIVITY,
+  RETIRE_AFTER_MS,
   TAGS,
   type Monitor,
   type MonitorAction,
+  type MonitorsState,
   type MonitorState,
   type NewMonitor,
   type Occurrence,
   type Proactivity,
   type RemovedMonitor,
+  type SeeLess,
   type Tag,
 } from './monitors.ts'
+export { SILENT_AFTER_MS } from './evaluator.ts'
+export { FOLLOW_UP_AFTER_MS } from './delivery.ts'
 export { SourceError, type SignalRef, type WebhookSource } from './sources.ts'
 export type { PostNotice } from './delivery.ts'
 export type { Reads } from './monitors.ts'
@@ -98,6 +111,17 @@ export type MonitorsApi = {
   create(monitor: NewMonitor): Promise<{ monitor: Monitor; dryRun: DryRun }>
   /** Removes it, leaving a record. Throws a MonitorError if there's none. */
   remove(id: string): Promise<void>
+  /**
+   * One step down in proactivity (follow-up → notify → quiet), returning
+   * the level it was for undo; at quiet it changes nothing and says to ask
+   * whether to stop watching. What a notice's See less and a Familiar's
+   * tool both call. Throws a MonitorError if there's no such monitor.
+   */
+  seeLess(id: string): Promise<SeeLess>
+  /** Sets its proactivity, such as undoing See less. Throws as `seeLess`. */
+  setProactivity(id: string, proactivity: Proactivity): Promise<void>
+  /** Its monitors whole, then as each commit's changes: for clients. */
+  watch(): Promise<WatchHandle<Readonly<MonitorsState> | null>>
 }
 
 /** The workspace's sources, and the way in for webhooks. */
@@ -173,9 +197,18 @@ export function createMonitors(
         const timer = setTimeout(fire, delay)
         return () => clearTimeout(timer)
       }),
-    // One delivery per occurrence, started with its firing or not at all.
+    // One delivery per occurrence, started with its firing or not at all,
+    // and a monitor that fired is never retired for going unused.
     onFire: async (tx, monitor, occurrence) => {
-      await startDelivery(tx, delivery, monitor, occurrence)
+      const stored = (await familiarDoc(tx, Monitors, monitor.familiar))
+        .monitors[monitor.id]
+      if (stored && !stored.used) {
+        stored.used = true
+      }
+      await startDelivery(tx, delivery, monitor, { occurrence })
+    },
+    onSilent: async (tx, monitor, since) => {
+      await startDelivery(tx, delivery, monitor, { silent: since })
     },
     report: options.report,
   })
@@ -395,6 +428,12 @@ export function createMonitors(
     )
   }
 
+  // Through the evaluator, as silence is told of only for follow-up.
+  const stepDown = (familiar: FamiliarId, id: string) =>
+    evaluator.change(async (tx) =>
+      seeLess(monitorOf(await familiarDoc(tx, Monitors, familiar), id)),
+    )
+
   return {
     api,
     extension: defineExtension({
@@ -407,6 +446,7 @@ export function createMonitors(
             create,
             list,
             remove,
+            seeLess: stepDown,
             sources: async (familiar) => {
               const state = await harness.snapshot(Sources, context)
               const readable = Object.values(state?.sources ?? {}).filter(
@@ -447,6 +487,16 @@ export function createMonitors(
         list: () => list(familiar),
         create: (monitor) => create(familiar, monitor),
         remove: (id) => remove(familiar, id),
+        seeLess: (id) => stepDown(familiar, id),
+        setProactivity: (id, proactivity) =>
+          evaluator.change(async (tx) =>
+            setProactivity(
+              monitorOf(await familiarDoc(tx, Monitors, familiar), id),
+              proactivity,
+            ),
+          ),
+        watch: async () =>
+          (await watchFamiliarDoc(harness, Monitors, familiar, context))!,
       }
     },
   }

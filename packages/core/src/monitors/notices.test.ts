@@ -1,10 +1,10 @@
 import { InMemoryTransport, Server } from '@modelcontextprotocol/server'
 import { expect, test } from 'vitest'
-import type { Notification } from '../notify.ts'
+import type { Notification, NotificationContext } from '../notify.ts'
 import type { RoomApi } from '../rooms/index.ts'
 import type { NoticeData, ToolRunData } from '../rooms/log.ts'
-import { testHost } from '../testing.ts'
-import type { NewMonitor } from './index.ts'
+import { fakeClock, testHost } from '../testing.ts'
+import { FOLLOW_UP_AFTER_MS, type NewMonitor } from './index.ts'
 
 const tankFull = (source: string, room: number): NewMonitor => ({
   room: room as never,
@@ -146,4 +146,63 @@ test("a notice's action runs once per tap and its run names the notice", async (
     .toBe(2)
   const [, later] = await entriesOf(host.dm(), 'familiar.notice')
   expect((later!.data as NoticeData).actions[0]?.destructive).toBe(true)
+})
+
+test('follow-up tells once more while still unresolved, and See less steps down to asking, with undo', async () => {
+  const clock = fakeClock(Date.UTC(2026, 11, 16, 9))
+  const told: NotificationContext[] = []
+  const host = await testHost({
+    now: clock.now,
+    setTimer: clock.setTimer,
+    notify: async (_notification, context) => {
+      told.push(context!)
+    },
+  })
+  const workspace = host.workspace()
+  const familiar = host.familiar()
+  const source = await workspace.monitors.sources.add({
+    name: 'Home',
+    familiars: [familiar.id],
+  })
+  const { monitor } = await familiar.monitors.create({
+    ...tankFull(source.id, host.dm().id),
+    proactivity: 'follow-up',
+  })
+  const later = (ms: number) => clock.advanceTo(clock.now() + ms)
+  const about = () => told.map((context) => 'about' in context && context.about)
+
+  await workspace.monitors.push(source.token, { tank: 'full' })
+  await expect.poll(about).toEqual(['fired'])
+  later(FOLLOW_UP_AFTER_MS)
+  await expect.poll(about).toEqual(['fired', 'repeat'])
+  later(FOLLOW_UP_AFTER_MS)
+
+  // Resolved before its follow-up: no repeat.
+  await workspace.monitors.push(source.token, { tank: 'ok' })
+  await workspace.monitors.push(source.token, { tank: 'full' })
+  await expect.poll(about).toEqual(['fired', 'repeat', 'fired'])
+  await workspace.monitors.push(source.token, { tank: 'ok' })
+  later(FOLLOW_UP_AFTER_MS)
+  await workspace.monitors.settled()
+  expect(about()).toEqual(['fired', 'repeat', 'fired'])
+
+  // One step at a time, undone by setting it back; quiet only asks.
+  const { seeLess } = familiar.monitors
+  expect(await seeLess(monitor.id)).toEqual({
+    outcome: 'quieter',
+    was: 'follow-up',
+    now: 'notify',
+  })
+  await familiar.monitors.setProactivity(monitor.id, 'follow-up')
+  await seeLess(monitor.id)
+  await seeLess(monitor.id)
+  expect(await seeLess(monitor.id)).toEqual({ outcome: 'ask' })
+  expect((await familiar.monitors.list())[0]?.proactivity).toBe('quiet')
+
+  // Quiet posts the notice and tells no one.
+  await workspace.monitors.push(source.token, { tank: 'full' })
+  await expect
+    .poll(async () => (await entriesOf(host.dm(), 'familiar.notice')).length)
+    .toBe(3)
+  expect(told).toHaveLength(3)
 })

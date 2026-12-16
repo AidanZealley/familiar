@@ -434,6 +434,11 @@ export function familiarRoutes(workspace: Workspace) {
               open: (stream) =>
                 stream.document('schedules', () => familiar.schedules.watch()),
             },
+            {
+              operation: 'events.monitors',
+              open: (stream) =>
+                stream.document('monitors', () => familiar.monitors.watch()),
+            },
           ],
           { familiar: idOf(c) },
           () => {

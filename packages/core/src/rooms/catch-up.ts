@@ -127,6 +127,12 @@ function line(
       notice.familiar === own
         ? 'Your'
         : `${familiars[notice.familiar]?.name ?? 'A removed assistant'}'s`
+    if (notice.silent !== undefined) {
+      return said(
+        `${whose} monitor has no data`,
+        `${notice.title}: its source has said nothing since ${new Date(notice.silent).toISOString()}`,
+      )
+    }
     const what = notice.occurrence ? 'notice' : 'new monitor'
     return said(
       `${whose} ${what}`,

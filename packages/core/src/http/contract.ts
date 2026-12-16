@@ -5,6 +5,7 @@ import type { MemoryState } from '../memory/index.ts'
 import type { Author } from '../conversation/message.ts'
 import type { RoomActivity, RoomsState } from '../rooms/index.ts'
 import type { SchedulesState } from '../schedules/index.ts'
+import type { MonitorsState } from '../monitors/index.ts'
 import type { FamiliarsState } from '../workspace/index.ts'
 
 // The wire contract every client speaks. Owned here; @familiar-ai/client imports
@@ -75,10 +76,13 @@ export type {
   Condition,
   Monitor,
   MonitorAction,
+  MonitorsState,
   MonitorState,
   MonitorView,
   Occurrence,
   Proactivity,
+  RemovedMonitor,
+  SeeLess,
   SignalRef,
   SourceHealth,
   Tag,
@@ -149,6 +153,8 @@ export type Documents = {
   /** A Familiar's `/events`: its memory's subjects, which the roster and pages list. */
   memory: MemoryState
   schedules: SchedulesState
+  /** A Familiar's `/events`: its monitors and removal records, live. */
+  monitors: MonitorsState
   /** A room's `/events`: its turns in progress, live. */
   turns: RoomActivity
 }
