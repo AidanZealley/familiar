@@ -185,6 +185,10 @@ const summaryOf = (
         ? `${name}: ${last.text}`
         : `${name} ${last.outcome === 'stopped' ? 'was stopped' : 'answered'}`
     }
+    case 'notice':
+      return dm
+        ? last.text
+        : `${nameOf(familiars, last.familiar, last.name)}: ${last.text}`
     case 'handoff':
       return dm
         ? `Handed off: ${last.text}`

@@ -26,6 +26,8 @@ import type {
   DecisionOption,
   ModelOption,
   ModelSetting,
+  MonitorView,
+  NoticeAction,
   ToolSettings,
   Question,
   PageState,
@@ -197,6 +199,22 @@ export const workspaceCommands = (api: Api) => ({
           }),
         )
       ).room,
+  },
+  /** What Familiars watch for, to tell people with a notice. */
+  monitors: {
+    list: (familiar: number): Promise<MonitorView[]> =>
+      read(
+        api.familiars[':familiar'].monitors.$get({
+          param: { familiar: String(familiar) },
+        }),
+      ),
+    /** Stops watching: the monitor is gone, and its notices stay. */
+    remove: (familiar: number, monitor: string) =>
+      succeed(
+        api.familiars[':familiar'].monitors[':id'].$delete({
+          param: { familiar: String(familiar), id: monitor },
+        }),
+      ),
   },
   /**
    * The plugins and MCP connections a new Familiar uses by default, and the
@@ -469,16 +487,28 @@ export const roomCommands = (
       /**
        * Runs `tool` for `familiar`, recorded in the room. Resolves to `ask`
        * when the owner wants it approved: show the person the call, then
-       * run it again with `approved`.
+       * run it again with `approved`. For a notice's action, `from` names
+       * it, so the run is recorded as that button's.
        */
       run: (
         familiar: number,
-        call: { tool: string; args: JsonObject; approved?: boolean },
+        call: {
+          tool: string
+          args: JsonObject
+          approved?: boolean
+          from?: { notice: number; action: number }
+        },
       ): Promise<ToolRun> =>
         read(
           room.tools.run.$post({
             param,
-            json: { familiar, ...call, requestId: createRequestId() },
+            json: {
+              familiar,
+              ...call,
+              // Core brands the notice's entry ID.
+              from: call.from as NoticeAction['from'],
+              requestId: createRequestId(),
+            },
           }),
         ),
       /** A read-only tool's text, for `familiar`; never recorded. */

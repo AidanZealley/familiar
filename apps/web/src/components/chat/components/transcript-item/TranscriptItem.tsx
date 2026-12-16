@@ -7,15 +7,18 @@ import { PersonMessage } from '../person-message'
 import { Reply } from '../reply'
 import { Handoff } from './components/handoff'
 import { TranscriptGap } from './components/transcript-gap'
+import { MonitorNotice } from './components/monitor-notice'
 import { RoomNote } from './components/room-note'
 import { ScheduledPrompt } from './components/scheduled-prompt'
+import { ToolRun } from './components/tool-run'
 import type { TranscriptItemProps } from './types'
 
 /**
  * One item. In a named room, a Familiar's replies sit beside its portrait,
- * named once per run, and its handoffs and quiet passes line up with them;
- * in a DM they take the full width. People's messages, notes and schedules
- * stand on their own, notes across the whole conversation.
+ * named once per run, and its notices, handoffs and quiet passes line up
+ * with them; in a DM they take the full width. People's messages, their tool
+ * runs, notes and schedules stand on their own, notes across the whole
+ * conversation.
  */
 export const TranscriptItem = ({
   item,
@@ -42,6 +45,24 @@ export const TranscriptItem = ({
       )
     case 'note':
       return <RoomNote note={item} />
+    case 'tool-run':
+      return (
+        <div className={gutter}>
+          <ToolRun run={item} />
+        </div>
+      )
+    case 'notice':
+      return (
+        <FamiliarTurn
+          familiar={item.familiar}
+          dm={dm}
+          showIdentity
+          at={item.at}
+          spoken={item.text}
+        >
+          <MonitorNotice notice={item} />
+        </FamiliarTurn>
+      )
     case 'reply':
       // Saying nothing is shown once, as a line of its own.
       if (item.quiet) {
