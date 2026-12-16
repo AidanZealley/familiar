@@ -94,22 +94,22 @@ export const monitorRoutes = (monitorsOf: (c: Context) => MonitorsApi) =>
 export const WEBHOOK_BODY_LIMIT = 64 * 1024
 
 /**
- * A webhook body's value: a CloudEvent's `data` (structured mode, or
- * binary mode, where the body is the data), else the JSON as sent.
+ * A webhook body's value: a CloudEvent's `data` when it's sent as one
+ * (`application/cloudevents+json`), else the JSON as sent. Undefined for
+ * a body that is neither.
  */
 function valueOf(c: Context, body: unknown): JsonValue | undefined {
   if (body === undefined) {
     return undefined
   }
-  const structured =
-    c.req.header('content-type')?.startsWith('application/cloudevents+json') ||
-    (typeof body === 'object' &&
-      body !== null &&
-      !Array.isArray(body) &&
-      typeof (body as { specversion?: unknown }).specversion === 'string')
-  return structured
+  if (
+    !c.req.header('content-type')?.startsWith('application/cloudevents+json')
+  ) {
+    return body as JsonValue
+  }
+  return typeof body === 'object' && body !== null && !Array.isArray(body)
     ? ((body as { data?: JsonValue }).data ?? null)
-    : (body as JsonValue)
+    : undefined
 }
 
 /**

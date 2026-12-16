@@ -3,7 +3,8 @@ import { expect, test } from 'vitest'
 import { createWebhookApi } from '../http/index.ts'
 import { fakeClock, testHost } from '../testing.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
-import type { NewMonitor } from './index.ts'
+import { step } from './evaluator.ts'
+import type { Monitor, NewMonitor } from './index.ts'
 
 const MINUTE = 60_000
 const start = Date.UTC(2026, 11, 16, 9)
@@ -264,4 +265,101 @@ test('one Familiar watches a signal for a person, checked in the commit that add
   const [held] = await winner.monitors.list()
   await winner.monitors.remove(held!.id)
   await loser.monitors.create(tankFull(source.id, loserRoom))
+})
+
+test('a firing monitor holds while when is unknown, even if resolved holds', () => {
+  const monitor = {
+    signals: {
+      tank: { source: 's', path: 'tank' },
+      fan: { source: 's', path: 'fan' },
+    },
+    when: { signal: 'tank', is: 'full' },
+    resolved: { signal: 'fan', is: 'off' },
+  } as unknown as Monitor
+  const state = {
+    status: 'firing' as const,
+    occurrence: { id: 'o1', firedAt: 0, values: {} },
+  }
+  const values: Record<string, string> = { fan: 'off' }
+  expect(step(monitor, state, (name) => values[name], new Set(), 1)).toEqual({
+    state,
+  })
+})
+
+test("losing a webhook source removes the Familiar's monitors on it, and restoring it brings none back", async () => {
+  const host = await testHost()
+  const workspace = host.workspace()
+  const ada = host.familiar()
+  const nova = await workspace.familiars.create({ name: 'Nova' })
+  const source = await workspace.monitors.sources.add({
+    name: 'Home',
+    familiars: [ada.id, nova.id],
+  })
+  const now = (familiar: FamiliarId) =>
+    workspace.rooms.dm(familiar, 'aidan').then((room) => ({
+      ...tankFull(source.id, room),
+      for: undefined,
+    }))
+
+  await ada.monitors.create(await now(ada.id))
+  await workspace.monitors.sources.grant(source.id, [nova.id])
+  expect(await ada.monitors.list()).toEqual([])
+  await nova.monitors.create(await now(nova.id))
+  await workspace.monitors.sources.grant(source.id, [ada.id, nova.id])
+  expect(await ada.monitors.list()).toEqual([])
+
+  await workspace.monitors.push(source.token, { tank: 'full' })
+  const [watching] = await nova.monitors.list()
+  expect(watching?.state).toMatchObject({ status: 'firing' })
+  await workspace.monitors.push(source.token, { tank: 'full', fan: 'on' })
+  expect((await nova.monitors.list())[0]?.state).toEqual(watching?.state)
+})
+
+test("a Familiar's monitor reads a polled tool only through its own access", async () => {
+  const clock = fakeClock(start)
+  const { printer: status, transport } = printer()
+  const host = await testHost({
+    now: clock.now,
+    setTimer: clock.setTimer,
+    mcpStdio: transport,
+  })
+  const workspace = host.workspace()
+  await workspace.mcp.add({
+    name: 'printer',
+    transport: { type: 'stdio', command: 'printer', args: [] },
+  })
+  await expect
+    .poll(async () => {
+      const [connection] = await workspace.connections.list()
+      return connection?.kind === 'mcp' && connection.status.type
+    })
+    .toBe('connected')
+  const ada = host.familiar()
+  const nova = await workspace.familiars.create({ name: 'Nova' })
+  const failed = async (familiar: FamiliarId, person: string) => ({
+    room: await workspace.rooms.dm(familiar, person),
+    people: [person],
+    signals: {
+      state: { tool: 'mcp__printer__printer_status', args: {}, path: 'state' },
+    },
+    when: { signal: 'state', is: 'error' },
+    notice: { title: 'Print failed', text: 'The print stopped.' },
+    proactivity: 'notify' as const,
+  })
+  for (const familiar of [ada, nova]) {
+    await familiar.setCapabilities({ mcp: ['printer'] })
+  }
+  await ada.monitors.create(await failed(ada.id, 'aidan'))
+  await nova.monitors.create(await failed(nova.id, 'sam'))
+  await ada.setCapabilities({ mcp: [] })
+
+  // A minute per look, so each poller reads whenever its timer is armed.
+  status.state = 'error'
+  await expect
+    .poll(async () => {
+      clock.advanceTo(clock.now() + MINUTE)
+      return (await nova.monitors.list())[0]?.state?.status
+    })
+    .toBe('firing')
+  expect((await ada.monitors.list())[0]?.state).toBeUndefined()
 })

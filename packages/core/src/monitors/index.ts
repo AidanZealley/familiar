@@ -16,6 +16,7 @@ import {
   monitorProblem,
   Monitors,
   removeMonitor,
+  removeReaders,
   type Monitor,
   type MonitorState,
   type NewMonitor,
@@ -134,17 +135,10 @@ export function createMonitors(
   })
   void harness.closed.then(() => evaluator.stop())
 
-  /** Changes the sources, then has the evaluator watch them as they are. */
-  const changeSources = async <T>(
+  /** Changes the sources through the evaluator, their copy's one writer. */
+  const changeSources = <T>(
     change: (state: SourcesState, tx: Tx) => T | Promise<T>,
-  ) => {
-    const result = await harness.commit(
-      async (tx) => change(await tx.doc(Sources), tx),
-      context,
-    )
-    await evaluator.reconcile()
-    return result
-  }
+  ) => evaluator.change(async (tx) => change(await tx.doc(Sources), tx))
 
   const checkFamiliars = async (tx: Tx, familiars: FamiliarId[]) => {
     const registry = (await tx.doc(Familiars)).familiars
@@ -175,17 +169,23 @@ export function createMonitors(
           await checkFamiliars(tx, familiars)
           return addSource(state, name, familiars, now())
         }),
+      // Losing a source removes the monitors that read it.
       remove: (id) =>
         changeSources(async (state, tx) => {
-          sourceOf(state, id)
+          const { familiars } = sourceOf(state, id)
           delete state.sources[id]
           await tx.retireDoc(PushedValues, id)
+          await removeReaders(tx, id, familiars, now())
         }),
       grant: (id, familiars) =>
         changeSources(async (state, tx) => {
           const source = sourceOf(state, id)
           await checkFamiliars(tx, familiars)
+          const lost = source.familiars.filter(
+            (familiar) => !familiars.includes(familiar),
+          )
           source.familiars = [...new Set(familiars)]
+          await removeReaders(tx, id, lost, now())
         }),
     },
     health: evaluator.health,
@@ -256,9 +256,12 @@ export function createMonitors(
   return {
     api,
     /** Starts the evaluator from what's stored: a reconcile, not a replay. */
-    start: () => evaluator.reconcile(),
-    /** Has the evaluator re-read monitors, as after removing a Familiar. */
-    reconcile: () => evaluator.reconcile(),
+    start: () => evaluator.start(),
+    /**
+     * Commits `commit` through the evaluator, as every change to what it
+     * watches must be, such as removing a Familiar.
+     */
+    change: evaluator.change,
     /** `familiar`'s monitors. */
     open: async (familiar: FamiliarId): Promise<MonitorsApi> => {
       // Others' creates read it in their one-per-signal check.
@@ -286,11 +289,9 @@ export function createMonitors(
           }
           await checkActions(familiar, monitor)
           const polled = await readPolled(familiar, monitor)
-          const added = await harness.commit(
-            (tx) => addMonitor(tx, familiar, monitor, now()),
-            context,
+          const added = await evaluator.change((tx) =>
+            addMonitor(tx, familiar, monitor, now()),
           )
-          await evaluator.reconcile()
           const valueOf = (name: string) => {
             const ref = added.signals[name]!
             return 'tool' in ref
@@ -312,16 +313,9 @@ export function createMonitors(
           }
         },
         remove: async (id) => {
-          await harness.commit(
-            async (tx) =>
-              removeMonitor(
-                await familiarDoc(tx, Monitors, familiar),
-                id,
-                now(),
-              ),
-            context,
+          await evaluator.change(async (tx) =>
+            removeMonitor(await familiarDoc(tx, Monitors, familiar), id, now()),
           )
-          await evaluator.reconcile()
         },
       }
     },

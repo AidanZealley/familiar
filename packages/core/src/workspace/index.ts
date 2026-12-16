@@ -830,9 +830,8 @@ export async function openWorkspace(
         },
         update,
         remove: async (id) => {
-          await removeFamiliar(harness, id, context)
+          await removeFamiliar(harness, id, context, monitors.change)
           opened.delete(id)
-          await monitors.reconcile()
           pluginUsersChanged()
           // Last: if it fails, the Familiar is still removed, and the next
           // open deletes its logins.

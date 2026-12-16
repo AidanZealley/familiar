@@ -17,13 +17,7 @@ import {
   usesChanged,
   type Condition,
 } from './conditions.ts'
-import {
-  granted,
-  signalKey,
-  Sources,
-  type SignalRef,
-  type SourcesState,
-} from './sources.ts'
+import { granted, signalKey, Sources, type SignalRef } from './sources.ts'
 
 /** How proactively the person is told: delivery only, never the notice's look. */
 export const PROACTIVITY = ['quiet', 'notify', 'follow-up'] as const
@@ -235,21 +229,14 @@ export function monitorProblem(monitor: NewMonitor): string | undefined {
 }
 
 /**
- * The keys of the signals `monitor` fires on that its Familiar still has:
- * what it holds for its people. A webhook source the Familiar lost frees
- * its signals for another.
+ * The keys of the signals `monitor` fires on: what it holds for its
+ * people. Losing a webhook source removes the monitors that read it
+ * (`removeReaders`), which frees them for another Familiar.
  */
-export const heldSignals = (
-  monitor: Monitor,
-  sources: Readonly<SourcesState>,
-) =>
-  [...new Set(signalsIn(monitor.when))]
-    .map((name) => monitor.signals[name]!)
-    .filter(
-      (ref) =>
-        !('source' in ref) || granted(sources, ref.source, monitor.familiar),
-    )
-    .map(signalKey)
+export const heldSignals = (monitor: Monitor) =>
+  [...new Set(signalsIn(monitor.when))].map((name) =>
+    signalKey(monitor.signals[name]!),
+  )
 
 /**
  * Adds a monitor for `familiar`, or throws a MonitorError saying why not:
@@ -298,7 +285,7 @@ export async function addMonitor(
     created: now,
   }
 
-  const held = new Set(heldSignals(added, sources))
+  const held = new Set(heldSignals(added))
   const { familiars } = await tx.doc(Familiars)
   for (const [id, other] of Object.entries(familiars)) {
     if (Number(id) === familiar) {
@@ -308,7 +295,7 @@ export async function addMonitor(
     const clash = Object.values(theirs.monitors).find(
       (monitor) =>
         monitor.people.some((person) => added.people.includes(person)) &&
-        heldSignals(monitor, sources).some((key) => held.has(key)),
+        heldSignals(monitor).some((key) => held.has(key)),
     )
     if (clash) {
       throw new MonitorError(
@@ -339,6 +326,35 @@ export function removeMonitor(state: MonitorsState, id: string, now: number) {
       removed: now,
     },
   ].slice(-MONITOR_LIMITS.removed)
+}
+
+/**
+ * Removes, with a record each, the monitors of `familiars` that read the
+ * webhook source `source`: what losing a source means, in the commit that
+ * loses it, so granting it again brings nothing back.
+ */
+export async function removeReaders(
+  tx: Tx,
+  source: string,
+  familiars: readonly FamiliarId[],
+  now: number,
+) {
+  const registry = (await tx.doc(Familiars)).familiars
+  for (const familiar of familiars) {
+    if (!registry[familiar]) {
+      continue
+    }
+    const state = await familiarDoc(tx, Monitors, familiar)
+    for (const monitor of Object.values(state.monitors)) {
+      if (
+        Object.values(monitor.signals).some(
+          (ref) => 'source' in ref && ref.source === source,
+        )
+      ) {
+        removeMonitor(state, monitor.id, now)
+      }
+    }
+  }
 }
 
 /** One firing of a monitor, from fire to resolve. */

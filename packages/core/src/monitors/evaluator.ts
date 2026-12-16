@@ -21,11 +21,9 @@ import {
   type Occurrence,
 } from './monitors.ts'
 import {
-  granted,
   PushedValues,
-  signalKey,
-  sourceKey,
   Sources,
+  valueKey,
   type SignalRef,
   type SourcesState,
 } from './sources.ts'
@@ -105,10 +103,14 @@ export function step(
     }
     return now >= state.since + (monitor.for ?? 0) ? fire() : { state }
   }
-  // Without `resolved`, it resolves once `when` is known not to hold.
+  // Firing holds while `when` is unknown, whatever `resolved` reads.
+  const holds = when()
+  if (holds === undefined) {
+    return { state }
+  }
   const resolved = monitor.resolved
     ? evaluate(monitor.resolved, valueOf, changed)
-    : when() === false
+    : !holds
   return resolved === true ? { state: undefined } : { state }
 }
 
@@ -134,30 +136,32 @@ export type EvaluatorOptions = {
   report: (error: unknown) => void
 }
 
-/** What a poller reads, and through which Familiars, any that can. */
-type Poll = { tool: string; args: JsonObject; familiars: FamiliarId[] }
+/** What a poller reads, through its one Familiar's access. */
+type Poll = { familiar: FamiliarId; tool: string; args: JsonObject }
 
 /**
- * The one evaluator of a workspace: an actor with a serial mailbox. It
- * alone holds the latest value of each source, runs `for` windows and
- * pollers, and writes monitors' states and pushed values. Each message
- * changes values or what is watched, then evaluates every monitor and
- * commits the transitions in one commit. Restart is a reconcile, not a
- * replay: stored states and values, then polled ones as they're read.
+ * The one evaluator of a workspace: an actor with a serial mailbox. It is
+ * the only writer of what it holds a copy of: configuration changes
+ * (monitors, sources, a Familiar's removal) commit through `change`, and
+ * it writes monitors' states and pushed values itself. Each message
+ * changes values or what is watched, evaluates every monitor, commits the
+ * transitions in one commit, and only then publishes the new values and
+ * states. Restart is a reconcile, not a replay: stored states and values,
+ * then polled ones as they're read.
  */
 export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   const context = BACKGROUND_CONTEXT
   const { now } = options
 
-  // Read from storage by `reconcile`, so always what it last committed.
+  // What storage held when this mailbox last read or wrote it.
   let monitors: Monitor[] = []
   let sources: SourcesState = { sources: {} }
   let states: Record<string, MonitorState> = {}
-  /** The latest value of each source in use, by source key; absent is unknown. */
-  const values = new Map<string, JsonValue>()
+  /** The latest value of each source in use, by value key; absent is unknown. */
+  let values = new Map<string, JsonValue>()
   const health = new Map<string, SourceHealth>()
-  /** Running pollers by source key, with what they read now. */
-  const pollers = new Map<string, Poll & { stop(): void }>()
+  /** Running pollers by value key. */
+  const pollers = new Map<string, { stop(): void }>()
   let cancelTimer: (() => void) | undefined
   let loaded = false
   let stopped = false
@@ -191,44 +195,28 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     }
   }
 
-  /** A monitor's signal now: undefined while unknown, or no longer its Familiar's. */
-  const valueOf = (monitor: Monitor, ref: SignalRef) =>
-    'source' in ref && !granted(sources, ref.source, monitor.familiar)
-      ? undefined
-      : pick(values.get(sourceKey(ref)), ref.path)
+  /** A monitor's signal in `held`: undefined while unknown. */
+  const valueIn = (
+    held: ReadonlyMap<string, JsonValue>,
+    monitor: Monitor,
+    ref: SignalRef,
+  ) => pick(held.get(valueKey(monitor.familiar, ref)), ref.path)
 
   /**
-   * Sets sources' values, then evaluates every monitor and commits what
-   * moved, with `also` in the same commit.
+   * Evaluates every monitor against the values with `changes` applied, and
+   * commits what moved, with `also` in the same commit. Values and states
+   * are published only once that commit succeeds.
    */
   const evaluateAll = async (
     changes: Map<string, JsonValue | undefined>,
     also?: (tx: Tx) => Promise<void>,
   ) => {
-    // A change is from one known value to another.
-    const changedKeys = new Set<string>()
-    for (const monitor of monitors) {
-      for (const ref of Object.values(monitor.signals)) {
-        const key = sourceKey(ref)
-        if (!changes.has(key)) {
-          continue
-        }
-        const before = pick(values.get(key), ref.path)
-        const after = pick(changes.get(key), ref.path)
-        if (
-          before !== undefined &&
-          after !== undefined &&
-          canonical(before) !== canonical(after)
-        ) {
-          changedKeys.add(signalKey(ref))
-        }
-      }
-    }
+    const nextValues = new Map(values)
     for (const [key, value] of changes) {
       if (value === undefined) {
-        values.delete(key)
+        nextValues.delete(key)
       } else {
-        values.set(key, value)
+        nextValues.set(key, value)
       }
     }
 
@@ -236,10 +224,20 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     const next: Record<string, MonitorState> = {}
     const fired: [Monitor, Occurrence][] = []
     for (const monitor of monitors) {
-      const read = (name: string) => valueOf(monitor, monitor.signals[name]!)
+      const read = (name: string) =>
+        valueIn(nextValues, monitor, monitor.signals[name]!)
+      // A change is from one known value to another.
       const changed = new Set(
         Object.entries(monitor.signals)
-          .filter(([, ref]) => changedKeys.has(signalKey(ref)))
+          .filter(([, ref]) => {
+            const before = valueIn(values, monitor, ref)
+            const after = valueIn(nextValues, monitor, ref)
+            return (
+              before !== undefined &&
+              after !== undefined &&
+              canonical(before) !== canonical(after)
+            )
+          })
           .map(([name]) => name),
       )
       let state: MonitorState | undefined = states[monitor.id]
@@ -268,17 +266,20 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
         }
         await also?.(tx)
       }, context)
-      states = next
     }
-    armTimer()
+    values = nextValues
+    states = next
+    armTimer(time)
     reconcilePollers()
   }
 
-  /** One timer, for the earliest `for` window still to end. */
-  const armTimer = () => {
+  /**
+   * One timer, for the earliest `for` window still open at `time`, the
+   * evaluation's: one that ended since then runs at once.
+   */
+  const armTimer = (time: number) => {
     cancelTimer?.()
     cancelTimer = undefined
-    const time = now()
     const ends = monitors.flatMap((monitor) => {
       const state = states[monitor.id]
       const end =
@@ -288,49 +289,25 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     if (ends.length > 0 && !stopped) {
       cancelTimer = options.setTimer(
         () => void send(() => evaluateAll(new Map())).catch(() => {}),
-        Math.min(...ends) - time,
+        Math.max(0, Math.min(...ends) - now()),
         { background: false },
       )
     }
   }
 
-  /** Reads `poll` through the first of its Familiars that can. */
-  const readPoll = async (poll: Poll): Promise<ToolRead> => {
-    let result: ToolRead = { outcome: 'unavailable' }
-    for (const familiar of poll.familiars) {
-      result = await options.read({
-        familiar,
-        tool: poll.tool,
-        args: poll.args,
-      })
-      if (result.outcome !== 'unavailable') {
-        break
-      }
-    }
-    return result
-  }
-
   const startPoller = (key: string, poll: Poll) => {
     let cancel: (() => void) | undefined
     let running = true
-    const poller = {
-      ...poll,
-      stop: () => {
-        running = false
-        cancel?.()
-      },
-    }
     const tick = async () => {
-      const result = await readPoll(poller).catch(
-        (error: unknown): ToolRead => ({
+      const result = await options
+        .read(poll)
+        .catch((error: unknown): ToolRead => ({
           outcome: 'failed',
           ...(error instanceof Error && { message: error.message }),
-        }),
-      )
-      // Lands only while a poller for this source still runs: a source no
-      // longer watched has no value to set.
+        }))
       await send(async () => {
-        if (!pollers.has(key)) {
+        // Stopped, its source is no longer watched: no value to set.
+        if (!running) {
           return
         }
         if (result.outcome === 'read') {
@@ -341,7 +318,7 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
             'failing',
             result.outcome === 'failed'
               ? result.message
-              : "The tool is not one of its Familiars' read-only tools now.",
+              : "The tool is not one of the Familiar's read-only tools now.",
           )
         }
         await evaluateAll(
@@ -359,31 +336,31 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
         })
       }
     }
-    pollers.set(key, poller)
+    pollers.set(key, {
+      stop: () => {
+        running = false
+        cancel?.()
+      },
+    })
     setHealth(key, 'waiting')
     void tick()
   }
 
   /**
-   * Pollers are derived: one per polled source any monitor reads, read
-   * through any of those monitors' Familiars. Ten monitors on one sensor
-   * make one call.
+   * Pollers are derived: one per Familiar and polled source its monitors
+   * read, through its own access. Ten of its monitors on one sensor make
+   * one call.
    */
   const reconcilePollers = () => {
     const wanted = new Map<string, Poll>()
     for (const monitor of monitors) {
       for (const ref of Object.values(monitor.signals)) {
         if ('tool' in ref) {
-          const key = sourceKey(ref)
-          const poll = wanted.get(key) ?? {
+          wanted.set(valueKey(monitor.familiar, ref), {
+            familiar: monitor.familiar,
             tool: ref.tool,
             args: ref.args,
-            familiars: [],
-          }
-          if (!poll.familiars.includes(monitor.familiar)) {
-            poll.familiars.push(monitor.familiar)
-          }
-          wanted.set(key, poll)
+          })
         }
       }
     }
@@ -396,10 +373,7 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
       }
     }
     for (const [key, poll] of wanted) {
-      const running = pollers.get(key)
-      if (running) {
-        running.familiars = poll.familiars
-      } else if (!stopped) {
+      if (!pollers.has(key) && !stopped) {
         startPoller(key, poll)
       }
     }
@@ -442,7 +416,7 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
       if (!health.has(key)) {
         const stored = await harness.snapshot(PushedValues, id, context)
         if (stored?.value !== undefined) {
-          values.set(key, stored.value)
+          changes.set(key, stored.value)
         }
         health.set(key, { status: 'waiting', since: now() })
       }
@@ -451,8 +425,19 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   }
 
   return {
-    /** Re-reads what's watched: call after changing monitors or sources. */
-    reconcile: () => send(reconcile),
+    /** Reads what's stored and evaluates: on open. */
+    start: () => send(reconcile),
+    /**
+     * Commits a change to what's watched (monitors, sources, a Familiar's
+     * removal) and reconciles, in one turn of the mailbox, so nothing is
+     * ever evaluated against the configuration before it.
+     */
+    change: <T>(commit: (tx: Tx) => Promise<T>) =>
+      send(async () => {
+        const result = await harness.commit(commit, context)
+        await reconcile()
+        return result
+      }),
     /**
      * A webhook source's new value, stored if it changed and evaluated, in
      * one commit. Resolves once both are done.
@@ -468,17 +453,15 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
           return
         }
         await evaluateAll(new Map([[key, value]]), async (tx) => {
-          // Removed meanwhile, its value is retired with it.
-          if ((await tx.doc(Sources)).sources[id]) {
-            const stored = await tx.doc(PushedValues, id, null)
-            stored.value = value
-            stored.at = now()
-          }
+          const stored = await tx.doc(PushedValues, id, null)
+          stored.value = value
+          stored.at = now()
         })
       }),
     /** A signal's current value as the evaluator holds it, for a dry run. */
-    valueOf: (monitor: Monitor, ref: SignalRef) => valueOf(monitor, ref),
-    /** Each source's health, by source key. */
+    valueOf: (monitor: Monitor, ref: SignalRef) =>
+      valueIn(values, monitor, ref),
+    /** Each source's health, by value key. */
     health: () => Object.fromEntries(health),
     /** Monitors' states as last committed. */
     states: () => states,

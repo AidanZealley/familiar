@@ -57,9 +57,9 @@ export type SignalRef =
   | { tool: string; args: JsonObject; path: string }
 
 /**
- * A source's key: everything that changes what it answers. MCP
- * connections answer the same for every Familiar, so none is in it, and
- * monitors polling the same tool and arguments share one poller.
+ * A source's key: what it answers, whoever reads it. "One Familiar per
+ * signal per person" is checked by it, so a polled tool's key names no
+ * Familiar.
  */
 export const sourceKey = (ref: SignalRef) =>
   'source' in ref
@@ -68,6 +68,16 @@ export const sourceKey = (ref: SignalRef) =>
 
 /** A signal's key, by which "one Familiar per signal per person" is checked. */
 export const signalKey = (ref: SignalRef) => `${sourceKey(ref)} ${ref.path}`
+
+/**
+ * Where `familiar`'s value of `ref` is kept: a polled tool is read through
+ * each Familiar's own access, so one Familiar's monitors never see a value
+ * another read, and its monitors on one tool share one poller.
+ */
+export const valueKey = (familiar: FamiliarId, ref: SignalRef) =>
+  'source' in ref
+    ? `webhook ${ref.source}`
+    : `poll ${familiar} ${ref.tool} ${canonical(ref.args)}`
 
 /** The longest name a source may have. */
 export const SOURCE_NAME_LENGTH = 80
