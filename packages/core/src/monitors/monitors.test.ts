@@ -1,9 +1,13 @@
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import { createRegistry, Harness } from '@earendil-works/pi-durable'
 import { InMemoryTransport, Server } from '@modelcontextprotocol/server'
 import { expect, test } from 'vitest'
 import { createWebhookApi } from '../http/index.ts'
 import { fakeClock, testHost } from '../testing.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
+import { harnessOptions } from '../workspace/harness.ts'
 import { step } from './evaluator.ts'
+import { addMonitor, MonitorError } from './monitors.ts'
 import type { Monitor, NewMonitor } from './index.ts'
 
 const MINUTE = 60_000
@@ -183,7 +187,7 @@ test('monitors on one polled tool share a poller, and a failed read holds their 
         state: { tool: 'mcp__printer__pause_print', args: {}, path: '' },
       },
     }),
-  ).rejects.toThrow(/can't be polled/)
+  ).rejects.toThrow(/can't be read/)
   await expect(
     familiar.monitors.create({
       ...failed('aidan'),
@@ -315,7 +319,7 @@ test("losing a webhook source removes the Familiar's monitors on it, and restori
   expect((await nova.monitors.list())[0]?.state).toEqual(watching?.state)
 })
 
-test("a Familiar's monitor reads a polled tool only through its own access", async () => {
+test("a Familiar's monitor reads a polled tool only through its own access, and goes with it", async () => {
   const clock = fakeClock(start)
   const { printer: status, transport } = printer()
   const host = await testHost({
@@ -351,7 +355,9 @@ test("a Familiar's monitor reads a polled tool only through its own access", asy
   }
   await ada.monitors.create(await failed(ada.id, 'aidan'))
   await nova.monitors.create(await failed(nova.id, 'sam'))
+  // Losing the connection removes its monitor, as losing a source does.
   await ada.setCapabilities({ mcp: [] })
+  expect(await ada.monitors.list()).toEqual([])
 
   // A minute per look, so each poller reads whenever its timer is armed.
   status.state = 'error'
@@ -361,5 +367,56 @@ test("a Familiar's monitor reads a polled tool only through its own access", asy
       return (await nova.monitors.list())[0]?.state?.status
     })
     .toBe('firing')
-  expect((await ada.monitors.list())[0]?.state).toBeUndefined()
+  // And removing the connection removes everyone's.
+  await workspace.mcp.remove('printer')
+  expect(await nova.monitors.list()).toEqual([])
+})
+
+test("a monitor can't poll a tool from a connection its Familiar doesn't use, checked in the commit that adds it", async () => {
+  const host = await testHost()
+  const { id } = host.familiar()
+  const room = host.dm().id
+  await host.dismiss()
+  const harness = await Harness.open(
+    host.storage,
+    harnessOptions(
+      {
+        models: host.models,
+        chatModel: { provider: 'faux', modelId: 'faux-1' },
+        modelChoices: [],
+      },
+      createRegistry(),
+      64_000,
+    ),
+    BACKGROUND_CONTEXT,
+  )
+  const polling = (uses: boolean) =>
+    harness.commit(
+      (tx) =>
+        addMonitor(
+          tx,
+          id,
+          {
+            room,
+            people: ['aidan'],
+            signals: {
+              state: { tool: 'mcp__printer__status', args: {}, path: 'state' },
+            },
+            when: { signal: 'state', is: 'error' },
+            notice: { title: 'Print failed', text: 'The print stopped.' },
+            proactivity: 'notify',
+          },
+          0,
+          async (_tx, _familiar, connection) =>
+            uses && connection === 'printer',
+        ),
+      BACKGROUND_CONTEXT,
+    )
+  try {
+    await expect(polling(false)).rejects.toThrow(MonitorError)
+    await expect(polling(false)).rejects.toThrow(/isn't from a connection/)
+    await expect(polling(true)).resolves.toMatchObject({ familiar: id })
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT)
+  }
 })

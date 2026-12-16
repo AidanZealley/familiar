@@ -48,6 +48,7 @@ import {
 } from './harness.ts'
 import { createUsage, type UsageApi } from '../usage/index.ts'
 import { createMcp } from '../mcp/manager.ts'
+import { McpServers } from '../mcp/servers.ts'
 import type { McpApi, McpStdioFactory } from '../mcp/servers.ts'
 import { createMemory, type MemoryApi } from '../memory/index.ts'
 import type { Notify } from '../notify.ts'
@@ -254,9 +255,11 @@ export type WorkspaceOptions = {
   contextBudget?: number
   /**
    * Delivers a notification: each scheduled run's reply, or its prompt if
-   * it went unanswered, and whatever plugins send. A run that stayed quiet
-   * notifies no one. Without it, schedules still run in the chat. Scheduled runs pass a `NotificationContext` with the
-   * schedule's ID and stored creator; the host chooses who sees it and how,
+   * it went unanswered, each monitor's notice unless the monitor is quiet,
+   * and whatever plugins send. A run that stayed quiet notifies no one.
+   * Without it, schedules still run in the chat and notices are still
+   * posted. Scheduled runs and notices pass a `NotificationContext` with
+   * the schedule's or monitor's ID and stored creator; the host chooses who sees it and how,
    * such as Web Push or its own notification system. Familiar never picks
    * recipients, and the creator isn't one by default.
    */
@@ -277,7 +280,8 @@ export type WorkspaceOptions = {
    * `resume()` when it fires. Called after the commit that changed the value,
    * so arm a recovery wakeup before opening and before each call that can
    * start work. Must not block. Without it, an in-process timer resumes
-   * sleeping work, as in the daemon.
+   * sleeping work, as in the daemon. With it, Familiars can't create
+   * monitors, whose evaluator needs a process that stays up.
    */
   onWake?: (wake: Wake) => void
   /**
@@ -565,6 +569,21 @@ export async function openWorkspace(
     await toolRuns.recover()
     const monitors = createMonitors(harness, {
       tools: toolRuns,
+      images,
+      post: rooms.postNotice,
+      notify: options.notify,
+      // A host that can be evicted can't keep an evaluator running.
+      live: !options.onWake,
+      // Read in the commit that adds a monitor, which every removal of a
+      // connection, or a Familiar's use of one, also commits through.
+      uses: async (tx, familiar, connection) =>
+        (await tx.doc(McpServers)).servers.some(
+          ({ name }) => name === connection,
+        ) &&
+        capabilitiesOf(
+          await tx.doc(AgentDoc, familiar),
+          available(),
+        ).mcp.includes(connection),
       now: options.now ?? Date.now,
       ...(options.setTimer && { setTimer: options.setTimer }),
       report: (error) =>
@@ -598,6 +617,7 @@ export async function openWorkspace(
         boundToolImages(options.images),
         ...memory.extensions,
         schedules.extension,
+        monitors.extension,
         rooms.extension,
         questions.extension,
         createCodemodeExtension({
@@ -620,6 +640,17 @@ export async function openWorkspace(
       stdio: options.mcpStdio,
       secrets: options.secrets,
       questions,
+      // Losing a connection removes the monitors that read its tools.
+      commitRemoval: (name, remove) =>
+        monitors.change(async (tx) => {
+          const everyone = Object.keys((await tx.doc(Familiars)).familiars)
+          await monitors.removeReaders(
+            tx,
+            { connection: name },
+            everyone.map(Number) as FamiliarId[],
+          )
+          await remove(tx)
+        }),
     })
     registry.install(mcp.extension)
 
@@ -708,10 +739,19 @@ export async function openWorkspace(
             available(),
           ),
         setCapabilities: async (change) => {
-          await harness.commit(
-            (tx) => setCapabilities(tx, id, available(), change),
-            context,
-          )
+          // A connection it no longer uses takes its monitors on it along.
+          await monitors.change(async (tx) => {
+            const mcpOf = async () =>
+              capabilitiesOf(await tx.doc(AgentDoc, id), available()).mcp
+            const before = await mcpOf()
+            await setCapabilities(tx, id, available(), change)
+            const after = new Set(await mcpOf())
+            for (const connection of before.filter(
+              (name) => !after.has(name),
+            )) {
+              await monitors.removeReaders(tx, { connection }, [id])
+            }
+          })
           pluginUsersChanged()
         },
       }

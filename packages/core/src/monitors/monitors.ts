@@ -5,6 +5,7 @@ import {
   type Tx,
 } from '@earendil-works/pi-durable'
 import type { Author } from '../conversation/message.ts'
+import { mcpServerOfTool, mcpToolName } from '../mcp/connection.ts'
 import { membersOf, Rooms, type RoomId } from '../rooms/rooms.ts'
 import {
   familiarDoc,
@@ -34,7 +35,19 @@ export const TAGS = [
 export type Tag = (typeof TAGS)[number]
 
 /** A pre-filled call of one of the Familiar's tools, fixed when written. */
-export type MonitorAction = { label: string; tool: string; args: JsonObject }
+export type MonitorAction = {
+  label: string
+  /** What the button says once it ran, such as "Paused". */
+  done?: string
+  tool: string
+  args: JsonObject
+  /**
+   * Its tool said it was destructive (`destructiveHint`) when the monitor
+   * was written, so its button takes a second tap. Set by `create`, never
+   * by whoever writes the monitor.
+   */
+  destructive?: true
+}
 
 /**
  * What a Familiar keeps an eye on for people: a condition over signals,
@@ -62,6 +75,11 @@ export type Monitor = {
   context: string[]
   notice: { title: string; text: string }
   actions: MonitorAction[]
+  /**
+   * A read-only tool whose result's first image each notice shows, taken
+   * as it's delivered, such as a webcam's snapshot.
+   */
+  picture?: { tool: string; args: JsonObject }
   proactivity: Proactivity
   tags: Tag[]
   created: number
@@ -136,6 +154,11 @@ function refProblem(name: string, ref: unknown) {
   if (ref.path.length > MONITOR_LIMITS.path) {
     return `Keep signal ${name}'s path to ${MONITOR_LIMITS.path} characters.`
   }
+  // A list's order changes as things are added, so a position can come to
+  // mean another thing without anyone noticing.
+  if (ref.path.split('.').some((part) => /^\d+$/.test(part))) {
+    return `Signal ${name}'s path picks a place in a list, which can come to mean something else. Read the one thing directly instead, such as with a tool that takes its ID.`
+  }
   const webhook = typeof ref.source === 'string' && !('tool' in ref)
   const polled =
     typeof ref.tool === 'string' && isObject(ref.args) && !('source' in ref)
@@ -204,11 +227,22 @@ export function monitorProblem(monitor: NewMonitor): string | undefined {
       (action) =>
         !isObject(action) ||
         !text(action.label, MONITOR_LIMITS.label) ||
+        (action.done !== undefined &&
+          !text(action.done, MONITOR_LIMITS.label)) ||
         typeof action.tool !== 'string' ||
         !isObject(action.args),
     )
   ) {
-    return `Give at most ${MONITOR_LIMITS.actions} actions, each { label, tool, args }.`
+    return `Give at most ${MONITOR_LIMITS.actions} actions, each { label, done?, tool, args }, labels of at most ${MONITOR_LIMITS.label} characters.`
+  }
+  const { picture } = monitor
+  if (
+    picture !== undefined &&
+    (!isObject(picture) ||
+      typeof picture.tool !== 'string' ||
+      !isObject(picture.args))
+  ) {
+    return 'A picture is { tool, args }: a read-only tool that returns an image.'
   }
   if (!PROACTIVITY.includes(monitor.proactivity)) {
     return `proactivity is one of ${PROACTIVITY.join(', ')}.`
@@ -238,17 +272,27 @@ export const heldSignals = (monitor: Monitor) =>
     signalKey(monitor.signals[name]!),
   )
 
+/** Whether `familiar` uses the MCP connection `connection` as of `tx`. */
+export type Uses = (
+  tx: Tx,
+  familiar: FamiliarId,
+  connection: string,
+) => Promise<boolean>
+
 /**
  * Adds a monitor for `familiar`, or throws a MonitorError saying why not:
- * its room, its webhook sources and the one-Familiar-per-signal-per-person
- * rule are checked here, in the same commit, which pi-durable runs alone,
- * so two Familiars can't claim a signal at once.
+ * its room, its webhook sources, the connections its tools come from and
+ * the one-Familiar-per-signal-per-person rule are checked here, in the same
+ * commit, which pi-durable runs alone, so two Familiars can't claim a
+ * signal at once and no source or connection is lost between the check
+ * and the write. Every fact about its tools is settled here.
  */
 export async function addMonitor(
   tx: Tx,
   familiar: FamiliarId,
   monitor: NewMonitor,
   now: number,
+  uses: Uses,
 ): Promise<Monitor> {
   const record = (await tx.doc(Rooms)).rooms[monitor.room]
   if (!record || !membersOf(record).includes(familiar)) {
@@ -258,6 +302,22 @@ export async function addMonitor(
   for (const ref of Object.values(monitor.signals)) {
     if ('source' in ref && !granted(sources, ref.source, familiar)) {
       throw new MonitorError(`No source ${ref.source} this Familiar can read.`)
+    }
+  }
+  // The reverse of what `removeReaders` checks, so what it would remove
+  // can't be added.
+  const tools = [
+    ...Object.values(monitor.signals).flatMap((ref) =>
+      'tool' in ref ? [ref.tool] : [],
+    ),
+    ...(monitor.picture ? [monitor.picture.tool] : []),
+  ]
+  for (const tool of tools) {
+    const connection = mcpServerOfTool(tool)
+    if (!connection || !(await uses(tx, familiar, connection))) {
+      throw new MonitorError(
+        `${tool} isn't from a connection this Familiar uses.`,
+      )
     }
   }
   const own = await familiarDoc(tx, Monitors, familiar)
@@ -279,7 +339,16 @@ export async function addMonitor(
     ...(monitor.resolved && { resolved: monitor.resolved }),
     context: monitor.context ?? [],
     notice: { title: monitor.notice.title.trim(), text: monitor.notice.text },
-    actions: monitor.actions ?? [],
+    actions: (monitor.actions ?? []).map(
+      ({ label, done, tool, args, destructive }) => ({
+        label: label.trim(),
+        ...(done !== undefined && { done: done.trim() }),
+        tool,
+        args,
+        ...(destructive && { destructive }),
+      }),
+    ),
+    ...(monitor.picture && { picture: monitor.picture }),
     proactivity: monitor.proactivity,
     tags: [...new Set(monitor.tags ?? [])],
     created: now,
@@ -328,14 +397,31 @@ export function removeMonitor(state: MonitorsState, id: string, now: number) {
   ].slice(-MONITOR_LIMITS.removed)
 }
 
+/** What a monitor can lose access to: a webhook source, or a connection. */
+export type Reads = { source: string } | { connection: string }
+
+/** Whether `monitor` reads through `reads`: its signals or its picture. */
+const readsThrough = (monitor: Monitor, reads: Reads) => {
+  if ('source' in reads) {
+    return Object.values(monitor.signals).some(
+      (ref) => 'source' in ref && ref.source === reads.source,
+    )
+  }
+  const prefix = mcpToolName(reads.connection, '')
+  return [
+    ...Object.values(monitor.signals),
+    ...(monitor.picture ? [monitor.picture] : []),
+  ].some((ref) => 'tool' in ref && ref.tool.startsWith(prefix))
+}
+
 /**
- * Removes, with a record each, the monitors of `familiars` that read the
- * webhook source `source`: what losing a source means, in the commit that
- * loses it, so granting it again brings nothing back.
+ * Removes, with a record each, the monitors of `familiars` that read
+ * through `reads`: what losing a webhook source or a connection means, in
+ * the commit that loses it, so granting it again brings nothing back.
  */
 export async function removeReaders(
   tx: Tx,
-  source: string,
+  reads: Reads,
   familiars: readonly FamiliarId[],
   now: number,
 ) {
@@ -346,11 +432,7 @@ export async function removeReaders(
     }
     const state = await familiarDoc(tx, Monitors, familiar)
     for (const monitor of Object.values(state.monitors)) {
-      if (
-        Object.values(monitor.signals).some(
-          (ref) => 'source' in ref && ref.source === source,
-        )
-      ) {
+      if (readsThrough(monitor, reads)) {
         removeMonitor(state, monitor.id, now)
       }
     }

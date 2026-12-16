@@ -57,6 +57,15 @@ export async function createMcp(
     secrets?: SecretStore
     stdio?: McpStdioFactory
     questions?: Pick<QuestionsApi, 'ask'>
+    /**
+     * Runs the commit that removes a server, with what else losing it
+     * means, such as the monitors that read its tools. Default: a plain
+     * commit.
+     */
+    commitRemoval?: (
+      name: string,
+      remove: (tx: Tx) => Promise<void>,
+    ) => Promise<void>
   },
 ) {
   const entries = new Map<string, ReturnType<typeof openConnection>>()
@@ -125,11 +134,14 @@ export async function createMcp(
         const entry = get(name)
         await entry.close()
         await options.secrets?.delete({ kind: 'mcp', name }, 'token')
-        await harness.commit(async (tx) => {
+        const remove = async (tx: Tx) => {
           const doc = await tx.doc(McpServers)
           await removeToolSettings(tx, { kind: 'mcp', name })
           doc.servers = doc.servers.filter((server) => server.name !== name)
-        }, BACKGROUND_CONTEXT)
+        }
+        await (options.commitRemoval
+          ? options.commitRemoval(name, remove)
+          : harness.commit(remove, BACKGROUND_CONTEXT))
         entries.delete(name)
       }),
     reconnect: (name) => edit(() => reconnect(name)),

@@ -18,6 +18,7 @@ export {
 export { toRoomTranscript } from './transcript.ts'
 export type {
   NestedCall,
+  NoticeRuns,
   ToolCall,
   Transcript,
   TranscriptItem,
@@ -53,7 +54,10 @@ export type {
   DecisionOption,
   ModelOption,
   ModelSetting,
+  MonitorView,
   Note,
+  NoticeAction,
+  NoticeData,
   PageState,
   PushSubscriptionJson,
   Question,

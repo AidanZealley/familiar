@@ -6,7 +6,7 @@ import {
   type Extension,
   type RegistryReader,
 } from '@earendil-works/pi-durable'
-import { mcpExtensionName, mcpToolName } from './connection.ts'
+import { mcpExtensionName, mcpServerOfTool, mcpToolName } from './connection.ts'
 
 /**
  * Says what's there instead when the model calls an MCP tool name that isn't
@@ -25,7 +25,7 @@ export const unavailableTools = (
     hooks: [
       hook(ToolTask, {
         afterTool: async (call, result, api, context) => {
-          const server = /^mcp__([a-z][a-z0-9-]*)__/.exec(call.name)?.[1]
+          const server = mcpServerOfTool(call.name)
           if (
             !server ||
             call.parent ||

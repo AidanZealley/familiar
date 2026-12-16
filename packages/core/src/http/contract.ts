@@ -36,6 +36,9 @@ export type { ToolRead, ToolRun } from '../tool-runs/index.ts'
 export type {
   HandoffData,
   Mention,
+  NOTICE_KIND,
+  NoticeAction,
+  NoticeData,
   TOOL_RUN_KIND,
   ToolRunData,
   NoteData,
