@@ -387,7 +387,6 @@ export function roomRoutes(
           const result = await tools.read({
             ...read,
             familiar: familiar as FamiliarId,
-            room: idOf(c),
           })
           return c.json(result as ToolRead, 200)
         },

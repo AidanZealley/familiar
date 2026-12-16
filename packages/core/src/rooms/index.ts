@@ -11,6 +11,7 @@ import {
   type EntryId,
   type Harness,
   type TaskId,
+  type Tx,
   type WatchHandle,
 } from '@earendil-works/pi-durable'
 import { fileRefs, type FileId, type FileStore } from '../files/index.ts'
@@ -424,18 +425,12 @@ export function createRooms(
     }),
     postScheduled,
     /**
-     * Records a tool a person ran: shown in the room and to its Familiars
-     * on their next turn, with no turn of its own. Once per request ID.
-     * Rejects with a RoomError for a closed room, as `post`.
+     * Records a tool a person ran, in the commit `tx`: shown in the room and
+     * to its Familiars on their next turn, with no turn of its own. Once per
+     * request ID. A run that was under way is recorded in a room closed since.
      */
-    postToolRun: async (room: RoomId, data: ToolRunData) =>
-      (
-        await harness.commit(
-          (tx) =>
-            post(tx, turn, room, { kind: TOOL_RUN_KIND, data }, data.requestId),
-          context,
-        )
-      ).entry,
+    postToolRun: (tx: Tx, room: RoomId, data: ToolRunData) =>
+      post(tx, turn, room, { kind: TOOL_RUN_KIND, data }, data.requestId),
     api,
   }
 }

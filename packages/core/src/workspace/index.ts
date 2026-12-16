@@ -552,6 +552,8 @@ export async function openWorkspace(
       record: rooms.postToolRun,
       now: options.now ?? Date.now,
     })
+    // Nothing runs yet, so any run still under way was cut off by a stop.
+    await toolRuns.recover()
 
     const plugins = createPlugins({
       plugins: options.plugins ?? [],

@@ -217,7 +217,8 @@ export type ToolRunData = {
   /** The tool, by its name in Pi, such as `mcp__home__HassTurnOff`. */
   tool: string
   args: JsonObject
-  outcome: 'done' | 'failed'
+  /** `unknown`: the workspace stopped while it ran. */
+  outcome: 'done' | 'failed' | 'unknown'
   /** The tool's own text, cut short, when it failed. */
   message?: string
   /** When it finished, in ms since the epoch. */
@@ -644,9 +645,15 @@ export async function postAll(
   if (!record) {
     throw new RoomError(`No room ${room}.`)
   }
-  // A turn that was under way still files its reply, which goes no further.
+  // A turn or tool run that was under way still files its record, which
+  // goes no further.
   const closed = await closedTo(tx, record)
-  if (closed && fresh.some(({ entry }) => entry.kind !== REPLY_KIND)) {
+  if (
+    closed &&
+    fresh.some(
+      ({ entry }) => entry.kind !== REPLY_KIND && entry.kind !== TOOL_RUN_KIND,
+    )
+  ) {
     throw new RoomError(closed)
   }
   for (const { entry } of fresh) {

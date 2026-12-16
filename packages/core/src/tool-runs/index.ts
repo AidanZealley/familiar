@@ -1,13 +1,15 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
-import type {
-  Harness,
-  JsonObject,
-  RegistrySnapshot,
-  ToolExecutionResult,
+import {
+  defineDoc,
+  type Harness,
+  type JsonObject,
+  type RegistrySnapshot,
+  type ToolExecutionResult,
+  type Tx,
 } from '@earendil-works/pi-durable'
 import type { Author } from '../conversation/message.ts'
 import type { McpInvocation } from '../mcp/connection.ts'
-import type { ToolRunData } from '../rooms/log.ts'
+import { TOOL_RUN_KIND, type ToolRunData } from '../rooms/log.ts'
 import { closedTo, membersOf, Rooms, type RoomId } from '../rooms/rooms.ts'
 import type { FamiliarCapabilities } from '../workspace/capabilities.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
@@ -26,11 +28,17 @@ export { argsProblem, type ConnectionTool } from './tools.ts'
  * first, so nothing ran; run it again with `approved` once the person has
  * seen it. `unavailable`: the Familiar can't run it from here now (not in
  * the room, the tool or its connection is gone or off, or the args no
- * longer fit), so nothing ran. `message` is the tool's own text.
+ * longer fit), so nothing ran. `running`: this request's run is still under
+ * way. `unknown`: the workspace stopped while this request's run was under
+ * way, so whether it worked isn't known. `message` is the tool's own text.
+ * A request ID that already ran answers with what it came to, and never
+ * calls the tool again.
  */
 export type ToolRun =
   | { outcome: 'done' }
   | { outcome: 'failed'; message?: string }
+  | { outcome: 'unknown' }
+  | { outcome: 'running' }
   | { outcome: 'ask' }
   | { outcome: 'unavailable' }
 
@@ -38,44 +46,61 @@ export type ToolRun =
 export type ToolRead =
   | { outcome: 'read'; text: string }
   | { outcome: 'failed'; message?: string }
-  /** Not runnable here now, not read-only, or set to ask first. */
+  /** Not runnable now, not read-only, or set to ask first. */
   | { outcome: 'unavailable' }
 
-/** A tool a person runs for `familiar` in `room`. */
-export type ToolRunRequest = {
+/** A call of one of `familiar`'s tools. */
+export type ToolCallRequest = {
   familiar: FamiliarId
-  room: RoomId
   tool: string
   args: JsonObject
 }
 
+/** A tool a person runs for `familiar` in `room`. */
+export type ToolRunRequest = ToolCallRequest & {
+  room: RoomId
+  /** Who ran it, from the host, never a request body. */
+  author: Author
+  approved?: boolean
+  /** Unique per run: the tool is called once for it, however often it's sent. */
+  requestId: string
+}
+
 /**
  * Running a Familiar's connection tools with no model: a person's run from
- * a button, or a read of a read-only tool. Each runs once, now, outside Pi (no task, no
- * replay), checked against what the Familiar has at that moment.
+ * a button, or a read of a read-only tool. Each runs outside Pi (no task,
+ * no replay), checked against what the Familiar has at that moment.
  */
 export type ToolRunsApi = {
   /**
-   * Runs `tool` and records it in the room. A tool the owner wants
-   * approved answers `ask` until `approved` says the person saw this call.
+   * Runs `tool` once per request ID and records it in the room. A tool the
+   * owner wants approved answers `ask` until `approved` says the person saw
+   * this call.
    */
-  run(
-    request: ToolRunRequest & {
-      /** Who ran it, from the host, never a request body. */
-      author: Author
-      approved?: boolean
-      /** Unique per run: the room records each once. */
-      requestId: string
-    },
-  ): Promise<ToolRun>
+  run(request: ToolRunRequest): Promise<ToolRun>
   /**
-   * Runs a read-only tool (`readOnlyHint: true`, not set to ask) and
-   * returns its text. Never asks, never recorded.
+   * Runs a read-only tool (`readOnlyHint: true`, not set to ask) for
+   * `familiar` and returns its text. Never asks, never recorded.
    */
-  read(request: ToolRunRequest): Promise<ToolRead>
+  read(request: ToolCallRequest): Promise<ToolRead>
   /** `familiar`'s connection tools as it has them now. */
   list(familiar: FamiliarId): Promise<ConnectionTool[]>
 }
+
+/**
+ * Runs claimed but not yet recorded in their rooms, by request ID: written
+ * only here. A request ID is in this or its room's log, never both, and the
+ * tool is called only for the claim that put it here.
+ */
+const InFlight = defineDoc<{
+  runs: Record<string, { room: RoomId; run: ToolRunData }>
+}>({
+  kind: 'familiar.tool-runs.in-flight',
+  version: 1,
+  scope: 'session',
+  initial: () => ({ runs: {} }),
+  checkpointWhen: () => true,
+})
 
 /** Tool runs for every Familiar; every check reads the tools' owners now. */
 export function createToolRuns(
@@ -87,30 +112,38 @@ export function createToolRuns(
     invoke(
       input: McpInvocation & { server: string },
     ): Promise<ToolExecutionResult>
-    /** Records a run in its room. */
-    record(room: RoomId, data: ToolRunData): Promise<unknown>
+    /** Records a run in its room, in the commit `tx`; once per request ID. */
+    record(tx: Tx, room: RoomId, data: ToolRunData): Promise<unknown>
     now: () => number
   },
-): ToolRunsApi {
+): ToolRunsApi & {
+  /**
+   * Records every run a stopped workspace left under way as `unknown`:
+   * call once on open, before any run starts.
+   */
+  recover(): Promise<void>
+} {
   const tools = connectionToolsOf(harness, options)
 
-  /** `tool` for `familiar` in `room`, if it can run there now with `args`. */
-  const runnable = async ({ familiar, room, tool, args }: ToolRunRequest) => {
-    const here = await harness.commit(async (tx) => {
-      const record = (await tx.doc(Rooms)).rooms[room]
-      return (
-        !!record &&
-        membersOf(record).includes(familiar) &&
-        !(await closedTo(tx, record))
-      )
-    }, BACKGROUND_CONTEXT)
-    const found = here ? await tools.resolve(familiar, tool) : undefined
+  /** `tool` for `familiar`, if it can run now with `args`. */
+  const runnable = async ({ familiar, tool, args }: ToolCallRequest) => {
+    const found = await tools.resolve(familiar, tool)
     return found && !argsProblem(found, args) ? found : undefined
+  }
+
+  /** Whether `familiar` is in `room` and the room takes new entries. */
+  const inRoom = async (tx: Tx, room: RoomId, familiar: FamiliarId) => {
+    const record = (await tx.doc(Rooms)).rooms[room]
+    return (
+      !!record &&
+      membersOf(record).includes(familiar) &&
+      !(await closedTo(tx, record))
+    )
   }
 
   const invoke = (
     found: NonNullable<Awaited<ReturnType<typeof runnable>>>,
-    { familiar, tool, args }: ToolRunRequest,
+    { familiar, tool, args }: ToolCallRequest,
     callId: string,
   ) =>
     options.invoke({
@@ -122,31 +155,75 @@ export function createToolRuns(
       callId,
     })
 
+  /** Moves a claimed run into its room's log as `data`. */
+  const settle = (room: RoomId, data: ToolRunData) =>
+    harness.commit(async (tx) => {
+      const { runs } = await tx.doc(InFlight)
+      await options.record(tx, room, data)
+      delete runs[data.requestId]
+    }, BACKGROUND_CONTEXT)
+
   return {
     list: tools.list,
-    run: async ({ author, approved, requestId, ...request }) => {
-      const found = await runnable(request)
-      if (!found) {
-        return { outcome: 'unavailable' }
+    recover: async () => {
+      const runs =
+        (await harness.snapshot(InFlight, BACKGROUND_CONTEXT))?.runs ?? {}
+      for (const { room, run } of Object.values(runs)) {
+        await settle(room, { ...run, outcome: 'unknown' })
       }
-      if (found.askBeforeRunning && !approved) {
-        return { outcome: 'ask' }
+    },
+    run: async ({ author, approved, requestId, room, ...call }) => {
+      const found = await runnable(call)
+      // Claims the request ID, or finds what it already came to.
+      const claim = await harness.commit(
+        async (tx): Promise<ToolRun | { claimed: ToolRunData }> => {
+          const recorded = await tx.submissionByRequest(room, requestId)
+          const entry = recorded?.entry && (await tx.entry(recorded.entry))
+          if (entry?.kind !== undefined && entry.kind !== TOOL_RUN_KIND) {
+            // The request ID is a message's, not a run's.
+            return { outcome: 'unavailable' }
+          }
+          if (entry) {
+            const { outcome, message } = entry.data as unknown as ToolRunData
+            return { outcome, ...(message !== undefined && { message }) }
+          }
+          const { runs } = await tx.doc(InFlight)
+          if (runs[requestId]) {
+            return { outcome: 'running' }
+          }
+          if (!found || !(await inRoom(tx, room, call.familiar))) {
+            return { outcome: 'unavailable' }
+          }
+          if (found.askBeforeRunning && !approved) {
+            return { outcome: 'ask' }
+          }
+          // Settled once the tool answers; `unknown` if it never does.
+          const run: ToolRunData = {
+            ...call,
+            author,
+            outcome: 'unknown',
+            at: options.now(),
+            requestId,
+          }
+          runs[requestId] = { room, run }
+          return { claimed: run }
+        },
+        BACKGROUND_CONTEXT,
+      )
+      if (!('claimed' in claim) || !found) {
+        return claim as ToolRun
       }
       let failure: { message?: string } | undefined
       try {
-        failure = failureOf(await invoke(found, request, `person:${requestId}`))
+        failure = failureOf(await invoke(found, call, `person:${requestId}`))
       } catch (error) {
         failure = { ...(error instanceof Error && { message: error.message }) }
       }
-      await options.record(request.room, {
-        familiar: request.familiar,
-        author,
-        tool: request.tool,
-        args: request.args,
+      await settle(room, {
+        ...claim.claimed,
         outcome: failure ? 'failed' : 'done',
         ...(failure?.message !== undefined && { message: failure.message }),
         at: options.now(),
-        requestId,
       })
       return failure ? { outcome: 'failed', ...failure } : { outcome: 'done' }
     },

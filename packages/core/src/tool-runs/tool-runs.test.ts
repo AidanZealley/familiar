@@ -79,7 +79,12 @@ test("a person runs a Familiar's tools once each, asks first where the owner say
 
   const familiar = host.familiar().id
   const room = host.dm().id
-  const run = (tool: string, name: string, approved?: boolean) =>
+  const run = (
+    tool: string,
+    name: string,
+    approved?: boolean,
+    requestId: string = crypto.randomUUID(),
+  ) =>
     workspace.tools.run({
       familiar,
       room,
@@ -87,18 +92,25 @@ test("a person runs a Familiar's tools once each, asks first where the owner say
       tool: `mcp__home__${tool}`,
       args: { name },
       ...(approved && { approved }),
-      requestId: crypto.randomUUID(),
+      requestId,
     })
   const read = (tool: string) =>
     workspace.tools.read({
       familiar,
-      room,
       tool: `mcp__home__${tool}`,
       args: {},
     })
 
   expect(await run('HassTurnOff', 'Lamp')).toEqual({ outcome: 'done' })
   expect(await run('HassTurnOff', 'Porch')).toMatchObject({ outcome: 'failed' })
+  // A repeat of a request answers with what it came to, without calling
+  // the tool again.
+  expect(await run('HassTurnOff', 'Porch', false, 'tap')).toMatchObject({
+    outcome: 'failed',
+  })
+  expect(await run('HassTurnOff', 'Porch', false, 'tap')).toMatchObject({
+    outcome: 'failed',
+  })
   expect(await run('HassUnlock', 'Door')).toEqual({ outcome: 'ask' })
   expect(await run('HassUnlock', 'Door', true)).toEqual({ outcome: 'done' })
   expect(await run('HassGone', 'Lamp')).toEqual({ outcome: 'unavailable' })
@@ -109,6 +121,7 @@ test("a person runs a Familiar's tools once each, asks first where the owner say
   expect(await read('GetHistory')).toEqual({ outcome: 'unavailable' })
   expect(calls).toEqual([
     'HassTurnOff Lamp',
+    'HassTurnOff Porch',
     'HassTurnOff Porch',
     'HassUnlock Door',
     'GetLiveContext',
@@ -124,6 +137,7 @@ test("a person runs a Familiar's tools once each, asks first where the owner say
     })
   expect(recorded).toEqual([
     'mcp__home__HassTurnOff done',
+    'mcp__home__HassTurnOff failed',
     'mcp__home__HassTurnOff failed',
     'mcp__home__HassUnlock done',
   ])
