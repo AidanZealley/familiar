@@ -1,9 +1,13 @@
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import { createRegistry, Harness } from '@earendil-works/pi-durable'
 import { InMemoryTransport, Server } from '@modelcontextprotocol/server'
 import { expect, test } from 'vitest'
 import { createWebhookApi } from '../http/index.ts'
 import { fakeClock, testHost } from '../testing.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
+import { harnessOptions } from '../workspace/harness.ts'
 import { step } from './evaluator.ts'
+import { addMonitor, MonitorError } from './monitors.ts'
 import type { Monitor, NewMonitor } from './index.ts'
 
 const MINUTE = 60_000
@@ -366,4 +370,53 @@ test("a Familiar's monitor reads a polled tool only through its own access, and 
   // And removing the connection removes everyone's.
   await workspace.mcp.remove('printer')
   expect(await nova.monitors.list()).toEqual([])
+})
+
+test("a monitor can't poll a tool from a connection its Familiar doesn't use, checked in the commit that adds it", async () => {
+  const host = await testHost()
+  const { id } = host.familiar()
+  const room = host.dm().id
+  await host.dismiss()
+  const harness = await Harness.open(
+    host.storage,
+    harnessOptions(
+      {
+        models: host.models,
+        chatModel: { provider: 'faux', modelId: 'faux-1' },
+        modelChoices: [],
+      },
+      createRegistry(),
+      64_000,
+    ),
+    BACKGROUND_CONTEXT,
+  )
+  const polling = (uses: boolean) =>
+    harness.commit(
+      (tx) =>
+        addMonitor(
+          tx,
+          id,
+          {
+            room,
+            people: ['aidan'],
+            signals: {
+              state: { tool: 'mcp__printer__status', args: {}, path: 'state' },
+            },
+            when: { signal: 'state', is: 'error' },
+            notice: { title: 'Print failed', text: 'The print stopped.' },
+            proactivity: 'notify',
+          },
+          0,
+          async (_tx, _familiar, connection) =>
+            uses && connection === 'printer',
+        ),
+      BACKGROUND_CONTEXT,
+    )
+  try {
+    await expect(polling(false)).rejects.toThrow(MonitorError)
+    await expect(polling(false)).rejects.toThrow(/isn't from a connection/)
+    await expect(polling(true)).resolves.toMatchObject({ familiar: id })
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT)
+  }
 })

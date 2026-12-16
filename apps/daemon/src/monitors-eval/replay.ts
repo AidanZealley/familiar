@@ -1,6 +1,6 @@
 import { setTimeout } from 'node:timers/promises'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
-import { MemoryStorage, type SetTimer } from '@earendil-works/pi-durable'
+import { MemoryStorage } from '@earendil-works/pi-durable'
 import {
   type FamiliarId,
   type Monitor,
@@ -18,8 +18,6 @@ import type { Scenario } from './scenarios.ts'
  */
 
 const MINUTE = 60_000
-/** How often core reads a polled signal. */
-const POLL = MINUTE
 const START = new Date('2026-12-16T12:00:00').getTime()
 export const PERSON = { id: 'sam', name: 'Sam' }
 const SERVER = 'home'
@@ -48,15 +46,6 @@ export async function openHomeWorkspace(
     home.set(entity, state)
   }
   const clock = createClock(START)
-  // A poller arms its next read only once the last one has been evaluated,
-  // so counting those says when a minute's reads are done.
-  let armed = 0
-  const setTimer: SetTimer = (fire, delay, more) => {
-    if (delay === POLL && !more.background) {
-      armed++
-    }
-    return clock.setTimer(fire, delay, more)
-  }
   const storage = new MemoryStorage()
   const { workspace, familiar: familiarId } = await openDaemonWorkspace(
     {
@@ -64,7 +53,7 @@ export async function openHomeWorkspace(
       storage,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       now: clock.now,
-      setTimer,
+      setTimer: clock.setTimer,
       mcpStdio: home.transport,
     },
     'Familiar',
@@ -147,27 +136,51 @@ export async function openHomeWorkspace(
           }
         }
       }
-      await until('the first reads', () => armed >= pollers.size)
       const start = clock.now()
       const fired: number[] = []
-      let seen = await occurrences()
+      // From none, so a monitor that fires on its first read is minute 0's.
+      let seen = 0
+      /**
+       * Waits for `reads` answers from the home, then for the evaluator to
+       * take them in, then for their notices: an answered read reaches
+       * the evaluator's mailbox within the same turn of the event loop, so
+       * by the next check it's queued ahead of `settled`.
+       */
+      const settle = async (
+        what: string,
+        read: () => boolean | Promise<boolean>,
+      ) => {
+        await until(`${what}'s reads`, read)
+        await setTimeout(0)
+        await workspace.monitors.settled()
+        await until(`${what}'s notices`, delivered)
+        const count = await occurrences()
+        for (; seen < count; seen++) {
+          fired.push(Math.round((clock.now() - start) / MINUTE))
+        }
+      }
+      // Each poller reads once on starting; its source then leaves `waiting`.
+      await settle('minute 0', () => {
+        const health = Object.entries(workspace.monitors.health())
+        return (
+          health.filter(
+            ([key, { status }]) =>
+              key.startsWith('poll ') && status !== 'waiting',
+          ).length >= pollers.size
+        )
+      })
       for (let minute = 1; minute <= scenario.minutes; minute++) {
         for (const { at, entity, state } of scenario.timeline) {
           if (at === minute) {
             home.set(entity, state)
           }
         }
-        const before = armed
+        const before = home.reads()
         clock.advanceTo(start + minute * MINUTE)
-        await until(
-          `minute ${minute}'s reads`,
-          () => armed >= before + pollers.size,
+        await settle(
+          `minute ${minute}`,
+          () => home.reads() >= before + pollers.size,
         )
-        await until(`minute ${minute}'s notices`, delivered)
-        const count = await occurrences()
-        for (; seen < count; seen++) {
-          fired.push(minute)
-        }
       }
       return fired
     }

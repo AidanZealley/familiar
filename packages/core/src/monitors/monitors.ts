@@ -5,7 +5,7 @@ import {
   type Tx,
 } from '@earendil-works/pi-durable'
 import type { Author } from '../conversation/message.ts'
-import { mcpToolName } from '../mcp/connection.ts'
+import { mcpServerOfTool, mcpToolName } from '../mcp/connection.ts'
 import { membersOf, Rooms, type RoomId } from '../rooms/rooms.ts'
 import {
   familiarDoc,
@@ -41,6 +41,12 @@ export type MonitorAction = {
   done?: string
   tool: string
   args: JsonObject
+  /**
+   * Its tool said it was destructive (`destructiveHint`) when the monitor
+   * was written, so its button takes a second tap. Set by `create`, never
+   * by whoever writes the monitor.
+   */
+  destructive?: true
 }
 
 /**
@@ -147,6 +153,11 @@ function refProblem(name: string, ref: unknown) {
   }
   if (ref.path.length > MONITOR_LIMITS.path) {
     return `Keep signal ${name}'s path to ${MONITOR_LIMITS.path} characters.`
+  }
+  // A list's order changes as things are added, so a position can come to
+  // mean another thing without anyone noticing.
+  if (ref.path.split('.').some((part) => /^\d+$/.test(part))) {
+    return `Signal ${name}'s path picks a place in a list, which can come to mean something else. Read the one thing directly instead, such as with a tool that takes its ID.`
   }
   const webhook = typeof ref.source === 'string' && !('tool' in ref)
   const polled =
@@ -261,17 +272,27 @@ export const heldSignals = (monitor: Monitor) =>
     signalKey(monitor.signals[name]!),
   )
 
+/** Whether `familiar` uses the MCP connection `connection` as of `tx`. */
+export type Uses = (
+  tx: Tx,
+  familiar: FamiliarId,
+  connection: string,
+) => Promise<boolean>
+
 /**
  * Adds a monitor for `familiar`, or throws a MonitorError saying why not:
- * its room, its webhook sources and the one-Familiar-per-signal-per-person
- * rule are checked here, in the same commit, which pi-durable runs alone,
- * so two Familiars can't claim a signal at once.
+ * its room, its webhook sources, the connections its tools come from and
+ * the one-Familiar-per-signal-per-person rule are checked here, in the same
+ * commit, which pi-durable runs alone, so two Familiars can't claim a
+ * signal at once and no source or connection is lost between the check
+ * and the write. Every fact about its tools is settled here.
  */
 export async function addMonitor(
   tx: Tx,
   familiar: FamiliarId,
   monitor: NewMonitor,
   now: number,
+  uses: Uses,
 ): Promise<Monitor> {
   const record = (await tx.doc(Rooms)).rooms[monitor.room]
   if (!record || !membersOf(record).includes(familiar)) {
@@ -281,6 +302,22 @@ export async function addMonitor(
   for (const ref of Object.values(monitor.signals)) {
     if ('source' in ref && !granted(sources, ref.source, familiar)) {
       throw new MonitorError(`No source ${ref.source} this Familiar can read.`)
+    }
+  }
+  // The reverse of what `removeReaders` checks, so what it would remove
+  // can't be added.
+  const tools = [
+    ...Object.values(monitor.signals).flatMap((ref) =>
+      'tool' in ref ? [ref.tool] : [],
+    ),
+    ...(monitor.picture ? [monitor.picture.tool] : []),
+  ]
+  for (const tool of tools) {
+    const connection = mcpServerOfTool(tool)
+    if (!connection || !(await uses(tx, familiar, connection))) {
+      throw new MonitorError(
+        `${tool} isn't from a connection this Familiar uses.`,
+      )
     }
   }
   const own = await familiarDoc(tx, Monitors, familiar)
@@ -302,12 +339,15 @@ export async function addMonitor(
     ...(monitor.resolved && { resolved: monitor.resolved }),
     context: monitor.context ?? [],
     notice: { title: monitor.notice.title.trim(), text: monitor.notice.text },
-    actions: (monitor.actions ?? []).map(({ label, done, tool, args }) => ({
-      label: label.trim(),
-      ...(done !== undefined && { done: done.trim() }),
-      tool,
-      args,
-    })),
+    actions: (monitor.actions ?? []).map(
+      ({ label, done, tool, args, destructive }) => ({
+        label: label.trim(),
+        ...(done !== undefined && { done: done.trim() }),
+        tool,
+        args,
+        ...(destructive && { destructive }),
+      }),
+    ),
     ...(monitor.picture && { picture: monitor.picture }),
     proactivity: monitor.proactivity,
     tags: [...new Set(monitor.tags ?? [])],

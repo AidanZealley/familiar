@@ -35,7 +35,7 @@ const text = (value: string) => ({
   output: [{ type: 'text' as const, text: value }],
 })
 
-/** How much of a source's latest value list_monitors shows. */
+/** How much of a source's latest value `monitors__list` shows. */
 const VALUE_PREVIEW = 6_000
 
 const stateOf = (state: MonitorState | undefined) =>
@@ -61,11 +61,22 @@ const signal = schema.obj({
 
 const condition = schema.unsafe<Condition>({ type: 'object' })
 
-/** watch, list_monitors and stop_watching. */
+/** The code-mode namespace the monitor tools are called through. */
+export const MONITORS_NAMESPACE = {
+  name: 'monitors',
+  description:
+    'Tell people when something happens, with no model: tools.monitors__watch posts your notice here when a condition over live values holds; tools.monitors__list, tools.monitors__stop. describeTool() before watching.',
+}
+
+/**
+ * monitors__watch, monitors__list and monitors__stop, called from code
+ * only: their declarations would cost every request.
+ */
 export function monitorTools(api: MonitorToolsApi) {
   const watch = defineTool({
-    name: 'watch',
-    description: `Tell the person when something happens (a tank full, a print failing), with no model: when the condition holds, your notice is posted here. Values come from a webhook source (list_monitors) or a read-only tool, polled each minute; check what they return first. Conditions: {all:[…]}, {any:[…]}, {not:…}, or {signal, is|above|below: value} or {signal, changed: true}, signal being a name in signals. announce is posted as a card now: don't repeat it. One Familiar watches a signal per person: if another does, tell them.`,
+    name: 'monitors__watch',
+    callers: ['tools'],
+    description: `Tell the person when something happens (a tank full, a print failing), with no model: when the condition holds, your notice is posted here. Values come from a webhook source (monitors__list) or a read-only tool, polled each minute; check what they return first, and read one thing by its ID: a path can't pick a place in a list. Conditions: {all:[…]}, {any:[…]}, {not:…}, or {signal, is|above|below: value} or {signal, changed: true}, signal being a name in signals. announce is posted as a card now: don't repeat it. One Familiar watches a signal per person: if another does, tell them.`,
     parameters: schema.obj({
       title: schema.str({ description: 'A few words: Dehumidifier tank' }),
       text: schema.str({ description: 'The notice, short, for when it fires' }),
@@ -135,13 +146,14 @@ export function monitorTools(api: MonitorToolsApi) {
       const holds =
         dryRun.when === null ? 'unknown yet' : dryRun.when ? 'yes' : 'no'
       return text(
-        `Watching as ${monitor.id}. Values now: ${JSON.stringify(dryRun.values)}. Does when hold now: ${holds}. If a value is null, the path or source is likely wrong: stop_watching it and try again.`,
+        `Watching as ${monitor.id}. Values now: ${JSON.stringify(dryRun.values)}. Does when hold now: ${holds}. If a value is null, the path or source is likely wrong: stop it (monitors__stop) and try again.`,
       )
     },
   })
 
   const list = defineTool({
-    name: 'list_monitors',
+    name: 'monitors__list',
+    callers: ['tools'],
     description:
       'Your monitors, with their IDs, where each is and what it reads, and the webhook sources you can read with their latest values.',
     parameters: schema.obj({}),
@@ -175,7 +187,8 @@ export function monitorTools(api: MonitorToolsApi) {
   })
 
   const stop = defineTool({
-    name: 'stop_watching',
+    name: 'monitors__stop',
+    callers: ['tools'],
     description: 'Remove one of your monitors by its ID.',
     parameters: schema.obj({ id: schema.str() }),
     replay: 'safe',

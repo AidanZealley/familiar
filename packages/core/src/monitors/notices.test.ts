@@ -135,4 +135,15 @@ test("a notice's action runs once per tap and its run names the notice", async (
   expect(runs.map(({ data }) => (data as ToolRunData).from)).toEqual([
     { notice: notice!.id, action: 0 },
   ])
+
+  // Settled when written: with its server gone, the next notice's button
+  // still takes a second tap.
+  await workspace.mcp.remove('printer')
+  await workspace.monitors.push(source.token, { tank: 'ok' })
+  await workspace.monitors.push(source.token, { tank: 'full' })
+  await expect
+    .poll(async () => (await entriesOf(host.dm(), 'familiar.notice')).length)
+    .toBe(2)
+  const [, later] = await entriesOf(host.dm(), 'familiar.notice')
+  expect((later!.data as NoticeData).actions[0]?.destructive).toBe(true)
 })

@@ -74,6 +74,10 @@ export const mcpServerOf = (extension: string) =>
 export const mcpToolName = (server: string, tool: string) =>
   `mcp__${server}__${tool}`
 
+/** The server an MCP tool's name says it's from, or undefined for another tool. */
+export const mcpServerOfTool = (name: string) =>
+  /^mcp__([a-z][a-z0-9-]*)__/.exec(name)?.[1]
+
 /** The owner's choices for a server, from the documents that keep them. */
 export type McpChoices = {
   mode?: McpMode

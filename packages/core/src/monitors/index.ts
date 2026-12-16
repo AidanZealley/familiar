@@ -31,7 +31,9 @@ import {
   removeMonitor,
   removeReaders,
   type Monitor,
+  type MonitorAction,
   type Reads,
+  type Uses,
   type MonitorState,
   type NewMonitor,
 } from './monitors.ts'
@@ -46,7 +48,7 @@ import {
   type SourcesState,
   type WebhookSource,
 } from './sources.ts'
-import { monitorTools } from './tools.ts'
+import { MONITORS_NAMESPACE, monitorTools } from './tools.ts'
 
 export type { Condition } from './conditions.ts'
 export type { SourceHealth } from './evaluator.ts'
@@ -119,6 +121,12 @@ export type WorkspaceMonitorsApi = {
    * evaluated before this resolves. False when no source has that token.
    */
   push(token: string, value: JsonValue): Promise<boolean>
+  /**
+   * Resolves once everything the evaluator was given before this call is
+   * done, such as a poll whose read has answered: for hosts and evals that
+   * replay timelines.
+   */
+  settled(): Promise<void>
 }
 
 /**
@@ -141,6 +149,8 @@ export function createMonitors(
      * get no tools for them.
      */
     live: boolean
+    /** Whether a Familiar uses a connection, read in the commit that asks. */
+    uses: Uses
     now: () => number
     setTimer?: SetTimer
     report: (error: unknown) => void
@@ -237,16 +247,23 @@ export function createMonitors(
       await evaluator.push(source.id, value)
       return true
     },
+    settled: evaluator.settled,
   }
 
-  /** Whether `monitor`'s actions fit tools its Familiar has now. */
-  const checkActions = async (familiar: FamiliarId, monitor: NewMonitor) => {
+  /**
+   * `monitor`'s actions, if they fit tools its Familiar has now, each
+   * marked `destructive` as its tool says: settled now, never read again.
+   */
+  const checkActions = async (
+    familiar: FamiliarId,
+    monitor: NewMonitor,
+  ): Promise<MonitorAction[]> => {
     const actions = monitor.actions ?? []
     if (actions.length === 0) {
-      return
+      return []
     }
     const available = await tools.list(familiar)
-    for (const action of actions) {
+    return actions.map(({ destructive: _, ...action }) => {
       const tool = available.find(({ name }) => name === action.tool)
       if (!tool) {
         throw new MonitorError(
@@ -257,7 +274,10 @@ export function createMonitors(
       if (problem) {
         throw new MonitorError(`${action.label}: ${problem}`)
       }
-    }
+      return tool.annotations?.destructiveHint === true
+        ? { ...action, destructive: true as const }
+        : action
+    })
   }
 
   /**
@@ -310,11 +330,21 @@ export function createMonitors(
     if (problem) {
       throw new MonitorError(problem)
     }
-    await checkActions(familiar, monitor)
+    // Every new monitor is announced, when it's made in chat.
+    if (announce !== undefined && !announce.trim()) {
+      throw new MonitorError('Say in one line what you will keep an eye on.')
+    }
+    const actions = await checkActions(familiar, monitor)
     const polled = await readPolled(familiar, monitor)
     // In the mailbox, so the evaluator's values are the ones it commits with.
     return evaluator.change(async (tx) => {
-      const added = await addMonitor(tx, familiar, monitor, now())
+      const added = await addMonitor(
+        tx,
+        familiar,
+        { ...monitor, actions },
+        now(),
+        options.uses,
+      )
       const valueOf = (name: string) => {
         const ref = added.signals[name]!
         return 'tool' in ref
@@ -331,7 +361,7 @@ export function createMonitors(
         ),
         when: when ?? null,
       }
-      if (announce?.trim()) {
+      if (announce !== undefined) {
         await options.post(
           tx,
           added.room,
@@ -371,6 +401,7 @@ export function createMonitors(
     extension: defineExtension({
       name: 'familiar.monitors',
       tasks: [delivery],
+      ...(options.live && { namespace: MONITORS_NAMESPACE }),
       // The evaluator needs a process that stays up.
       tools: options.live
         ? monitorTools({

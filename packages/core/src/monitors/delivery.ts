@@ -105,19 +105,6 @@ export function createDeliveryTask(options: {
       : undefined
   }
 
-  /** Which of `monitor`'s actions' tools say they're destructive, now. */
-  const destructive = async (monitor: Monitor) => {
-    if (monitor.actions.length === 0) {
-      return new Set<string>()
-    }
-    const tools = await options.tools.list(monitor.familiar)
-    return new Set(
-      tools
-        .filter((tool) => tool.annotations?.destructiveHint === true)
-        .map((tool) => tool.name),
-    )
-  }
-
   return defineTask<DeliveryInput, DeliveryStep, null>({
     name: DELIVERY_TASK,
     version: 1,
@@ -138,12 +125,9 @@ export function createDeliveryTask(options: {
         if (!monitor) {
           return
         }
-        // Outside a commit, as they call tools; a rerun takes them again.
+        // Outside a commit, as it calls a tool; a rerun takes it again.
         const picture: ImageRef | undefined = await takePicture(monitor).catch(
           () => undefined,
-        )
-        const dangerous = await destructive(monitor).catch(
-          () => new Set<string>(),
         )
 
         await runtime.commit(async (tx) => {
@@ -170,12 +154,11 @@ export function createDeliveryTask(options: {
                 text,
                 values: occurrence.values,
                 ...(claimed && { picture: claimed }),
-                actions: still.actions.map((action) => ({
-                  ...action,
-                  ...(dangerous.has(action.tool) && {
-                    destructive: true as const,
-                  }),
-                })),
+                // As written, `destructive` included: nothing about its
+                // tools is read again.
+                actions: JSON.parse(
+                  JSON.stringify(still.actions),
+                ) as Monitor['actions'],
                 at: runtime.now(),
               },
               noticeRequest(id, occurrence.id),

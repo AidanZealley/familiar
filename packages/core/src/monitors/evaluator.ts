@@ -458,6 +458,8 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
           stored.at = now()
         })
       }),
+    /** Resolves once every message sent before it is done. */
+    settled: () => send(async () => {}),
     /** A signal's current value as the evaluator holds it, for a dry run. */
     valueOf: (monitor: Monitor, ref: SignalRef) =>
       valueIn(values, monitor, ref),

@@ -72,21 +72,25 @@ test('a scenario runs from the conversation to the score', async () => {
       request.type === 'message'
         ? fauxAssistantMessage(
             [
-              fauxToolCall('watch', {
-                title: 'Tank full',
-                text: 'The dehumidifier tank is full.',
-                announce: "I'll watch the tank.",
-                signals: {
-                  tank: {
-                    tool: 'mcp__home__GetState',
-                    args: {
-                      entity_id: 'binary_sensor.dehumidifier_tank_full',
+              // Monitor tools are called from code, which finds the room
+              // through the script's own call.
+              fauxToolCall('codemode', {
+                code: `await tools.monitors__watch(${JSON.stringify({
+                  title: 'Tank full',
+                  text: 'The dehumidifier tank is full.',
+                  announce: "I'll watch the tank.",
+                  signals: {
+                    tank: {
+                      tool: 'mcp__home__GetState',
+                      args: {
+                        entity_id: 'binary_sensor.dehumidifier_tank_full',
+                      },
+                      path: 'state',
                     },
-                    path: 'state',
                   },
-                },
-                when: { signal: 'tank', is: 'on' },
-                proactivity: 'notify',
+                  when: { signal: 'tank', is: 'on' },
+                  proactivity: 'notify',
+                })})`,
               }),
             ],
             { stopReason: 'toolUse' },

@@ -48,6 +48,7 @@ import {
 } from './harness.ts'
 import { createUsage, type UsageApi } from '../usage/index.ts'
 import { createMcp } from '../mcp/manager.ts'
+import { McpServers } from '../mcp/servers.ts'
 import type { McpApi, McpStdioFactory } from '../mcp/servers.ts'
 import { createMemory, type MemoryApi } from '../memory/index.ts'
 import type { Notify } from '../notify.ts'
@@ -573,6 +574,16 @@ export async function openWorkspace(
       notify: options.notify,
       // A host that can be evicted can't keep an evaluator running.
       live: !options.onWake,
+      // Read in the commit that adds a monitor, which every removal of a
+      // connection, or a Familiar's use of one, also commits through.
+      uses: async (tx, familiar, connection) =>
+        (await tx.doc(McpServers)).servers.some(
+          ({ name }) => name === connection,
+        ) &&
+        capabilitiesOf(
+          await tx.doc(AgentDoc, familiar),
+          available(),
+        ).mcp.includes(connection),
       now: options.now ?? Date.now,
       ...(options.setTimer && { setTimer: options.setTimer }),
       report: (error) =>
