@@ -40,7 +40,7 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
     onSuccess: (stepped) =>
       setAfter(
         stepped.outcome === 'quieter'
-          ? { kind: 'quieter', was: stepped.was }
+          ? { kind: 'quieter', was: stepped.was, now: stepped.now }
           : { kind: 'asking' },
       ),
   })
@@ -161,6 +161,9 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
           {after && after.kind !== 'asking' && (
             <NoticeAfter
               after={after}
+              canUndo={
+                after.kind === 'quieter' && monitor?.proactivity === after.now
+              }
               undoing={undo.isPending}
               onUndo={() => after.kind === 'quieter' && undo.mutate(after.was)}
             />

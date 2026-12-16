@@ -6,11 +6,11 @@ export type MonitorNoticeProps = {
 
 /**
  * What the person did to the monitor from this card, if anything: asked
- * at quiet whether to stop, stepped it down (with the level it was, for
- * undo), kept it quiet, or stopped it.
+ * at quiet whether to stop, stepped it down (from `was` to `now`, for
+ * undo while it's still `now`), kept it quiet, or stopped it.
  */
 export type NoticeAfter =
   | { kind: 'asking' }
-  | { kind: 'quieter'; was: Proactivity }
+  | { kind: 'quieter'; was: Proactivity; now: Proactivity }
   | { kind: 'kept' }
   | { kind: 'stopped' }

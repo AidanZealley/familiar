@@ -417,8 +417,12 @@ function previewOf(
       return {
         entry: id,
         at,
-        // A no-data notice has no words of its own.
-        text: excerpt(text ? `${title}: ${text}` : title),
+        // A no-data notice has no words of its own: as its notification says.
+        text: excerpt(
+          entry.data.silent !== undefined
+            ? `${title}: no data`
+            : `${title}: ${text}`,
+        ),
         kind: 'notice',
         familiar,
         name: nameOf(familiar),

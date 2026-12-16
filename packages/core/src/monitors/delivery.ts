@@ -35,28 +35,27 @@ type DeliveryInput = { familiar: FamiliarId; monitor: string } & (
 
 type Told = Extract<NotificationContext, { monitorId: string }>
 
+/** What the host is told, and how proactively. */
+type Tell = {
+  notification: { title: string; body: string }
+  proactivity: Told['proactivity']
+  about: Told['about']
+}
+
 type DeliveryStep =
   | { phase: 'deliver' }
-  /** Posted, or with no room to post in: tells the host, then finishes. */
+  /**
+   * Posted, or with no room to post in: tells the host, then sleeps until
+   * the follow-up if it told of a follow-up firing, else finishes.
+   */
   | {
       phase: 'notify'
       /** Undefined for a quiet monitor, which notifies no one. */
-      notification?: { title: string; body: string }
-      creator?: Author
-      proactivity?: Told['proactivity']
-      about?: Told['about']
-      /**
-       * A follow-up occurrence's: when to tell again if it's still
-       * unresolved. Absent on the repeat itself, so there's only one.
-       */
-      followUpAt?: number
-    }
-  /** Asleep until `followUpAt`, then tells again if it still fires. */
-  | {
-      phase: 'follow-up'
-      notification: { title: string; body: string }
+      tell?: Tell
       creator?: Author
     }
+  /** Asleep after a follow-up firing's notice: tells once more, if still due. */
+  | { phase: 'follow-up'; tell: Tell; creator?: Author }
 
 const finished = {
   status: 'terminal',
@@ -96,14 +95,48 @@ export const noticeRequest = (monitor: string, occurrence?: string) =>
 export const FOLLOW_UP_AFTER_MS = 15 * 60_000
 
 /**
+ * `input`'s monitor if what's delivered is still due as of `tx`, else
+ * undefined. A firing's first notice: while the monitor exists. Its
+ * follow-up (`repeat`): while the monitor is follow-up and the occurrence
+ * still fires. A silence: while the monitor is follow-up and the evaluator
+ * still holds that silence. Read in the commit that acts on it, so the
+ * evaluator never cancels a task.
+ */
+async function stillDue(tx: Tx, input: DeliveryInput, repeat = false) {
+  const monitor = (await familiarDoc(tx, Monitors, input.familiar)).monitors[
+    input.monitor
+  ]
+  if (!monitor) {
+    return undefined
+  }
+  const states = await tx.doc(MonitorStates)
+  if ('silent' in input) {
+    return monitor.proactivity === 'follow-up' &&
+      states.silent?.[input.monitor] === input.silent
+      ? monitor
+      : undefined
+  }
+  if (!repeat) {
+    return monitor
+  }
+  const state = states.states[input.monitor]
+  return monitor.proactivity === 'follow-up' &&
+    state?.status === 'firing' &&
+    state.occurrence.id === input.occurrence.id
+    ? monitor
+    : undefined
+}
+
+/**
  * One task per occurrence, created by `onFire` in the commit that stores
  * the firing, so it starts with the firing or not at all. It posts the
  * notice as written to the monitor's room, keyed by monitor and occurrence,
  * then tells the host, unless the monitor is quiet. A follow-up monitor's
  * task then sleeps, and tells once more if, when it wakes, the monitor is
  * still follow-up and this occurrence still fires. `onSilent` starts one
- * for a no-data notice the same way, with no picture and no repeat. A
- * monitor removed before it's delivered sends nothing. A crash between
+ * for a no-data notice the same way, with no picture and no repeat, sent
+ * only while that silence lasts. What `stillDue` says is no longer due
+ * sends nothing. A crash between
  * notifying and finishing notifies again: better twice than never, as
  * schedules.
  */
@@ -114,6 +147,22 @@ export function createDeliveryTask(options: {
   images: ImagesApi
   now: () => number
 }) {
+  /** Tells the host, reporting a failure rather than failing the task. */
+  const tellHost = async (
+    monitor: string,
+    tell: Tell,
+    creator: Author | undefined,
+    report: (error: unknown) => void,
+  ) => {
+    const { notification, proactivity, about } = tell
+    await options
+      .notify?.(
+        { ...notification, url: '/' },
+        { monitorId: monitor, creator, proactivity, about },
+      )
+      .catch(report)
+  }
+
   /** The picture `monitor` names, stored unclaimed; undefined if none came. */
   const takePicture = async (monitor: Monitor) => {
     if (!monitor.picture) {
@@ -139,8 +188,7 @@ export function createDeliveryTask(options: {
         const occurrence =
           'occurrence' in task.input ? task.input.occurrence : undefined
         const silent = 'silent' in task.input ? task.input.silent : undefined
-        const current = async (tx: Tx) =>
-          (await familiarDoc(tx, Monitors, familiar)).monitors[id]
+        const current = (tx: Tx) => stillDue(tx, task.input)
         // A task commit returns its next state, not values, so read into this.
         let monitor: Monitor | undefined
         await runtime.commit(async (tx) => {
@@ -159,7 +207,7 @@ export function createDeliveryTask(options: {
           : undefined
 
         await runtime.commit(async (tx) => {
-          // Removed meanwhile: nothing goes.
+          // Removed, or its silence over, meanwhile: nothing goes.
           const still = await current(tx)
           if (!still) {
             return finished
@@ -211,19 +259,17 @@ export function createDeliveryTask(options: {
             checkpoint: {
               phase: 'notify',
               ...(proactivity !== 'quiet' && {
-                notification: {
-                  title: name,
-                  body: notificationBody(
-                    occurrence ? `${title}: ${text}` : `${title}: no data`,
-                  ),
+                tell: {
+                  notification: {
+                    title: name,
+                    body: notificationBody(
+                      occurrence ? `${title}: ${text}` : `${title}: no data`,
+                    ),
+                  },
+                  proactivity,
+                  about: occurrence ? 'fired' : 'silent',
                 },
-                proactivity,
-                about: occurrence ? 'fired' : 'silent',
               }),
-              ...(proactivity === 'follow-up' &&
-                occurrence && {
-                  followUpAt: runtime.now() + FOLLOW_UP_AFTER_MS,
-                }),
               ...(still.creator && { creator: still.creator }),
             },
           }
@@ -231,25 +277,20 @@ export function createDeliveryTask(options: {
       },
 
       notify: async (task, runtime, context) => {
-        const { notification, creator, proactivity, about, followUpAt } =
-          task.state.checkpoint
-        if (options.notify && notification && proactivity && about) {
-          await options
-            .notify(
-              { ...notification, url: '/' },
-              { monitorId: task.input.monitor, creator, proactivity, about },
-            )
-            .catch((error: unknown) => runtime.report(error))
+        const { tell, creator } = task.state.checkpoint
+        if (tell) {
+          await tellHost(task.input.monitor, tell, creator, runtime.report)
         }
+        // Timed from this notification, so a late one isn't repeated at once.
         await runtime.commit(
           () =>
-            notification && followUpAt !== undefined
+            tell?.about === 'fired' && tell.proactivity === 'follow-up'
               ? {
                   status: 'sleeping',
-                  until: followUpAt,
+                  until: runtime.now() + FOLLOW_UP_AFTER_MS,
                   checkpoint: {
                     phase: 'follow-up',
-                    notification,
+                    tell,
                     ...(creator && { creator }),
                   },
                 }
@@ -258,34 +299,25 @@ export function createDeliveryTask(options: {
         )
       },
 
-      // Once, and only while this occurrence still fires and its monitor
-      // is still follow-up.
-      'follow-up': (task, runtime, context) =>
-        runtime.commit(async (tx) => {
-          const { familiar, monitor: id } = task.input
-          const occurrence =
-            'occurrence' in task.input ? task.input.occurrence.id : undefined
-          const monitor = (await familiarDoc(tx, Monitors, familiar)).monitors[
-            id
-          ]
-          const state = (await tx.doc(MonitorStates)).states[id]
-          const firing =
-            state?.status === 'firing' && state.occurrence.id === occurrence
-          if (monitor?.proactivity !== 'follow-up' || !firing) {
-            return finished
-          }
-          const { notification, creator } = task.state.checkpoint
-          return {
-            status: 'running',
-            checkpoint: {
-              phase: 'notify',
-              notification,
-              proactivity: 'follow-up',
-              about: 'repeat',
-              ...(creator && { creator }),
-            },
-          }
-        }, context),
+      // Once: checked, told, finished. A crash reruns it, checking again.
+      'follow-up': async (task, runtime, context) => {
+        let due = false
+        await runtime.commit(async (tx) => {
+          due = (await stillDue(tx, task.input, true)) !== undefined
+          return due ? undefined : finished
+        }, context)
+        if (!due) {
+          return
+        }
+        const { tell, creator } = task.state.checkpoint
+        await tellHost(
+          task.input.monitor,
+          { ...tell, proactivity: 'follow-up', about: 'repeat' },
+          creator,
+          runtime.report,
+        )
+        await runtime.commit(() => finished, context)
+      },
     },
     abort: (_task, runtime, context) =>
       runtime.commit(

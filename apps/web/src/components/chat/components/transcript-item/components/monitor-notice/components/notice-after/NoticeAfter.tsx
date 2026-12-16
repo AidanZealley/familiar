@@ -10,13 +10,18 @@ const WORDS = {
 }
 
 /** What happened to the monitor from its notice, in one line. */
-export const NoticeAfter = ({ after, onUndo, undoing }: NoticeAfterProps) => (
+export const NoticeAfter = ({
+  after,
+  canUndo,
+  onUndo,
+  undoing,
+}: NoticeAfterProps) => (
   <Marker>
     <MarkerIcon>
       {after.kind === 'stopped' ? <EyeSlashIcon /> : <BellSlashIcon />}
     </MarkerIcon>
     <MarkerContent>{WORDS[after.kind]}</MarkerContent>
-    {after.kind === 'quieter' && (
+    {canUndo && (
       <Button
         variant="link"
         size="xs"
