@@ -9,6 +9,7 @@ import { streamEvents } from '../http/events.ts'
 import { found } from '../http/found.ts'
 import { memoryRoutes } from '../memory/http.ts'
 import { scheduleRoutes } from '../schedules/http.ts'
+import { monitorRoutes } from '../monitors/http.ts'
 import { QuestionError, QuestionGone, type Answer } from '../questions/index.ts'
 import type { FamiliarId } from './familiars.ts'
 import type { Workspace, WorkspaceFamiliar } from './index.ts'
@@ -405,6 +406,10 @@ export function familiarRoutes(workspace: Workspace) {
       .route(
         '/:familiar/schedules',
         scheduleRoutes((c) => familiarOf(c).schedules),
+      )
+      .route(
+        '/:familiar/monitors',
+        monitorRoutes((c) => familiarOf(c).monitors),
       )
       .route('/:familiar/model', modelRoutes(familiarOf))
       .get('/:familiar/events', (c) => {

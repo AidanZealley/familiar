@@ -12,6 +12,7 @@ import { RoomCursors } from '../rooms/catch-up.ts'
 import type { TurnInput } from '../rooms/log.ts'
 import { leaveRooms } from '../rooms/rooms.ts'
 import { TURN_TASK } from '../rooms/turn.ts'
+import { Monitors } from '../monitors/monitors.ts'
 import { Schedules } from '../schedules/schedules.ts'
 import { familiarRecord, Familiars, type FamiliarId } from './familiars.ts'
 
@@ -25,6 +26,7 @@ const FAMILIAR_DOCS: SessionDocFamilyToken<JsonObject, null>[] = [
   Memory,
   Filing,
   Schedules,
+  Monitors,
   ThinkingLevels,
   RoomCursors,
 ]

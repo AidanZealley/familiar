@@ -117,6 +117,19 @@ Asked with `{ familiar }`, under `/familiars/:familiar`.
 
 Each answers 404 for no such subject, note or schedule. A month is `YYYY-MM`. A paused schedule keeps its `next` time; a one-off that falls due meanwhile runs, late, once resumed.
 
+## Monitors and sources
+
+| Route                        | Operation         | Body                   | Answers               |
+| ---------------------------- | ----------------- | ---------------------- | --------------------- |
+| `GET …/monitors`             | `monitors.list`   |                        | 200 `MonitorView[]`   |
+| `DELETE …/monitors/:id`      | `monitors.remove` |                        | 204                   |
+| `GET /sources`               | `sources.list`    |                        | 200 `WebhookSource[]` |
+| `POST /sources`              | `sources.add`     | `{ name, familiars? }` | 200 `WebhookSource`   |
+| `DELETE /sources/:id`        | `sources.remove`  |                        | 204                   |
+| `PUT /sources/:id/familiars` | `sources.grant`   | `FamiliarId[]`         | 204                   |
+
+Monitor routes are under `/familiars/:familiar`, asked with `{ familiar }`. A source's `token` is its webhook secret: `createWebhookApi(workspace)` takes `POST /:token` with JSON or a CloudEvent and needs no `authenticate`, so mount it outside `createHttpApi`. The daemon mounts it at `/api/webhooks`.
+
 ## The person asking
 
 | Route       | Operation   | Body       | Answers            |

@@ -119,6 +119,29 @@ export {
   SCHEDULE_LIMITS,
   type SchedulesApi,
 } from './schedules/index.ts'
+export {
+  MONITOR_LIMITS,
+  MonitorError,
+  PROACTIVITY,
+  SourceError,
+  TAGS,
+  type Condition,
+  type DryRun,
+  type Monitor,
+  type MonitorAction,
+  type MonitorsApi,
+  type MonitorState,
+  type MonitorView,
+  type NewMonitor,
+  type Occurrence,
+  type Proactivity,
+  type RemovedMonitor,
+  type SignalRef,
+  type SourceHealth,
+  type Tag,
+  type WebhookSource,
+  type WorkspaceMonitorsApi,
+} from './monitors/index.ts'
 export type { Notification, NotificationContext, Notify } from './notify.ts'
 export { localMinute } from './time.ts'
 
