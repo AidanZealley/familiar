@@ -42,10 +42,12 @@ import { entriesOf } from '../pi/entries.ts'
 import {
   markRead,
   post,
+  NOTICE_KIND,
   REPLY_KIND,
   retryTurn,
   TOOL_RUN_KIND,
   type Mention,
+  type NoticeData,
   type ReplyData,
   type TurnInput,
   type TurnResult,
@@ -77,6 +79,8 @@ export type HistoryPage = Page<EntryRecord, Cursor>
 
 export type {
   ToolRunData,
+  NoticeAction,
+  NoticeData,
   HandoffData,
   Mention,
   NoteData,
@@ -85,7 +89,7 @@ export type {
   RoomPreview,
   RoomScheduledData,
 } from './log.ts'
-export { MAX_DEPTH, REPLY_KIND, TOOL_RUN_KIND } from './log.ts'
+export { MAX_DEPTH, NOTICE_KIND, REPLY_KIND, TOOL_RUN_KIND } from './log.ts'
 export { RoomError } from './rooms.ts'
 export type { Room, RoomChange, RoomId, RoomSetup } from './rooms.ts'
 export type { RoomListing, RoomsState, RoomTurn } from './listing.ts'
@@ -431,6 +435,19 @@ export function createRooms(
      */
     postToolRun: (tx: Tx, room: RoomId, data: ToolRunData) =>
       post(tx, turn, room, { kind: TOOL_RUN_KIND, data }, data.requestId),
+    /**
+     * Posts a monitor's notice, in the commit `tx`: shown in the room and to
+     * its Familiars on their next turn, with no turn of its own. Once per
+     * request ID. Throws a RoomError for a room `closedTo` closes.
+     */
+    postNotice: async (
+      tx: Tx,
+      room: RoomId,
+      data: NoticeData,
+      requestId: string,
+    ) =>
+      (await post(tx, turn, room, { kind: NOTICE_KIND, data }, requestId))
+        .entry,
     api,
   }
 }

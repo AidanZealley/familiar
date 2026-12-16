@@ -20,9 +20,11 @@ import {
   type FamiliarsState,
 } from '../workspace/familiars.ts'
 import {
+  NOTICE_KIND,
   REPLY_KIND,
   replyText,
   TOOL_RUN_KIND,
+  type NoticeData,
   type ToolRunData,
   type HandoffData,
   type NoteData,
@@ -114,8 +116,21 @@ function line(
     const result =
       run.outcome === 'done' ? 'done' : `failed: ${run.message ?? ''}`
     return said(
-      `${run.author.name} ran ${whose} tool`,
+      `${run.author.name} ran ${whose} tool${run.from ? ' from a notice' : ''}`,
       `${run.tool} ${JSON.stringify(run.args)} → ${result}`,
+    )
+  }
+  if (entry.kind === NOTICE_KIND) {
+    // A monitor's notice, posted as written, with no turn.
+    const notice = entry.data as unknown as NoticeData
+    const whose =
+      notice.familiar === own
+        ? 'Your'
+        : `${familiars[notice.familiar]?.name ?? 'A removed assistant'}'s`
+    const what = notice.occurrence ? 'notice' : 'new monitor'
+    return said(
+      `${whose} ${what}`,
+      `${notice.title}: ${notice.text} ${JSON.stringify(notice.values)}`,
     )
   }
   return undefined

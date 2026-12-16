@@ -565,6 +565,11 @@ export async function openWorkspace(
     await toolRuns.recover()
     const monitors = createMonitors(harness, {
       tools: toolRuns,
+      images,
+      post: rooms.postNotice,
+      notify: options.notify,
+      // A host that can be evicted can't keep an evaluator running.
+      live: !options.onWake,
       now: options.now ?? Date.now,
       ...(options.setTimer && { setTimer: options.setTimer }),
       report: (error) =>
@@ -598,6 +603,7 @@ export async function openWorkspace(
         boundToolImages(options.images),
         ...memory.extensions,
         schedules.extension,
+        monitors.extension,
         rooms.extension,
         questions.extension,
         createCodemodeExtension({
@@ -620,6 +626,17 @@ export async function openWorkspace(
       stdio: options.mcpStdio,
       secrets: options.secrets,
       questions,
+      // Losing a connection removes the monitors that read its tools.
+      commitRemoval: (name, remove) =>
+        monitors.change(async (tx) => {
+          const everyone = Object.keys((await tx.doc(Familiars)).familiars)
+          await monitors.removeReaders(
+            tx,
+            { connection: name },
+            everyone.map(Number) as FamiliarId[],
+          )
+          await remove(tx)
+        }),
     })
     registry.install(mcp.extension)
 
@@ -708,10 +725,19 @@ export async function openWorkspace(
             available(),
           ),
         setCapabilities: async (change) => {
-          await harness.commit(
-            (tx) => setCapabilities(tx, id, available(), change),
-            context,
-          )
+          // A connection it no longer uses takes its monitors on it along.
+          await monitors.change(async (tx) => {
+            const mcpOf = async () =>
+              capabilitiesOf(await tx.doc(AgentDoc, id), available()).mcp
+            const before = await mcpOf()
+            await setCapabilities(tx, id, available(), change)
+            const after = new Set(await mcpOf())
+            for (const connection of before.filter(
+              (name) => !after.has(name),
+            )) {
+              await monitors.removeReaders(tx, { connection }, [id])
+            }
+          })
           pluginUsersChanged()
         },
       }

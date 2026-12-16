@@ -9,7 +9,13 @@ import {
 } from '@earendil-works/pi-durable'
 import type { Author } from '../conversation/message.ts'
 import type { McpInvocation } from '../mcp/connection.ts'
-import { TOOL_RUN_KIND, type ToolRunData } from '../rooms/log.ts'
+import { canonical } from '../monitors/conditions.ts'
+import {
+  NOTICE_KIND,
+  TOOL_RUN_KIND,
+  type NoticeData,
+  type ToolRunData,
+} from '../rooms/log.ts'
 import { closedTo, membersOf, Rooms, type RoomId } from '../rooms/rooms.ts'
 import type { FamiliarCapabilities } from '../workspace/capabilities.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
@@ -17,6 +23,7 @@ import {
   argsProblem,
   connectionToolsOf,
   failureOf,
+  imagesOf,
   textOf,
   type ConnectionTool,
 } from './tools.ts'
@@ -44,7 +51,12 @@ export type ToolRun =
 
 /** What a read returned: the tool's text, or why nothing ran or it failed. */
 export type ToolRead =
-  | { outcome: 'read'; text: string }
+  | {
+      outcome: 'read'
+      text: string
+      /** Its images, as the tool sent them, if any. */
+      images?: { data: string; mimeType: string }[]
+    }
   | { outcome: 'failed'; message?: string }
   /** Not runnable now, not read-only, or set to ask first. */
   | { outcome: 'unavailable' }
@@ -64,6 +76,12 @@ export type ToolRunRequest = ToolCallRequest & {
   approved?: boolean
   /** Unique per run: the tool is called once for it, however often it's sent. */
   requestId: string
+  /**
+   * The notice whose action this is: it must be in `room`, from
+   * `familiar`, with this tool and these args at `action`, or nothing runs
+   * (`unavailable`). Its run records it, so a host shows the button's result.
+   */
+  from?: NonNullable<ToolRunData['from']>
 }
 
 /**
@@ -155,6 +173,28 @@ export function createToolRuns(
       callId,
     })
 
+  /** Whether the notice `from` names offers `call` as that action, in `room`. */
+  const offers = async (
+    tx: Tx,
+    room: RoomId,
+    { notice, action }: NonNullable<ToolRunData['from']>,
+    call: ToolCallRequest,
+  ) => {
+    const entry = await tx.entry(notice)
+    if (entry?.conversationId !== room || entry.kind !== NOTICE_KIND) {
+      return false
+    }
+    const data = entry.data as unknown as NoticeData
+    const offered = Number.isSafeInteger(action)
+      ? data.actions[action]
+      : undefined
+    return (
+      data.familiar === call.familiar &&
+      offered?.tool === call.tool &&
+      canonical(offered.args) === canonical(call.args)
+    )
+  }
+
   /** Moves a claimed run into its room's log as `data`. */
   const settle = (room: RoomId, data: ToolRunData) =>
     harness.commit(async (tx) => {
@@ -172,7 +212,7 @@ export function createToolRuns(
         await settle(room, { ...run, outcome: 'unknown' })
       }
     },
-    run: async ({ author, approved, requestId, room, ...call }) => {
+    run: async ({ author, approved, requestId, room, from, ...call }) => {
       const found = await runnable(call)
       // Claims the request ID, or finds what it already came to.
       const claim = await harness.commit(
@@ -194,12 +234,16 @@ export function createToolRuns(
           if (!found || !(await inRoom(tx, room, call.familiar))) {
             return { outcome: 'unavailable' }
           }
+          if (from && !(await offers(tx, room, from, call))) {
+            return { outcome: 'unavailable' }
+          }
           if (found.askBeforeRunning && !approved) {
             return { outcome: 'ask' }
           }
           // Settled once the tool answers; `unknown` if it never does.
           const run: ToolRunData = {
             ...call,
+            ...(from && { from }),
             author,
             outcome: 'unknown',
             at: options.now(),
@@ -243,9 +287,14 @@ export function createToolRuns(
           `read:${crypto.randomUUID()}`,
         )
         const failure = failureOf(result)
+        const images = imagesOf(result)
         return failure
           ? { outcome: 'failed', ...failure }
-          : { outcome: 'read', text: textOf(result) }
+          : {
+              outcome: 'read',
+              text: textOf(result),
+              ...(images.length > 0 && { images }),
+            }
       } catch (error) {
         return {
           outcome: 'failed',

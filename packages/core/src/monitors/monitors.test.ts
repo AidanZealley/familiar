@@ -183,7 +183,7 @@ test('monitors on one polled tool share a poller, and a failed read holds their 
         state: { tool: 'mcp__printer__pause_print', args: {}, path: '' },
       },
     }),
-  ).rejects.toThrow(/can't be polled/)
+  ).rejects.toThrow(/can't be read/)
   await expect(
     familiar.monitors.create({
       ...failed('aidan'),
@@ -315,7 +315,7 @@ test("losing a webhook source removes the Familiar's monitors on it, and restori
   expect((await nova.monitors.list())[0]?.state).toEqual(watching?.state)
 })
 
-test("a Familiar's monitor reads a polled tool only through its own access", async () => {
+test("a Familiar's monitor reads a polled tool only through its own access, and goes with it", async () => {
   const clock = fakeClock(start)
   const { printer: status, transport } = printer()
   const host = await testHost({
@@ -351,7 +351,9 @@ test("a Familiar's monitor reads a polled tool only through its own access", asy
   }
   await ada.monitors.create(await failed(ada.id, 'aidan'))
   await nova.monitors.create(await failed(nova.id, 'sam'))
+  // Losing the connection removes its monitor, as losing a source does.
   await ada.setCapabilities({ mcp: [] })
+  expect(await ada.monitors.list()).toEqual([])
 
   // A minute per look, so each poller reads whenever its timer is armed.
   status.state = 'error'
@@ -361,5 +363,7 @@ test("a Familiar's monitor reads a polled tool only through its own access", asy
       return (await nova.monitors.list())[0]?.state?.status
     })
     .toBe('firing')
-  expect((await ada.monitors.list())[0]?.state).toBeUndefined()
+  // And removing the connection removes everyone's.
+  await workspace.mcp.remove('printer')
+  expect(await nova.monitors.list()).toEqual([])
 })

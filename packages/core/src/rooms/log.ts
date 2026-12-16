@@ -1,3 +1,4 @@
+import type { JsonValue } from '@earendil-works/chord/json'
 import type { Message } from '@earendil-works/pi-ai'
 import {
   defineDoc,
@@ -225,6 +226,57 @@ export type ToolRunData = {
   at: number
   /** The request that ran it, so a client knows its own. */
   requestId: string
+  /** The notice whose action it was, by its entry and the action's index. */
+  from?: NoticeAction['from']
+}
+
+/** The entry kind a monitor's notice is posted as. */
+export const NOTICE_KIND = 'familiar.notice'
+
+/**
+ * One of a notice's buttons: a pre-filled call of one of its Familiar's
+ * tools, fixed when the monitor was written. A person runs it with
+ * `tools.run`, naming the notice in `from`.
+ */
+export type NoticeAction = {
+  label: string
+  /** What the button says once it ran, in the Familiar's words, if given. */
+  done?: string
+  tool: string
+  args: JsonObject
+  /** The tool says it's destructive (`destructiveHint`), as delivered. */
+  destructive?: true
+  /** Only on a run: which notice, and which of its actions. */
+  from?: { notice: EntryId; action: number }
+}
+
+/**
+ * What a Familiar's monitor tells people: a snapshot, never changed once
+ * posted. A run of one of its actions is a tool-run entry naming it, from
+ * which a host shows the button's result. No one replies to it.
+ */
+export type NoticeData = {
+  familiar: FamiliarId
+  /** The monitor, by its ID. */
+  monitor: string
+  /**
+   * The occurrence it tells of; absent on a new monitor's announcement,
+   * which says what it will watch and has no actions.
+   */
+  occurrence?: string
+  title: string
+  /** The Familiar's words, as written with the monitor. */
+  text: string
+  /**
+   * Each signal's value when it fired, by the monitor's names for them;
+   * null where unknown. An announcement's are the values when written.
+   */
+  values: Record<string, JsonValue>
+  picture?: ImageRef
+  /** At most two. */
+  actions: Omit<NoticeAction, 'from'>[]
+  /** When it was posted, in ms since the epoch. */
+  at: number
 }
 
 /** A room's record of a reminder falling due; a turn answers it like a message. */
@@ -246,6 +298,7 @@ export type RoomEntry =
   | { kind: typeof HANDOFF_KIND; data: HandoffData }
   | { kind: typeof NOTE_KIND; data: NoteData }
   | { kind: typeof TOOL_RUN_KIND; data: ToolRunData }
+  | { kind: typeof NOTICE_KIND; data: NoticeData }
 
 /** What a reply says, without its tool calls: what a room shows of it. */
 export const replyText = (reply: ReplyData) =>
@@ -296,10 +349,11 @@ export type RoomPreview = {
     }
   | {
       /**
-       * A handoff, from `familiar`, or `familiar`'s reminder falling due;
-       * `reminder` only in previews stored before they stopped counting.
+       * A handoff, from `familiar`, `familiar`'s notice, or its reminder
+       * falling due; `reminder` only in previews stored before they
+       * stopped counting.
        */
-      kind: 'handoff' | 'reminder'
+      kind: 'handoff' | 'reminder' | 'notice'
       familiar: FamiliarId
       /** Its name at the time. */
       name: string
@@ -350,6 +404,17 @@ function previewOf(
         kind: 'handoff',
         familiar: from,
         name: nameOf(from),
+      }
+    }
+    case NOTICE_KIND: {
+      const { familiar, title, text, at } = entry.data
+      return {
+        entry: id,
+        at,
+        text: excerpt(`${title}: ${text}`),
+        kind: 'notice',
+        familiar,
+        name: nameOf(familiar),
       }
     }
     // Its run's reply or failure is what's worth showing, if it has one.
@@ -564,6 +629,7 @@ function recipients(
     case NOTE_KIND:
     case HANDOFF_KIND:
     case TOOL_RUN_KIND:
+    case NOTICE_KIND:
       return []
     case SCHEDULED_KIND:
       return [{ familiar: entry.data.familiar, addressed: 'schedule' }]
