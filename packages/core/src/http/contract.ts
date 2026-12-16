@@ -68,6 +68,19 @@ export type { ModelOption, ModelSetting } from '../conversation/models.ts'
 export type { AgentState } from '@earendil-works/pi-durable'
 export type { AccountState } from '../account/index.ts'
 export type { Schedule, SchedulesState } from '../schedules/index.ts'
+export type {
+  Condition,
+  Monitor,
+  MonitorAction,
+  MonitorState,
+  MonitorView,
+  Occurrence,
+  Proactivity,
+  SignalRef,
+  SourceHealth,
+  Tag,
+  WebhookSource,
+} from '../monitors/index.ts'
 export type { PushHost, PushSubscriptionJson } from './push.ts'
 export type {
   AUTO_CODE_TOKENS,

@@ -2,7 +2,11 @@ import { existsSync } from 'node:fs'
 import { isIP } from 'node:net'
 import type { ComputerHost } from '@familiar-ai/computer'
 import type { Workspace } from '@familiar-ai/core'
-import { createHttpApi, type PushHost } from '@familiar-ai/core/http'
+import {
+  createHttpApi,
+  createWebhookApi,
+  type PushHost,
+} from '@familiar-ai/core/http'
 import { serve, upgradeWebSocket } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono, type MiddlewareHandler } from 'hono'
@@ -200,6 +204,9 @@ export function daemonApp(
       }
     })
   }
+  // Monitors' webhook sources: each source's token is the only check, as
+  // a sender such as Home Assistant has no session.
+  app.route('/api/webhooks', createWebhookApi(workspace))
   app.route(
     '/api',
     createHttpApi(workspace, {

@@ -1,0 +1,480 @@
+import type { JsonValue } from '@earendil-works/chord/json'
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import {
+  defineDoc,
+  type Harness,
+  type JsonObject,
+  type SetTimer,
+  type Tx,
+} from '@earendil-works/pi-durable'
+import type { ToolRead, ToolRunsApi } from '../tool-runs/index.ts'
+import {
+  Familiars,
+  readFamiliarDoc,
+  type FamiliarId,
+} from '../workspace/familiars.ts'
+import { canonical, evaluate, pick } from './conditions.ts'
+import {
+  Monitors,
+  type Monitor,
+  type MonitorState,
+  type Occurrence,
+} from './monitors.ts'
+import {
+  PushedValues,
+  Sources,
+  valueKey,
+  type SignalRef,
+  type SourcesState,
+} from './sources.ts'
+
+/**
+ * Where each monitor is, by monitor ID: the transitions the evaluator
+ * stored. Written only by the evaluator. Kept across restarts, so `for`
+ * windows survive one.
+ */
+export const MonitorStates = defineDoc<{
+  states: Record<string, MonitorState>
+}>({
+  kind: 'familiar.monitors.states',
+  version: 1,
+  scope: 'session',
+  initial: () => ({ states: {} }),
+  checkpointWhen: () => true,
+})
+
+/** How often a polled source is read. */
+export const POLL_EVERY_MS = 60_000
+
+/** How a source is doing, kept in memory: a restart starts over. */
+export type SourceHealth = {
+  /** `waiting`: nothing yet since the workspace opened. */
+  status: 'ok' | 'failing' | 'waiting'
+  /** When it last changed status. */
+  since: number
+  /** A failing read's own words. */
+  message?: string
+}
+
+/** What a step did besides moving a monitor's state. */
+type Stepped = { state: MonitorState | undefined; fired?: Occurrence }
+
+/**
+ * One monitor's next state, from its current one and its signals' values:
+ * inactive → pending (`when` holds; firing at once without `for`) →
+ * firing (held for `for`) → inactive again once `resolved` holds. A
+ * condition that reads an unknown value decides nothing, so the monitor
+ * stays where it is. `changed` holds the names whose change this is.
+ */
+export function step(
+  monitor: Monitor,
+  state: MonitorState | undefined,
+  valueOf: (name: string) => JsonValue | undefined,
+  changed: ReadonlySet<string>,
+  now: number,
+): Stepped {
+  const when = () => evaluate(monitor.when, valueOf, changed)
+  const fire = (): Stepped => {
+    const occurrence: Occurrence = {
+      id: crypto.randomUUID(),
+      firedAt: now,
+      values: Object.fromEntries(
+        Object.keys(monitor.signals).map((name) => [
+          name,
+          valueOf(name) ?? null,
+        ]),
+      ),
+    }
+    return { state: { status: 'firing', occurrence }, fired: occurrence }
+  }
+  if (state === undefined) {
+    if (when() !== true) {
+      return { state }
+    }
+    return monitor.for ? { state: { status: 'pending', since: now } } : fire()
+  }
+  if (state.status === 'pending') {
+    const holds = when()
+    if (holds === undefined) {
+      return { state }
+    }
+    if (!holds) {
+      return { state: undefined }
+    }
+    return now >= state.since + (monitor.for ?? 0) ? fire() : { state }
+  }
+  // Firing holds while `when` is unknown, whatever `resolved` reads.
+  const holds = when()
+  if (holds === undefined) {
+    return { state }
+  }
+  const resolved = monitor.resolved
+    ? evaluate(monitor.resolved, valueOf, changed)
+    : !holds
+  return resolved === true ? { state: undefined } : { state }
+}
+
+/** A read's text as a value: its JSON, or the text itself if it isn't JSON. */
+export function readValue(text: string): JsonValue {
+  try {
+    return JSON.parse(text) as JsonValue
+  } catch {
+    return text
+  }
+}
+
+export type EvaluatorOptions = {
+  read: ToolRunsApi['read']
+  now: () => number
+  setTimer: SetTimer
+  /**
+   * Called in the commit that stores a firing, once per occurrence: where
+   * delivery attaches, so it starts with the firing or not at all.
+   */
+  onFire?: (tx: Tx, monitor: Monitor, occurrence: Occurrence) => Promise<void>
+  /** Hears what failed without stopping the evaluator. */
+  report: (error: unknown) => void
+}
+
+/** What a poller reads, through its one Familiar's access. */
+type Poll = { familiar: FamiliarId; tool: string; args: JsonObject }
+
+/**
+ * The one evaluator of a workspace: an actor with a serial mailbox. It is
+ * the only writer of what it holds a copy of: configuration changes
+ * (monitors, sources, a Familiar's removal) commit through `change`, and
+ * it writes monitors' states and pushed values itself. Each message
+ * changes values or what is watched, evaluates every monitor, commits the
+ * transitions in one commit, and only then publishes the new values and
+ * states. Restart is a reconcile, not a replay: stored states and values,
+ * then polled ones as they're read.
+ */
+export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
+  const context = BACKGROUND_CONTEXT
+  const { now } = options
+
+  // What storage held when this mailbox last read or wrote it.
+  let monitors: Monitor[] = []
+  let sources: SourcesState = { sources: {} }
+  let states: Record<string, MonitorState> = {}
+  /** The latest value of each source in use, by value key; absent is unknown. */
+  let values = new Map<string, JsonValue>()
+  const health = new Map<string, SourceHealth>()
+  /** Running pollers by value key. */
+  const pollers = new Map<string, { stop(): void }>()
+  let cancelTimer: (() => void) | undefined
+  let loaded = false
+  let stopped = false
+  let tail = Promise.resolve()
+
+  /** Runs `work` after every message before it; rejects once stopped. */
+  const send = <T>(work: () => Promise<T>): Promise<T> => {
+    if (stopped) {
+      return Promise.reject(new Error('Monitors have stopped.'))
+    }
+    const done = tail.then(() => (stopped ? undefined! : work()))
+    tail = done.then(
+      () => {},
+      (error: unknown) => options.report(error),
+    )
+    return done
+  }
+
+  const setHealth = (
+    key: string,
+    status: SourceHealth['status'],
+    message?: string,
+  ) => {
+    const current = health.get(key)
+    if (current?.status !== status || current.message !== message) {
+      health.set(key, {
+        status,
+        since: current?.status === status ? current.since : now(),
+        ...(message !== undefined && { message }),
+      })
+    }
+  }
+
+  /** A monitor's signal in `held`: undefined while unknown. */
+  const valueIn = (
+    held: ReadonlyMap<string, JsonValue>,
+    monitor: Monitor,
+    ref: SignalRef,
+  ) => pick(held.get(valueKey(monitor.familiar, ref)), ref.path)
+
+  /**
+   * Evaluates every monitor against the values with `changes` applied, and
+   * commits what moved, with `also` in the same commit. Values and states
+   * are published only once that commit succeeds.
+   */
+  const evaluateAll = async (
+    changes: Map<string, JsonValue | undefined>,
+    also?: (tx: Tx) => Promise<void>,
+  ) => {
+    const nextValues = new Map(values)
+    for (const [key, value] of changes) {
+      if (value === undefined) {
+        nextValues.delete(key)
+      } else {
+        nextValues.set(key, value)
+      }
+    }
+
+    const time = now()
+    const next: Record<string, MonitorState> = {}
+    const fired: [Monitor, Occurrence][] = []
+    for (const monitor of monitors) {
+      const read = (name: string) =>
+        valueIn(nextValues, monitor, monitor.signals[name]!)
+      // A change is from one known value to another.
+      const changed = new Set(
+        Object.entries(monitor.signals)
+          .filter(([, ref]) => {
+            const before = valueIn(values, monitor, ref)
+            const after = valueIn(nextValues, monitor, ref)
+            return (
+              before !== undefined &&
+              after !== undefined &&
+              canonical(before) !== canonical(after)
+            )
+          })
+          .map(([name]) => name),
+      )
+      let state: MonitorState | undefined = states[monitor.id]
+      // Then once with nothing changing, so `changed` is only a moment.
+      for (const moment of [changed, new Set<string>()]) {
+        const stepped = step(monitor, state, read, moment, time)
+        state = stepped.state
+        if (stepped.fired) {
+          fired.push([monitor, stepped.fired])
+        }
+      }
+      if (state) {
+        next[monitor.id] = state
+      }
+    }
+
+    if (
+      also ||
+      fired.length > 0 ||
+      JSON.stringify(next) !== JSON.stringify(states)
+    ) {
+      await harness.commit(async (tx) => {
+        ;(await tx.doc(MonitorStates)).states = next
+        for (const [monitor, occurrence] of fired) {
+          await options.onFire?.(tx, monitor, occurrence)
+        }
+        await also?.(tx)
+      }, context)
+    }
+    values = nextValues
+    states = next
+    armTimer(time)
+    reconcilePollers()
+  }
+
+  /**
+   * One timer, for the earliest `for` window still open at `time`, the
+   * evaluation's: one that ended since then runs at once.
+   */
+  const armTimer = (time: number) => {
+    cancelTimer?.()
+    cancelTimer = undefined
+    const ends = monitors.flatMap((monitor) => {
+      const state = states[monitor.id]
+      const end =
+        state?.status === 'pending' ? state.since + (monitor.for ?? 0) : 0
+      return end > time ? [end] : []
+    })
+    if (ends.length > 0 && !stopped) {
+      cancelTimer = options.setTimer(
+        () => void send(() => evaluateAll(new Map())).catch(() => {}),
+        Math.max(0, Math.min(...ends) - now()),
+        { background: false },
+      )
+    }
+  }
+
+  const startPoller = (key: string, poll: Poll) => {
+    let cancel: (() => void) | undefined
+    let running = true
+    const tick = async () => {
+      const result = await options
+        .read(poll)
+        .catch((error: unknown): ToolRead => ({
+          outcome: 'failed',
+          ...(error instanceof Error && { message: error.message }),
+        }))
+      await send(async () => {
+        // Stopped, its source is no longer watched: no value to set.
+        if (!running) {
+          return
+        }
+        if (result.outcome === 'read') {
+          setHealth(key, 'ok')
+        } else {
+          setHealth(
+            key,
+            'failing',
+            result.outcome === 'failed'
+              ? result.message
+              : "The tool is not one of the Familiar's read-only tools now.",
+          )
+        }
+        await evaluateAll(
+          new Map([
+            [
+              key,
+              result.outcome === 'read' ? readValue(result.text) : undefined,
+            ],
+          ]),
+        )
+      }).catch(() => {})
+      if (running) {
+        cancel = options.setTimer(() => void tick(), POLL_EVERY_MS, {
+          background: false,
+        })
+      }
+    }
+    pollers.set(key, {
+      stop: () => {
+        running = false
+        cancel?.()
+      },
+    })
+    setHealth(key, 'waiting')
+    void tick()
+  }
+
+  /**
+   * Pollers are derived: one per Familiar and polled source its monitors
+   * read, through its own access. Ten of its monitors on one sensor make
+   * one call.
+   */
+  const reconcilePollers = () => {
+    const wanted = new Map<string, Poll>()
+    for (const monitor of monitors) {
+      for (const ref of Object.values(monitor.signals)) {
+        if ('tool' in ref) {
+          wanted.set(valueKey(monitor.familiar, ref), {
+            familiar: monitor.familiar,
+            tool: ref.tool,
+            args: ref.args,
+          })
+        }
+      }
+    }
+    for (const [key, poller] of pollers) {
+      if (!wanted.has(key)) {
+        poller.stop()
+        pollers.delete(key)
+        values.delete(key)
+        health.delete(key)
+      }
+    }
+    for (const [key, poll] of wanted) {
+      if (!pollers.has(key) && !stopped) {
+        startPoller(key, poll)
+      }
+    }
+  }
+
+  /**
+   * Reads monitors and sources from storage, as they are now, then
+   * evaluates. On open it also reads the stored states and pushed values.
+   */
+  const reconcile = async () => {
+    const registry = await harness.snapshot(Familiars, context)
+    const all: Monitor[] = []
+    for (const id of Object.keys(registry?.familiars ?? {})) {
+      const doc = await readFamiliarDoc(
+        harness,
+        Monitors,
+        Number(id) as FamiliarId,
+        context,
+      )
+      all.push(...Object.values(doc?.monitors ?? {}))
+    }
+    monitors = all
+    sources = (await harness.snapshot(Sources, context)) ?? { sources: {} }
+    if (!loaded) {
+      states = {
+        ...(await harness.snapshot(MonitorStates, context))?.states,
+      }
+      loaded = true
+    }
+    const changes = new Map<string, JsonValue | undefined>()
+    for (const key of health.keys()) {
+      const [kind, id] = key.split(' ')
+      if (kind === 'webhook' && !sources.sources[id!]) {
+        changes.set(key, undefined)
+        health.delete(key)
+      }
+    }
+    for (const id of Object.keys(sources.sources)) {
+      const key = `webhook ${id}`
+      if (!health.has(key)) {
+        const stored = await harness.snapshot(PushedValues, id, context)
+        if (stored?.value !== undefined) {
+          changes.set(key, stored.value)
+        }
+        health.set(key, { status: 'waiting', since: now() })
+      }
+    }
+    await evaluateAll(changes)
+  }
+
+  return {
+    /** Reads what's stored and evaluates: on open. */
+    start: () => send(reconcile),
+    /**
+     * Commits a change to what's watched (monitors, sources, a Familiar's
+     * removal) and reconciles, in one turn of the mailbox, so nothing is
+     * ever evaluated against the configuration before it.
+     */
+    change: <T>(commit: (tx: Tx) => Promise<T>) =>
+      send(async () => {
+        const result = await harness.commit(commit, context)
+        await reconcile()
+        return result
+      }),
+    /**
+     * A webhook source's new value, stored if it changed and evaluated, in
+     * one commit. Resolves once both are done.
+     */
+    push: (id: string, value: JsonValue) =>
+      send(async () => {
+        const key = `webhook ${id}`
+        if (!sources.sources[id]) {
+          return
+        }
+        setHealth(key, 'ok')
+        if (canonical(values.get(key)) === canonical(value)) {
+          return
+        }
+        await evaluateAll(new Map([[key, value]]), async (tx) => {
+          const stored = await tx.doc(PushedValues, id, null)
+          stored.value = value
+          stored.at = now()
+        })
+      }),
+    /** A signal's current value as the evaluator holds it, for a dry run. */
+    valueOf: (monitor: Monitor, ref: SignalRef) =>
+      valueIn(values, monitor, ref),
+    /** Each source's health, by value key. */
+    health: () => Object.fromEntries(health),
+    /** Monitors' states as last committed. */
+    states: () => states,
+    /** Stops for good: no timer, no pollers, no more messages. */
+    stop: () => {
+      stopped = true
+      cancelTimer?.()
+      for (const poller of pollers.values()) {
+        poller.stop()
+      }
+      pollers.clear()
+    },
+  }
+}
+
+export type Evaluator = ReturnType<typeof createEvaluator>

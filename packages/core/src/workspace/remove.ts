@@ -1,6 +1,7 @@
 import type { Context } from '@earendil-works/chord/context'
 import type {
   Harness,
+  Tx,
   JsonObject,
   SessionDocFamilyToken,
 } from '@earendil-works/pi-durable'
@@ -12,6 +13,7 @@ import { RoomCursors } from '../rooms/catch-up.ts'
 import type { TurnInput } from '../rooms/log.ts'
 import { leaveRooms } from '../rooms/rooms.ts'
 import { TURN_TASK } from '../rooms/turn.ts'
+import { Monitors } from '../monitors/monitors.ts'
 import { Schedules } from '../schedules/schedules.ts'
 import { familiarRecord, Familiars, type FamiliarId } from './familiars.ts'
 
@@ -25,6 +27,7 @@ const FAMILIAR_DOCS: SessionDocFamilyToken<JsonObject, null>[] = [
   Memory,
   Filing,
   Schedules,
+  Monitors,
   ThinkingLevels,
   RoomCursors,
 ]
@@ -44,8 +47,10 @@ export async function removeFamiliar(
   harness: Harness,
   familiar: FamiliarId,
   context: Context,
+  /** Runs the removing commit: monitors' `change`, as it changes what they watch. */
+  commit: <T>(run: (tx: Tx) => Promise<T>) => Promise<T>,
 ) {
-  const upkeep = await harness.commit(async (tx) => {
+  const upkeep = await commit(async (tx) => {
     const { upkeep } = await familiarRecord(tx, familiar)
     const registry = await tx.doc(Familiars)
     delete registry.familiars[familiar]
@@ -62,7 +67,7 @@ export async function removeFamiliar(
       await tx.retireDoc(family, String(familiar))
     }
     return upkeep
-  }, context)
+  })
 
   // Turns first: one being delivered could otherwise queue an input in the
   // chat after its abort. Each files what it said before it was stopped.
