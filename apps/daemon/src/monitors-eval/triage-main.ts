@@ -1,23 +1,20 @@
 import { parseArgs } from 'node:util'
-import { createMeter, evalAccess } from '../memory-eval/model.ts'
+import { evalDirectory } from '../memory-eval/longmem-data.ts'
 import { saveResult } from '../memory-eval/results.ts'
 import { FIRINGS, runTriage } from './triage.ts'
 
 /**
- * Eval 3 on a real decision model, through the eval's own sign-in:
- * `pnpm eval:triage [--model <classifier id>]`. Jev unless told otherwise.
+ * Eval 3 on a real decision model, through the eval's own logins, never
+ * the owner's: `pnpm eval:triage [--model <classifier id>]`. Jev (through
+ * an OpenRouter key saved with the eval's data directory) unless told
+ * otherwise.
  */
 const { values } = parseArgs({ options: { model: { type: 'string' } } })
 
-let access: Awaited<ReturnType<typeof evalAccess>>
-try {
-  access = await evalAccess()
-} catch (error) {
-  console.error((error as Error).message)
-  process.exit(1)
-}
-
-const models = access.models(createMeter(Number.MAX_SAFE_INTEGER))
+// Before the daemon's config is read, so its logins are the eval's.
+process.env.FAMILIAR_DATA_DIR = evalDirectory()
+const { openModels } = await import('../models.ts')
+const models = openModels()
 const offered = await models.getAvailableOfType('classifier')
 const model =
   offered.find(({ id }) => id === values.model) ??
