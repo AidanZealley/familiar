@@ -1,9 +1,16 @@
+import type {
+  ClassifierApi,
+  ClassifierModel,
+  ClassifierResult,
+  Models,
+} from '@earendil-works/pi-ai'
+import { fauxAssistantMessage } from '@earendil-works/pi-ai/providers/faux'
 import { InMemoryTransport, Server } from '@modelcontextprotocol/server'
 import { expect, test } from 'vitest'
 import type { Notification, NotificationContext } from '../notify.ts'
 import type { RoomApi } from '../rooms/index.ts'
 import type { NoticeData, ToolRunData } from '../rooms/log.ts'
-import { fakeClock, testHost } from '../testing.ts'
+import { fakeClock, fauxModels, testHost } from '../testing.ts'
 import { FOLLOW_UP_AFTER_MS, type NewMonitor } from './index.ts'
 
 const tankFull = (source: string, room: number): NewMonitor => ({
@@ -205,4 +212,88 @@ test('follow-up tells once more while still unresolved, and See less steps down 
     .poll(async () => (await entriesOf(host.dm(), 'familiar.notice')).length)
     .toBe(3)
   expect(told).toHaveLength(3)
+})
+
+/** `models` with a decision model that always chooses to judge. */
+function judging(models: Models): Models {
+  const triage = {
+    id: 'triage',
+    name: 'Triage',
+    provider: 'faux',
+    type: 'classifier',
+  } as unknown as ClassifierModel<ClassifierApi>
+  const overrides: Partial<Models> = {
+    getAvailableOfType: (async (type: string) =>
+      type === 'classifier' ? [triage] : []) as Models['getAvailableOfType'],
+    classify: async () =>
+      ({
+        provider: 'faux',
+        model: 'triage',
+        answers: {
+          notice: {
+            type: 'choice',
+            choice: 'judge',
+            probabilities: { judge: 0.9, send: 0.1 },
+            confidence: 0.9,
+          },
+        },
+        usage: {
+          input: 50,
+          output: 1,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 51,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: 'stop',
+        timestamp: Date.now(),
+      }) as unknown as ClassifierResult,
+  }
+  return new Proxy(models, {
+    get: (target, key) => {
+      const value =
+        overrides[key as keyof Models] ?? Reflect.get(target, key, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+}
+
+test('a monitor with context is triaged and judged, charged as proactive, and goes as written past the cap', async () => {
+  const { faux, models } = fauxModels()
+  const host = await testHost({ models: judging(models), maxProactiveCalls: 3 })
+  const workspace = host.workspace()
+  const source = await workspace.monitors.sources.add({
+    name: 'Home',
+    familiars: [host.familiar().id],
+  })
+  await host.familiar().monitors.create({
+    ...tankFull(source.id, host.dm().id),
+    signals: {
+      tank: { source: source.id, path: 'tank' },
+      presence: { source: source.id, path: 'presence' },
+    },
+    context: ['presence'],
+  })
+  const texts = async () =>
+    (await entriesOf(host.dm(), 'familiar.notice')).map(
+      ({ data }) => (data as NoticeData).text,
+    )
+  const fire = async (presence: string) => {
+    await workspace.monitors.push(source.token, { tank: 'ok', presence })
+    await workspace.monitors.push(source.token, { tank: 'full', presence })
+  }
+
+  // Triage chooses to judge; the judgement turn's words go out.
+  faux.setResponses([fauxAssistantMessage('The tank is full and you are out.')])
+  await fire('away')
+  await expect.poll(texts).toEqual(['The tank is full and you are out.'])
+
+  // The third call is triage; the judgement would pass the cap: as written.
+  await fire('home')
+  await expect.poll(async () => (await texts()).length).toBe(2)
+  expect((await texts())[1]).toBe('The dehumidifier tank is full.')
+  const kinds = (await workspace.usage.requests()).requests
+    .map(({ kind }) => kind)
+    .filter((kind) => kind === 'proactive')
+  expect(kinds).toHaveLength(3)
 })

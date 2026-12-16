@@ -8,14 +8,18 @@ import type { NotificationContext, Notify } from '../notify.ts'
 import type { NoticeData } from '../rooms/log.ts'
 import { dmWith, membersOf, Rooms, type RoomId } from '../rooms/rooms.ts'
 import { notificationBody } from '../schedules/task.ts'
+import type { ModelChoice } from '../conversation/models.ts'
+import { defaultPersona } from '../persona.ts'
 import type { ToolRunsApi } from '../tool-runs/index.ts'
 import {
   familiarDoc,
   familiarRecord,
   type FamiliarId,
+  type FamiliarRecord,
 } from '../workspace/familiars.ts'
 import { MonitorStates } from './evaluator.ts'
 import { Monitors, type Monitor, type Occurrence } from './monitors.ts'
+import type { NoticeInput } from './proactive.ts'
 
 /** Posts a notice to `room` once per request ID, in the commit `tx`. */
 export type PostNotice = (
@@ -43,7 +47,10 @@ type Tell = {
 }
 
 type DeliveryStep =
-  | { phase: 'deliver' }
+  /** A firing's notice, while its words may still be judged. */
+  | { phase: 'triage' }
+  /** `text`: a judgement turn's words in place of the notice's own. */
+  | { phase: 'deliver'; text?: string }
   /**
    * Posted, or with no room to post in: tells the host, then sleeps until
    * the follow-up if it told of a follow-up firing, else finishes.
@@ -129,8 +136,10 @@ async function stillDue(tx: Tx, input: DeliveryInput, repeat = false) {
 
 /**
  * One task per occurrence, created by `onFire` in the commit that stores
- * the firing, so it starts with the firing or not at all. It posts the
- * notice as written to the monitor's room, keyed by monitor and occurrence,
+ * the firing, so it starts with the firing or not at all. It triages a
+ * monitor that reads context (`triage`: the notice's words, or undefined
+ * for as written), checkpointing the answer so a rerun never pays twice,
+ * then posts the notice to the monitor's room, keyed by monitor and occurrence,
  * then tells the host, unless the monitor is quiet. A follow-up monitor's
  * task then sleeps, and tells once more if, when it wakes, the monitor is
  * still follow-up and this occurrence still fires. `onSilent` starts one
@@ -146,6 +155,10 @@ export function createDeliveryTask(options: {
   tools: ToolRunsApi
   images: ImagesApi
   now: () => number
+  /** A firing's words from proactive calls; undefined sends it as written. */
+  triage: (input: NoticeInput) => Promise<string | undefined>
+  /** What `record`'s memory, and so its judgement turns, runs on. */
+  memoryOf: (tx: Tx, record: FamiliarRecord) => Promise<ModelChoice>
 }) {
   /** Tells the host, reporting a failure rather than failing the task. */
   const tellHost = async (
@@ -181,8 +194,49 @@ export function createDeliveryTask(options: {
   return defineTask<DeliveryInput, DeliveryStep, null>({
     name: DELIVERY_TASK,
     version: 1,
-    initial: () => ({ phase: 'deliver' }),
+    initial: () => ({ phase: 'triage' }),
     phases: {
+      triage: async (task, runtime, context) => {
+        const deliver = (text?: string) =>
+          ({
+            status: 'running',
+            checkpoint: { phase: 'deliver', ...(text && { text }) },
+          }) as const
+        if (!('occurrence' in task.input)) {
+          await runtime.commit(() => deliver(), context)
+          return
+        }
+        const { occurrence } = task.input
+        let input: NoticeInput | undefined
+        await runtime.commit(async (tx) => {
+          const monitor = await stillDue(tx, task.input)
+          if (!monitor) {
+            return finished
+          }
+          // Nothing to judge it by: as written, with no call.
+          if (monitor.context.length === 0) {
+            return deliver()
+          }
+          const record = await familiarRecord(tx, monitor.familiar)
+          // A copy: what a commit reads is only readable inside it.
+          input = JSON.parse(
+            JSON.stringify({
+              monitor,
+              occurrence,
+              name: record.name,
+              persona: record.persona ?? defaultPersona,
+              memory: await options.memoryOf(tx, record),
+            }),
+          ) as NoticeInput
+          return undefined
+        }, context)
+        if (!input) {
+          return
+        }
+        const text = await options.triage(input).catch(() => undefined)
+        await runtime.commit(() => deliver(text), context)
+      },
+
       deliver: async (task, runtime, context) => {
         const { familiar, monitor: id } = task.input
         const occurrence =
@@ -217,7 +271,8 @@ export function createDeliveryTask(options: {
             ? (await claimImages(tx, [picture.id]).catch(() => []))[0]
             : undefined
           const room = await noticeRoom(tx, still)
-          const { title, text } = still.notice
+          const { title } = still.notice
+          const text = task.state.checkpoint.text ?? still.notice.text
           if (room !== undefined) {
             await options.post(
               tx,

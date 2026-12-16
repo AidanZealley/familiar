@@ -8,10 +8,12 @@ import {
 import { Familiars } from '../workspace/familiars.ts'
 import {
   EMPTY,
+  RECORDED_KINDS,
   refresh,
   sourcesOf,
   tokensOf,
   type Projection,
+  type RequestKind,
   type Source,
   type Tokens,
   type UsageRequest,
@@ -31,7 +33,8 @@ export type { Spend, Totals, UsageBin, WindowUsage } from './summary.ts'
 export type LifetimeUsage = {
   /**
    * Every model call: Pi's totals for every conversation, Familiars since
-   * removed included, plus the current Familiars' decision calls.
+   * removed included, plus the current Familiars' decision and proactive
+   * calls, which core records itself.
    */
   spend: Tokens
   /**
@@ -63,6 +66,8 @@ export type UsageApi = {
   summary(days: number): Promise<UsageSummary>
   /** Calls before entry `before`, or the newest, newest first. */
   requests(query?: { before?: EntryId; limit?: number }): Promise<UsagePage>
+  /** How many calls of `kind` the current Familiars made from `since` on. */
+  count(kind: RequestKind, since: number): Promise<number>
 }
 
 /** The most a page of requests may hold, and how many by default. */
@@ -130,7 +135,7 @@ export function createUsage(
     read: { source: Source; projection: Projection }[],
   ): Promise<LifetimeUsage> => {
     const pi = await harness.usage(context)
-    const decisions: Tokens[] = []
+    const recorded: Tokens[] = []
     const compaction: Tokens[] = []
     let since: number | undefined
     for (const { source, projection } of read) {
@@ -139,13 +144,13 @@ export function createUsage(
         source.conversation,
         context,
       )
-      const recorded = sum(Object.values(ledger?.models ?? {}).map(tokensOf))
+      const totals = sum(Object.values(ledger?.models ?? {}).map(tokensOf))
       const entries = projection.requests.filter(
-        ({ kind }) => kind !== 'decision',
+        ({ kind }) => !RECORDED_KINDS.has(kind),
       )
-      compaction.push(atLeastZero(addTokens(recorded, sum(entries), -1)))
-      decisions.push(
-        ...projection.requests.filter(({ kind }) => kind === 'decision'),
+      compaction.push(atLeastZero(addTokens(totals, sum(entries), -1)))
+      recorded.push(
+        ...projection.requests.filter(({ kind }) => RECORDED_KINDS.has(kind)),
       )
       const first = projection.requests[0]?.at
       if (first !== undefined && (since === undefined || first < since)) {
@@ -156,7 +161,7 @@ export function createUsage(
       spend: sum([
         ...Object.values(pi.models).map(tokensOf),
         ...Object.values(pi.tools).map(tokensOf),
-        ...decisions,
+        ...recorded,
       ]),
       compaction: sum(compaction),
       ...(since !== undefined && { since }),
@@ -192,5 +197,10 @@ export function createUsage(
         ...(older.length > size && { next: requests.at(-1)!.entry }),
       }
     },
+    count: async (kind, since) =>
+      (await current())
+        .flatMap(({ projection }) => projection.requests)
+        .filter((request) => request.kind === kind && request.at >= since)
+        .length,
   }
 }

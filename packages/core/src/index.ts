@@ -128,6 +128,10 @@ export {
   PROACTIVITY,
   SourceError,
   TAGS,
+  MAX_PROACTIVE_CALLS,
+  judgementPrompt,
+  triageOf,
+  triageQuestion,
   type Condition,
   type DryRun,
   type Monitor,
@@ -142,6 +146,7 @@ export {
   type SignalRef,
   type SourceHealth,
   type Tag,
+  type Triage,
   type WebhookSource,
   type WorkspaceMonitorsApi,
 } from './monitors/index.ts'

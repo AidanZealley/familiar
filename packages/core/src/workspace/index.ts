@@ -120,6 +120,8 @@ import {
 import { createToolRuns, type ToolRunsApi } from '../tool-runs/index.ts'
 import {
   createMonitors,
+  createProactive,
+  MAX_PROACTIVE_CALLS,
   type MonitorsApi,
   type WorkspaceMonitorsApi,
 } from '../monitors/index.ts'
@@ -270,6 +272,12 @@ export type WorkspaceOptions = {
    * `DEFAULT_MAX_SCHEDULES`, 50.
    */
   maxSchedules?: number
+  /**
+   * The most proactive model calls (monitors' triage and judgement turns)
+   * the workspace makes in a calendar month in its zone; past it, notices
+   * go as written. Zero makes none. Default `MAX_PROACTIVE_CALLS`, 300.
+   */
+  maxProactiveCalls?: number
   now?: HarnessOptions['now']
   setTimer?: HarnessOptions['setTimer']
   /**
@@ -505,6 +513,10 @@ export async function openWorkspace(
   settings.check(options.memoryModel ?? options.chatModel)
   // Checked before storage opens, like the zone.
   const maxSchedules = checkMaxSchedules(options.maxSchedules)
+  const maxProactiveCalls = options.maxProactiveCalls ?? MAX_PROACTIVE_CALLS
+  if (!Number.isSafeInteger(maxProactiveCalls) || maxProactiveCalls < 0) {
+    throw new Error('maxProactiveCalls must be a whole number.')
+  }
   const account =
     options.account && (await createAccount(options.models, options.account))
 
@@ -567,8 +579,24 @@ export async function openWorkspace(
     })
     // Nothing runs yet, so any run still under way was cut off by a stop.
     await toolRuns.recover()
+    const usage = createUsage(harness, {
+      timeZone: options.timeZone,
+      now: options.now ?? Date.now,
+    })
+    const proactive = createProactive({
+      harness,
+      models: options.models,
+      decide,
+      usage,
+      cap: maxProactiveCalls,
+      timeZone: options.timeZone,
+      now: options.now ?? Date.now,
+      context,
+    })
     const monitors = createMonitors(harness, {
       tools: toolRuns,
+      triage: proactive.notice,
+      memoryOf: settings.memoryOf,
       images,
       post: rooms.postNotice,
       notify: options.notify,
@@ -918,10 +946,7 @@ export async function openWorkspace(
       ),
       questions: { answer: questions.answer },
       plugins: options.plugins ?? [],
-      usage: createUsage(harness, {
-        timeZone: options.timeZone,
-        now: options.now ?? Date.now,
-      }),
+      usage,
       // Settles once plugins have closed too, so hosts never cut their
       // clean-up short. A failed clean-up is reported by `dismiss()`.
       closed: harness.closed.then(async (end) => {
