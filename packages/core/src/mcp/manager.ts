@@ -15,7 +15,11 @@ import {
   updateToolSettings,
 } from '../connections/tool-settings.ts'
 import type { QuestionsApi } from '../questions/index.ts'
-import { openConnection, type McpChoices } from './connection.ts'
+import {
+  openConnection,
+  type McpChoices,
+  type McpInvocation,
+} from './connection.ts'
 import { unavailableTools } from './unavailable.ts'
 import {
   McpServers,
@@ -237,6 +241,12 @@ export async function createMcp(
     extension: unavailableTools(registry, () => [...entries.keys()]),
     /** Every configured server's name, connected or not. */
     names: () => [...entries.keys()],
+    /**
+     * Calls a tool directly, outside Pi: once, with no task or replay, as a
+     * person's run does. Throws for a server that isn't configured.
+     */
+    call: (input: McpInvocation & { server: string }) =>
+      get(input.server).call(input, BACKGROUND_CONTEXT),
     close: async () => {
       lifetime.abort()
       await edits

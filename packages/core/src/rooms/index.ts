@@ -11,6 +11,7 @@ import {
   type EntryId,
   type Harness,
   type TaskId,
+  type Tx,
   type WatchHandle,
 } from '@earendil-works/pi-durable'
 import { fileRefs, type FileId, type FileStore } from '../files/index.ts'
@@ -43,10 +44,12 @@ import {
   post,
   REPLY_KIND,
   retryTurn,
+  TOOL_RUN_KIND,
   type Mention,
   type ReplyData,
   type TurnInput,
   type TurnResult,
+  type ToolRunData,
 } from './log.ts'
 import {
   archiveRoom,
@@ -73,6 +76,7 @@ export type HistoryQuery = Pick<
 export type HistoryPage = Page<EntryRecord, Cursor>
 
 export type {
+  ToolRunData,
   HandoffData,
   Mention,
   NoteData,
@@ -81,7 +85,7 @@ export type {
   RoomPreview,
   RoomScheduledData,
 } from './log.ts'
-export { MAX_DEPTH, REPLY_KIND } from './log.ts'
+export { MAX_DEPTH, REPLY_KIND, TOOL_RUN_KIND } from './log.ts'
 export { RoomError } from './rooms.ts'
 export type { Room, RoomChange, RoomId, RoomSetup } from './rooms.ts'
 export type { RoomListing, RoomsState, RoomTurn } from './listing.ts'
@@ -420,6 +424,13 @@ export function createRooms(
       hooks: [answer.hook],
     }),
     postScheduled,
+    /**
+     * Records a tool a person ran, in the commit `tx`: shown in the room and
+     * to its Familiars on their next turn, with no turn of its own. Once per
+     * request ID. A run that was under way is recorded in a room closed since.
+     */
+    postToolRun: (tx: Tx, room: RoomId, data: ToolRunData) =>
+      post(tx, turn, room, { kind: TOOL_RUN_KIND, data }, data.requestId),
     api,
   }
 }
