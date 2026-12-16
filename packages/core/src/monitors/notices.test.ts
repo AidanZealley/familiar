@@ -266,14 +266,20 @@ test('a monitor with context is triaged and judged, charged as proactive, and go
     name: 'Home',
     familiars: [host.familiar().id],
   })
-  await host.familiar().monitors.create({
+  const withPresence = {
     ...tankFull(source.id, host.dm().id),
     signals: {
       tank: { source: source.id, path: 'tank' },
       presence: { source: source.id, path: 'presence' },
     },
-    context: ['presence'],
-  })
+  }
+  // Context only judges the notice: it can't fire it too.
+  await expect(
+    host.familiar().monitors.create({ ...withPresence, context: ['tank'] }),
+  ).rejects.toThrow(/can't be context too/)
+  await host
+    .familiar()
+    .monitors.create({ ...withPresence, context: ['presence'] })
   const texts = async () =>
     (await entriesOf(host.dm(), 'familiar.notice')).map(
       ({ data }) => (data as NoticeData).text,

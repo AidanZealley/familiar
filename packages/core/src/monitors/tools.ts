@@ -190,7 +190,7 @@ export function monitorTools(api: MonitorToolsApi) {
     name: 'monitors__context',
     callers: ['tools'],
     description:
-      'The values your monitors read now: every signal in short, or one in full by its key.',
+      'The values your monitors read now: every signal in short, or one at length by its key.',
     parameters: schema.obj({
       signal: schema.opt(schema.str({ description: 'A key from the summary' })),
     }),

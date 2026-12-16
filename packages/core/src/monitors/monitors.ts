@@ -220,6 +220,15 @@ export function monitorProblem(monitor: NewMonitor): string | undefined {
   if (!Array.isArray(context) || context.some((name) => !known.has(name))) {
     return 'context lists names from signals.'
   }
+  // Context is only read to judge a notice, never to fire or resolve one.
+  const conditions = new Set([
+    ...signalsIn(when),
+    ...(resolved === undefined ? [] : signalsIn(resolved)),
+  ])
+  const both = context.find((name) => conditions.has(name))
+  if (both) {
+    return `${both} is in when or resolved, so it can't be context too: context is only read to judge the notice.`
+  }
   if (
     !isObject(notice) ||
     !text(notice.title, MONITOR_LIMITS.title) ||

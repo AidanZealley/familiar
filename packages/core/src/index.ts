@@ -129,6 +129,7 @@ export {
   SourceError,
   TAGS,
   MAX_PROACTIVE_CALLS,
+  TRIAGE_TIMEOUT_MS,
   judgementPrompt,
   triageOf,
   triageQuestion,

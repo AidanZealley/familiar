@@ -157,6 +157,16 @@ export function decisionChoices(
 
 export type DecisionChoices = ReturnType<typeof decisionChoices>
 
+/** A call's usage when its service reported none. */
+const NO_USAGE: Usage = {
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  totalTokens: 0,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+}
+
 /** `Decide` on the decision model the workspace has chosen now. */
 export function createDecide(
   harness: Harness,
@@ -176,13 +186,14 @@ export function createDecide(
       })
       // An error or abort comes back as a result, not a rejection.
       const answers = result.stopReason === 'stop' ? result.answers : undefined
-      // Spend is only reported: a lost record never costs the answer.
-      if (result.usage) {
+      // Spend is only reported: a lost record never costs the answer. A
+      // proactive call is recorded even with no usage: the cap counts calls.
+      if (result.usage || proactive) {
         const data: DecisionData = {
           provider: result.provider,
           model: result.model,
           at: result.timestamp,
-          usage: result.usage as JsonRepresentation<Usage>,
+          usage: (result.usage ?? NO_USAGE) as JsonRepresentation<Usage>,
         }
         await recordCall(
           harness,

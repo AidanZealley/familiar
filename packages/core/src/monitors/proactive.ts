@@ -25,17 +25,21 @@ import { MONITOR_LIMITS, type Monitor, type Occurrence } from './monitors.ts'
  * notice going out, when a monitor reads context. First the decision model
  * triages, choosing between sending the notice as written and judging it;
  * then, if it chose to judge, a judgement turn rewrites the notice's words
- * from the values and context. Every call goes through one serial gate
- * that counts this month's proactive calls in the usage ledger first, so
- * the cap holds even when deliveries run at once. Over the cap, or with no
+ * from the values and context. Every call is admitted by one gate, which
+ * counts this month's proactive calls in the usage ledger plus those in
+ * flight, admitting one at a time, so the cap holds even when deliveries
+ * run at once. Over the cap, or with no
  * decision model, a notice goes as written.
  */
 
 /** Proactive calls a workspace makes in a calendar month, by default. */
 export const MAX_PROACTIVE_CALLS = 300
 
-const TRIAGE_TIMEOUT_MS = 5_000
+/** How long a triage call may take before the notice goes as written. */
+export const TRIAGE_TIMEOUT_MS = 5_000
 const JUDGEMENT_TIMEOUT_MS = 30_000
+/** A judgement turn's output ceiling, reasoning included: a cost cap, not a length. */
+const JUDGEMENT_MAX_TOKENS = 2_000
 
 /** How much of each value's JSON a proactive call sees. */
 const VALUE_CLIP = 400
@@ -156,25 +160,44 @@ export type ProactiveOptions = {
 /** The words a firing's notice goes with, made by proactive calls under the cap. */
 export function createProactive(options: ProactiveOptions) {
   const { harness, models, cap, timeZone, now, context } = options
-  let tail = Promise.resolve()
+  /** Admissions so far, each after the one before it. */
+  let admitting = Promise.resolve()
+  /**
+   * Calls admitted and not yet finished. Written only by `gated`; in memory,
+   * as nothing is in flight after a restart.
+   */
+  let inFlight = 0
 
   /**
-   * Runs `call` after every proactive call before it, if this month's count
-   * in the ledger is under the cap; else undefined. `call` records itself
-   * before it resolves, so the next count sees it.
+   * Runs `call` if this month's count in the ledger plus the calls in
+   * flight is under the cap; else undefined. Only admission is serial:
+   * admitted calls run at once. `call` records itself before it resolves,
+   * so once it's out of flight the ledger counts it.
    */
-  const gated = <T>(call: () => Promise<T | undefined>) => {
-    const run = tail.then(async () =>
-      (await options.usage.count('proactive', monthStart(now(), timeZone))) <
-      cap
-        ? call()
-        : undefined,
-    )
-    tail = run.then(
+  const gated = async <T>(call: () => Promise<T | undefined>) => {
+    const admitted = admitting.then(async () => {
+      const used = await options.usage.count(
+        'proactive',
+        monthStart(now(), timeZone),
+      )
+      if (used + inFlight >= cap) {
+        return false
+      }
+      inFlight++
+      return true
+    })
+    admitting = admitted.then(
       () => {},
       () => {},
     )
-    return run
+    if (!(await admitted)) {
+      return undefined
+    }
+    try {
+      return await call()
+    } finally {
+      inFlight--
+    }
   }
 
   /** A judgement turn's words, recorded in the Familiar's upkeep; undefined if none came. */
@@ -186,6 +209,7 @@ export function createProactive(options: ProactiveOptions) {
     }
     const message = await models.completeSimple(found, judgementPrompt(input), {
       signal: AbortSignal.timeout(JUDGEMENT_TIMEOUT_MS),
+      maxTokens: JUDGEMENT_MAX_TOKENS,
       ...(thinkingLevel !== 'off' && {
         reasoning: thinkingLevel as ThinkingLevel,
       }),

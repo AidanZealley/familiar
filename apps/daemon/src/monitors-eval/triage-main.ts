@@ -1,4 +1,5 @@
 import { parseArgs } from 'node:util'
+import { TRIAGE_TIMEOUT_MS } from '@familiar-ai/core'
 import { evalDirectory } from '../memory-eval/longmem-data.ts'
 import { saveResult } from '../memory-eval/results.ts'
 import { FIRINGS, runTriage } from './triage.ts'
@@ -31,7 +32,7 @@ const score = await runTriage(
   async (context) => {
     const started = performance.now()
     const result = await models.classify(model, context, {
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(TRIAGE_TIMEOUT_MS),
     })
     return { result, ms: Math.round(performance.now() - started) }
   },

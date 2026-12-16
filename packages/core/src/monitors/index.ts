@@ -87,6 +87,7 @@ export {
   createProactive,
   judgementPrompt,
   MAX_PROACTIVE_CALLS,
+  TRIAGE_TIMEOUT_MS,
   triageOf,
   triageQuestion,
   type Proactive,
