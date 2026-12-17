@@ -612,6 +612,26 @@ export async function openWorkspace(
           await tx.doc(AgentDoc, familiar),
           available(),
         ).mcp.includes(connection),
+      // Through the connections, which exist further down, once monitors run.
+      resources: {
+        subscribe: (resource, listener) =>
+          mcp.resources.subscribe(resource, listener),
+        read: (resource) => mcp.resources.read(resource),
+        offered: async (familiar) => {
+          const { mcp: used } = capabilitiesOf(
+            await harness.snapshot(AgentDoc, familiar, context),
+            available(),
+          )
+          const offered = await Promise.all(
+            used.map(async (connection) =>
+              (await mcp.resources.list(connection).catch(() => [])).map(
+                (resource) => ({ connection, ...resource }),
+              ),
+            ),
+          )
+          return offered.flat()
+        },
+      },
       now: options.now ?? Date.now,
       ...(options.setTimer && { setTimer: options.setTimer }),
       report: (error) =>

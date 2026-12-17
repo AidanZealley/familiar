@@ -7,6 +7,7 @@ import {
   type SetTimer,
   type Tx,
 } from '@earendil-works/pi-durable'
+import type { McpResources } from '../mcp/manager.ts'
 import type { ToolRead, ToolRunsApi } from '../tool-runs/index.ts'
 import {
   familiarDoc,
@@ -152,6 +153,8 @@ export function readValue(text: string): JsonValue {
 
 export type EvaluatorOptions = {
   read: ToolRunsApi['read']
+  /** Subscribes to an MCP resource until the returned function is called. */
+  subscribe: McpResources['subscribe']
   now: () => number
   setTimer: SetTimer
   /**
@@ -172,6 +175,9 @@ export type EvaluatorOptions = {
 /** What a poller reads, through its one Familiar's access. */
 type Poll = { familiar: FamiliarId; tool: string; args: JsonObject }
 
+/** A running poller or subscription: what writes one value key. */
+type Reader = { stop(): void }
+
 /**
  * The one evaluator of a workspace: an actor with a serial mailbox. It is
  * the only writer of what it holds a copy of: configuration changes
@@ -180,7 +186,7 @@ type Poll = { familiar: FamiliarId; tool: string; args: JsonObject }
  * changes values or what is watched, evaluates every monitor, commits the
  * transitions in one commit, and only then publishes the new values and
  * states. Restart is a reconcile, not a replay: stored states and values,
- * then polled ones as they're read.
+ * then polled and subscribed ones as they're read.
  */
 export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   const context = BACKGROUND_CONTEXT
@@ -195,8 +201,11 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   /** The latest value of each source in use, by value key; absent is unknown. */
   let values = new Map<string, JsonValue>()
   const health = new Map<string, SourceHealth>()
-  /** Running pollers by value key. */
-  const pollers = new Map<string, { stop(): void }>()
+  /**
+   * Running pollers and subscriptions by value key: each key's one writer,
+   * its results handled in this mailbox.
+   */
+  const readers = new Map<string, Reader>()
   /** Each poll under way: its read, then its result's turn in the mailbox. */
   const polling = new Set<Promise<void>>()
   let cancelTimer: (() => void) | undefined
@@ -349,7 +358,7 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     states = next
     silent = nextSilent
     armTimer(time)
-    reconcilePollers()
+    reconcileReaders()
   }
 
   /**
@@ -408,7 +417,61 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     await reconcile()
   }
 
-  const startPoller = (key: string, poll: Poll) => {
+  /**
+   * A read's result for `key`, in the mailbox: its value or unknown, and
+   * the source's health. Nothing once its reader stopped: its source is no
+   * longer watched, so it has no value to set.
+   */
+  const settle = async (
+    key: string,
+    running: () => boolean,
+    result:
+      | { outcome: 'read'; text: string }
+      | { outcome: 'failed' | 'unavailable'; message?: string },
+  ) => {
+    if (!running()) {
+      return
+    }
+    if (result.outcome === 'read') {
+      setHealth(key, 'ok')
+    } else {
+      setHealth(
+        key,
+        'failing',
+        result.outcome === 'failed'
+          ? result.message
+          : "The tool is not one of the Familiar's read-only tools now.",
+      )
+    }
+    await evaluateAll(
+      new Map([
+        [key, result.outcome === 'read' ? readValue(result.text) : undefined],
+      ]),
+    )
+  }
+
+  /**
+   * Subscribes to a resource: the connection reads it once it's
+   * subscribed and again on each change, and says when it's lost.
+   */
+  const startSubscription = (
+    key: string,
+    resource: { connection: string; uri: string },
+  ): Reader => {
+    let running = true
+    setHealth(key, 'waiting')
+    const unsubscribe = options.subscribe(resource, (read) => {
+      void send(() => settle(key, () => running, read)).catch(() => {})
+    })
+    return {
+      stop: () => {
+        running = false
+        unsubscribe()
+      },
+    }
+  }
+
+  const startPoller = (key: string, poll: Poll): Reader => {
     let cancel: (() => void) | undefined
     let running = true
     const read = async () => {
@@ -418,31 +481,7 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
           outcome: 'failed',
           ...(error instanceof Error && { message: error.message }),
         }))
-      await send(async () => {
-        // Stopped, its source is no longer watched: no value to set.
-        if (!running) {
-          return
-        }
-        if (result.outcome === 'read') {
-          setHealth(key, 'ok')
-        } else {
-          setHealth(
-            key,
-            'failing',
-            result.outcome === 'failed'
-              ? result.message
-              : "The tool is not one of the Familiar's read-only tools now.",
-          )
-        }
-        await evaluateAll(
-          new Map([
-            [
-              key,
-              result.outcome === 'read' ? readValue(result.text) : undefined,
-            ],
-          ]),
-        )
-      }).catch(() => {})
+      await send(() => settle(key, () => running, result)).catch(() => {})
       if (running) {
         cancel = options.setTimer(tick, POLL_EVERY_MS, { background: false })
       }
@@ -452,45 +491,57 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
       polling.add(under)
       void under.finally(() => polling.delete(under))
     }
-    pollers.set(key, {
+    setHealth(key, 'waiting')
+    void tick()
+    return {
       stop: () => {
         running = false
         cancel?.()
       },
-    })
-    setHealth(key, 'waiting')
-    void tick()
+    }
   }
 
   /**
-   * Pollers are derived: one per Familiar and polled source its monitors
-   * read, through its own access. Ten of its monitors on one sensor make
-   * one call.
+   * Readers are derived: one poller per Familiar and polled source its
+   * monitors read, through its own access, so ten of its monitors on one
+   * sensor make one call; and one subscription per resource any monitor
+   * reads. Each starts when first wanted and stops, its value and health
+   * dropped, once no monitor reads it.
    */
-  const reconcilePollers = () => {
-    const wanted = new Map<string, Poll>()
+  const reconcileReaders = () => {
+    const wanted = new Map<string, () => Reader>()
     for (const monitor of monitors) {
       for (const ref of Object.values(monitor.signals)) {
+        const key = valueKey(monitor.familiar, ref)
         if ('tool' in ref) {
-          wanted.set(valueKey(monitor.familiar, ref), {
-            familiar: monitor.familiar,
-            tool: ref.tool,
-            args: ref.args,
-          })
+          wanted.set(key, () =>
+            startPoller(key, {
+              familiar: monitor.familiar,
+              tool: ref.tool,
+              args: ref.args,
+            }),
+          )
+        } else if ('resource' in ref) {
+          wanted.set(key, () =>
+            startSubscription(key, {
+              connection: ref.connection,
+              uri: ref.resource,
+            }),
+          )
         }
       }
     }
-    for (const [key, poller] of pollers) {
+    for (const [key, reader] of readers) {
       if (!wanted.has(key)) {
-        poller.stop()
-        pollers.delete(key)
+        reader.stop()
+        readers.delete(key)
         values.delete(key)
         health.delete(key)
       }
     }
-    for (const [key, poll] of wanted) {
-      if (!pollers.has(key) && !stopped) {
-        startPoller(key, poll)
+    for (const [key, start] of wanted) {
+      if (!readers.has(key) && !stopped) {
+        readers.set(key, start())
       }
     }
   }
@@ -593,14 +644,14 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     health: () => Object.fromEntries(health),
     /** Monitors' states as last committed. */
     states: () => states,
-    /** Stops for good: no timer, no pollers, no more messages. */
+    /** Stops for good: no timer, no readers, no more messages. */
     stop: () => {
       stopped = true
       cancelTimer?.()
-      for (const poller of pollers.values()) {
-        poller.stop()
+      for (const reader of readers.values()) {
+        reader.stop()
       }
-      pollers.clear()
+      readers.clear()
     },
   }
 }

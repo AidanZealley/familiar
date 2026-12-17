@@ -10,7 +10,8 @@ import { canonical } from './conditions.ts'
 /**
  * Where a monitor's values come from. A webhook source is the workspace's,
  * granted to Familiars here. A polled source is one of a connection's
- * read-only tools, so the connection's grant is its own.
+ * read-only tools, and a subscribed one a resource a connection lets
+ * clients subscribe to, so the connection's grant is their own.
  */
 export type WebhookSource = {
   id: string
@@ -55,6 +56,8 @@ export const PushedValues = defineDocFamily<
 export type SignalRef =
   | { source: string; path: string }
   | { tool: string; args: JsonObject; path: string }
+  /** A resource by its URI, on the MCP connection `connection`. */
+  | { connection: string; resource: string; path: string }
 
 /**
  * A source's key: what it answers, whoever reads it. "One Familiar per
@@ -64,7 +67,9 @@ export type SignalRef =
 export const sourceKey = (ref: SignalRef) =>
   'source' in ref
     ? `webhook ${ref.source}`
-    : `poll ${ref.tool} ${canonical(ref.args)}`
+    : 'tool' in ref
+      ? `poll ${ref.tool} ${canonical(ref.args)}`
+      : `resource ${ref.connection} ${ref.resource}`
 
 /** A signal's key, by which "one Familiar per signal per person" is checked. */
 export const signalKey = (ref: SignalRef) => `${sourceKey(ref)} ${ref.path}`
@@ -72,12 +77,14 @@ export const signalKey = (ref: SignalRef) => `${sourceKey(ref)} ${ref.path}`
 /**
  * Where `familiar`'s value of `ref` is kept: a polled tool is read through
  * each Familiar's own access, so one Familiar's monitors never see a value
- * another read, and its monitors on one tool share one poller.
+ * another read, and its monitors on one tool share one poller. A resource
+ * is the workspace's connection's, read once for every Familiar whose
+ * monitors may read it: one subscription however many watch it.
  */
 export const valueKey = (familiar: FamiliarId, ref: SignalRef) =>
-  'source' in ref
-    ? `webhook ${ref.source}`
-    : `poll ${familiar} ${ref.tool} ${canonical(ref.args)}`
+  'tool' in ref
+    ? `poll ${familiar} ${ref.tool} ${canonical(ref.args)}`
+    : sourceKey(ref)
 
 /** The longest name a source may have. */
 export const SOURCE_NAME_LENGTH = 80
