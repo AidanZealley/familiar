@@ -18,6 +18,7 @@ const serverSchema = z.object({
     z.object({
       type: z.literal('http'),
       url: z.url(),
+      listenForUpdates: z.boolean().optional(),
       auth: z.object({ type: z.enum(['none', 'bearer']) }),
     }),
     z.object({
@@ -78,6 +79,7 @@ export type McpApi = {
   add(server: McpServer): Promise<void>
   remove(name: string): Promise<void>
   reconnect(name: string): Promise<void>
+  setListenForUpdates(name: string, enabled: boolean): Promise<void>
   /** Chooses how its tools reach the model; null lets its weight decide. */
   setMode(name: string, mode: McpMode | null): Promise<void>
 }

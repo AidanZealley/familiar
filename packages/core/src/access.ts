@@ -22,6 +22,7 @@ export type WorkspaceOperation =
   | 'mcp.remove'
   | 'mcp.reconnect'
   | 'mcp.setMode'
+  | 'mcp.setListenForUpdates'
   | 'familiars.list'
   | 'familiars.create'
   | 'defaults.get'

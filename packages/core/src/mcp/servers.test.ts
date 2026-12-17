@@ -116,8 +116,13 @@ function mcpServer() {
       session = { server, transport }
     }
     const response = await session.transport.handleRequest(request)
-    if (session.transport.sessionId) {
-      sessions.set(session.transport.sessionId, session)
+    const sessionId = session.transport.sessionId
+    if (sessionId) {
+      if (request.method === 'DELETE' && response.ok) {
+        sessions.delete(sessionId)
+      } else {
+        sessions.set(sessionId, session)
+      }
     }
     if (state.dropResponse && message?.method === 'tools/call') {
       state.dropResponse = false
@@ -173,10 +178,14 @@ const use = (host: TestHost, name = home.name) =>
 async function connected(
   server: ReturnType<typeof mcpServer>,
   fetch = server.fetch,
+  listenForUpdates = false,
 ) {
   const host = await testHost({ secrets: memorySecrets(), mcpFetch: fetch })
   const familiar = host.workspace()
-  await familiar.mcp.add(home)
+  await familiar.mcp.add({
+    ...home,
+    transport: { ...home.transport, listenForUpdates },
+  })
   await use(host)
   await familiar.connections.setSecret(connection, 'token', server.state.token)
   await expect.poll(() => status(familiar)).toBe('connected')
@@ -306,6 +315,17 @@ test('a connection waits for its token, persists, follows tool changes and is cl
       (request) => request.url === home.transport.url,
     ),
   ).toBe(true)
+
+  expect(
+    server.state.requests.some((request) => request.method === 'GET'),
+  ).toBe(false)
+  await familiar.mcp.setListenForUpdates(home.name, true)
+  await expect.poll(() => status(familiar)).toBe('connected')
+  await expect
+    .poll(() =>
+      server.state.requests.some((request) => request.method === 'GET'),
+    )
+    .toBe(true)
 
   // The server's own change notice refreshes the tools, and they survive a restart.
   server.state.tools = [
@@ -640,7 +660,7 @@ test.for(['accept', 'decline'] as const)(
   'a server asks mid-call and the person answers: %s',
   async (action) => {
     const server = mcpServer()
-    const host = await connected(server)
+    const host = await connected(server, server.fetch, true)
     server.state.call = async (_request, context) => {
       const answer = await context.mcpReq.elicitInput({
         message: 'Start printing benchy.gcode?',
