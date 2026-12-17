@@ -9,6 +9,7 @@ import type { FamiliarId } from '../workspace/familiars.ts'
 import type { Condition } from './conditions.ts'
 import {
   MONITOR_LIMITS,
+  MonitorError,
   PROACTIVITY,
   TAGS,
   type Monitor,
@@ -82,6 +83,35 @@ const describe = ({ id, notice, signals, state, proactivity }: MonitorView) =>
   )
     .map(([name, ref]) => `${name} = ${signalKey(ref)}`)
     .join(', ')}`
+
+/** The watch parameter a monitor's field is written as, where it differs. */
+const PARAMETER: Record<string, string> = {
+  for: 'for_seconds',
+  'notice.title': 'title',
+  'notice.text': 'text',
+}
+
+/**
+ * Runs `create`, turning a refusal into one error listing every problem
+ * by the parameter it's in, so the model can fix them all in one retry.
+ */
+async function refusedAs<T>(create: () => Promise<T>) {
+  try {
+    return await create()
+  } catch (error) {
+    if (!(error instanceof MonitorError)) {
+      throw error
+    }
+    const lines = error.problems.map(({ path, message }) => {
+      const field = PARAMETER[path] ?? path
+      return field ? `- ${field}: ${message}` : `- ${message}`
+    })
+    throw new Error(
+      `Not watching. Fix ${lines.length === 1 ? 'this' : `all ${lines.length}`} and call again:\n${lines.join('\n')}`,
+      { cause: error },
+    )
+  }
+}
 
 const object = schema.unsafe<JsonObject>({ type: 'object' })
 
@@ -172,25 +202,27 @@ export function monitorTools(api: MonitorToolsApi) {
         throw new Error('A monitor is made in a room, for someone in it.')
       }
       const { announce, for_seconds, signals, ...rest } = args
-      const { monitor, dryRun } = await api.create(
-        owner,
-        {
-          ...rest,
-          signals: signals as Record<string, SignalRef>,
-          ...(for_seconds !== undefined && {
-            for: Math.round(for_seconds * 1000),
-          }),
-          notice: { title: args.title, text: args.text },
-          room: room as RoomId,
-          people: [creator.id],
-          creator,
-        } as NewMonitor,
-        announce,
+      const { monitor, dryRun } = await refusedAs(() =>
+        api.create(
+          owner,
+          {
+            ...rest,
+            signals: signals as Record<string, SignalRef>,
+            ...(for_seconds !== undefined && {
+              for: Math.round(for_seconds * 1000),
+            }),
+            notice: { title: args.title, text: args.text },
+            room: room as RoomId,
+            people: [creator.id],
+            creator,
+          } as NewMonitor,
+          announce,
+        ),
       )
       const holds =
         dryRun.when === null ? 'unknown yet' : dryRun.when ? 'yes' : 'no'
       return text(
-        `Watching as ${monitor.id}. Values now: ${JSON.stringify(dryRun.values)}. Does when hold now: ${holds}. If a value is null, the path or source is likely wrong: stop it (monitors__stop) and try again.`,
+        `Watching as ${monitor.id}. Values now: ${JSON.stringify(dryRun.values)}. Does when hold now: ${holds}. A null value is null or not available yet (no value from its source, its connection down, or a failed read): if the source is wrong, stop it (monitors__stop).`,
       )
     },
   })

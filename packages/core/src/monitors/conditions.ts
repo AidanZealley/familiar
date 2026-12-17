@@ -1,4 +1,5 @@
 import type { JsonValue } from '@earendil-works/chord/json'
+import type { MonitorProblem } from './monitors.ts'
 
 /**
  * Structured conditions, not a language: `all / any / not` over
@@ -51,67 +52,103 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /**
- * Why `value` isn't a condition over `names`, in words a model can act
- * on; undefined if it is one.
+ * Every way `value` isn't a condition over `names`, each at its place
+ * under `at` (such as `when.all[0].above`); none if it is one.
  */
-export function conditionProblem(
+export function conditionProblems(
   value: unknown,
   names: ReadonlySet<string>,
-): string | undefined {
+  at: string,
+): MonitorProblem[] {
+  const problems: MonitorProblem[] = []
   let nodes = 0
-  const check = (node: unknown): string | undefined => {
+  const check = (node: unknown, path: string) => {
     if (++nodes > CONDITION_NODES) {
-      return `Keep a condition to ${CONDITION_NODES} parts.`
+      if (nodes === CONDITION_NODES + 1) {
+        problems.push({
+          code: 'limit',
+          path: at,
+          message: `Keep a condition to ${CONDITION_NODES} parts.`,
+        })
+      }
+      return
     }
     if (!isObject(node)) {
-      return 'A condition is an object.'
+      problems.push({
+        code: 'shape',
+        path,
+        message: 'A condition is an object.',
+      })
+      return
     }
     const keys = Object.keys(node)
     if (keys.length === 1 && (keys[0] === 'all' || keys[0] === 'any')) {
-      const list = node[keys[0]]
+      const key = keys[0]
+      const list = node[key]
       if (!Array.isArray(list) || list.length === 0) {
-        return `${keys[0]} takes a list of conditions.`
+        problems.push({
+          code: 'shape',
+          path: `${path}.${key}`,
+          message: `${key} takes a list of conditions.`,
+        })
+        return
       }
-      for (const item of list) {
-        const problem = check(item)
-        if (problem) {
-          return problem
-        }
-      }
-      return undefined
+      list.forEach((item, index) => check(item, `${path}.${key}[${index}]`))
+      return
     }
     if (keys.length === 1 && keys[0] === 'not') {
-      return check(node.not)
+      check(node.not, `${path}.not`)
+      return
     }
     const test = keys.filter((key) => key !== 'signal')
     if (keys.length !== 2 || test.length !== 1) {
-      return 'A test is { signal, is | above | below | changed }.'
+      problems.push({
+        code: 'shape',
+        path,
+        message:
+          'A condition is {all:[…]}, {any:[…]}, {not:…} or a test { signal, is | above | below | changed }.',
+      })
+      return
     }
     if (typeof node.signal !== 'string' || !names.has(node.signal)) {
-      return `${String(node.signal)} is not one of this monitor's signals.`
+      problems.push({
+        code: 'unknown_signal',
+        path: `${path}.signal`,
+        message: `${String(node.signal)} is not one of this monitor's signals.`,
+      })
     }
     const [kind] = test as [string]
     const operand = node[kind]
+    const wrong = (message: string) =>
+      problems.push({ code: 'shape', path: `${path}.${kind}`, message })
     switch (kind) {
       case 'is':
-        return operand === undefined ? 'is takes a value.' : undefined
+        if (operand === undefined) {
+          wrong('is takes a value.')
+        }
+        return
       case 'above':
       case 'below':
-        return typeof operand === 'number' && Number.isFinite(operand)
-          ? undefined
-          : `${kind} takes a number.`
+        if (typeof operand !== 'number' || !Number.isFinite(operand)) {
+          wrong(`${kind} takes a number.`)
+        }
+        return
       case 'changed':
-        return operand === true ? undefined : 'changed takes true.'
+        if (operand !== true) {
+          wrong('changed takes true.')
+        }
+        return
       default:
-        return `${kind} is not a test: use is, above, below or changed.`
+        wrong(`${kind} is not a test: use is, above, below or changed.`)
     }
   }
-  return check(value)
+  check(value, at)
+  return problems
 }
 
 /**
  * The value at a dot path of object keys such as `data.state`; '' is the
- * whole. A path never picks a place in a list (see `monitorProblem`).
+ * whole. A path never picks a place in a list (see `monitorProblems`).
  */
 export function pick(value: JsonValue | undefined, path: string) {
   let found: JsonValue | undefined = value

@@ -647,9 +647,12 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
         await send(async () => {}).catch(() => {})
       } while (polling.size > 0 && !stopped)
     },
-    /** A signal's current value as the evaluator holds it, for a dry run. */
-    valueOf: (monitor: Monitor, ref: SignalRef) =>
-      valueIn(values, monitor, ref),
+    /**
+     * The whole value `familiar` reads from `ref`'s source as the evaluator
+     * holds it, before its path picks from it; undefined while unknown.
+     */
+    sourceValue: (familiar: FamiliarId, ref: SignalRef) =>
+      values.get(valueKey(familiar, ref)),
     /** Each source's health, by value key. */
     health: () => Object.fromEntries(health),
     /** Monitors' states as last committed. */
