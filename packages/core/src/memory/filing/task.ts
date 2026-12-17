@@ -52,6 +52,11 @@ import {
 } from './batch.ts'
 import { filingInstructions, profileInstructions } from './prompts.ts'
 import type { FilingWatch } from './watch.ts'
+import {
+  candidateInstructions,
+  renderCandidate,
+  watchTool,
+} from './candidate.ts'
 
 /**
  * Memory's background work: one task per Familiar that sleeps until
@@ -91,10 +96,10 @@ export const Filing = defineDocFamily<FilingState, null>({
 export const FILING_EXTENSION = 'familiar.filing'
 
 /**
- * Filing's for a Familiar with something to watch: its `file` also takes a
- * monitor candidate. Like FILING_EXTENSION, only memory's calls get it.
+ * The candidate call's, after filing, for a Familiar with something to
+ * watch. Like FILING_EXTENSION, only memory's calls get it.
  */
-export const WATCHING_EXTENSION = 'familiar.filing.watching'
+export const CANDIDATE_EXTENSION = 'familiar.filing.candidate'
 
 type Input = { familiar: FamiliarId }
 
@@ -108,9 +113,9 @@ type Step =
       messages: BatchMessage[]
       through: EntryId
       pages: string[]
-      /** It was offered `watch`: only then is a candidate taken. */
-      watching?: true
     } & Call)
+  /** Filed; a Familiar with something to watch asks for its one candidate. */
+  | ({ phase: 'candidate'; messages: BatchMessage[] } & Call)
   | { phase: 'profile' }
   | ({ phase: 'profiling'; subject: string; changed: number } & Call)
 
@@ -243,11 +248,9 @@ export function createFiling(options: FilingOptions) {
               await tx.doc(Pages, keyOf(familiar, subject), null),
             )
           }
-          const watching = await options.watch?.summary(tx, familiar)
           const input = renderBatch(selected, memory, pages, {
             rooms: await tx.doc(Rooms),
             schedules: await familiarDoc(tx, Schedules, familiar),
-            ...(watching && { watching }),
             name: record.name,
             timeZone,
           })
@@ -256,12 +259,11 @@ export function createFiling(options: FilingOptions) {
             messages: selected.messages,
             through: selected.end!,
             pages: [...pages.keys()],
-            ...(watching && { watching: true }),
             ...(await startCall(
               tx,
               record,
-              filingInstructions(record.name, !!watching),
-              [watching ? watchingExtension : filingExtension],
+              filingInstructions(record.name),
+              [filingExtension],
               input,
             )),
           })
@@ -306,32 +308,63 @@ export function createFiling(options: FilingOptions) {
           left = rejected.length
             ? new FilingRejected(rejected, args.notes?.length ?? 0)
             : undefined
-          // A candidate rests on a person's words, like a note.
-          const watch =
-            args.watch && evidenceFor(step.messages, [], args.watch.quote)
-          const about = clipText(args.watch?.about ?? '', LIMITS.line)
-          if (
-            options.watch &&
-            step.watching &&
-            watch &&
-            about &&
-            watch.message.room !== undefined
-          ) {
-            await options.watch.candidate(tx, familiar, {
-              about,
-              quote: clipText(args.watch!.quote, LIMITS.quote),
-              author: watch.said,
-              room: watch.message.room,
-            })
-          }
           // What was filed and the mark, in one commit.
           ;(await familiarDoc(tx, Filing, familiar)).through = step.through
-          return next({ phase: 'select' })
+          // Then, for a Familiar with something to watch, its candidate call.
+          const watching = await options.watch?.summary(tx, familiar)
+          if (!watching) {
+            return next({ phase: 'select' })
+          }
+          const record = await familiarRecord(tx, familiar)
+          return next({
+            phase: 'candidate',
+            messages: step.messages,
+            ...(await startCall(
+              tx,
+              record,
+              candidateInstructions(record.name),
+              [candidateExtension],
+              renderCandidate(step.messages, watching, {
+                rooms: await tx.doc(Rooms),
+                name: record.name,
+                timeZone,
+              }),
+            )),
+          })
         }, context)
         if (left) {
           runtime.report(left)
         }
         return after
+      },
+
+      candidate: async (task, runtime, context) => {
+        const step = task.state.checkpoint
+        const content = await ask(runtime, step, context)
+        const call = content?.find(
+          (part) => part.type === 'toolCall' && part.name === 'watch_candidate',
+        )
+        return runtime.commit(async (tx) => {
+          const args = call?.arguments as
+            { about?: string; quote?: string } | undefined
+          // A candidate rests on a person's words, like a note.
+          const found = args && evidenceFor(step.messages, [], args.quote ?? '')
+          const about = clipText(args?.about ?? '', LIMITS.line)
+          if (
+            options.watch &&
+            found &&
+            about &&
+            found.message.room !== undefined
+          ) {
+            await options.watch.candidate(tx, task.input.familiar, {
+              about,
+              quote: clipText(args!.quote!, LIMITS.quote),
+              author: found.said,
+              room: found.message.room,
+            })
+          }
+          return next({ phase: 'select' })
+        }, context)
       },
 
       profile: (task, runtime, context) =>
@@ -403,15 +436,15 @@ export function createFiling(options: FilingOptions) {
   const filingExtension: Extension = defineExtension({
     name: FILING_EXTENSION,
     tasks: [NightTask],
-    tools: [fileTool(false)],
+    tools: [fileTool],
   })
-  const watchingExtension: Extension = defineExtension({
-    name: WATCHING_EXTENSION,
-    tools: [fileTool(true)],
+  const candidateExtension: Extension = defineExtension({
+    name: CANDIDATE_EXTENSION,
+    tools: [watchTool],
   })
 
   return {
-    extensions: [filingExtension, watchingExtension],
+    extensions: [filingExtension, candidateExtension],
 
     /** Ensures `familiar`'s one task is running. */
     start: async (tx: Tx, familiar: FamiliarId) => {

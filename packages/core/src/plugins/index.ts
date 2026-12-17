@@ -51,6 +51,7 @@ export const CORE_TOOLS: ReadonlySet<string> = new Set([
   'remember',
   'file',
   'tidy',
+  'watch_candidate',
   'schedule',
   'list_schedules',
   'update_schedule',

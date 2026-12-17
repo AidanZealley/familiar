@@ -57,10 +57,10 @@ return await tools.monitors__watch({
   proactivity: 'notify',
 })`
 
-test("filing's candidate becomes an announced monitor through a set-up turn that can only read, and a stopped one never comes back", async () => {
+test("the candidate call's candidate becomes an announced monitor through a set-up turn that can only read, and a stopped one never comes back", async () => {
   const clock = fakeClock(timeAt('2026-03-06 09:00'))
   const { calls, transport } = home()
-  const filings: string[] = []
+  const candidates: string[] = []
   let about = 'the dehumidifier tank'
   const host = await testHost({
     timeZone: TEST_ZONE,
@@ -70,13 +70,17 @@ test("filing's candidate becomes an announced monitor through a set-up turn that
     models: scriptedModels((request) => {
       const input = said(request.context)
       if (input.includes('You keep the memory of')) {
-        filings.push(input)
-        const args: FileArgs = {
-          watch: { about, quote: 'tank' },
-        }
+        const args: FileArgs = {}
         return fauxAssistantMessage([fauxToolCall('file', args)], {
           stopReason: 'toolUse',
         })
+      }
+      if (input.includes('You look out for')) {
+        candidates.push(input)
+        return fauxAssistantMessage(
+          [fauxToolCall('watch_candidate', { about, quote: 'tank' })],
+          { stopReason: 'toolUse' },
+        )
       }
       const latest = request.context.messages.findLast(
         ({ role }) => role === 'user',
@@ -117,7 +121,7 @@ test("filing's candidate becomes an announced monitor through a set-up turn that
   await host.say('The dehumidifier tank was full all night again.')
   clock.advanceTo(timeAt('2026-03-07 04:00'))
   await idle()
-  expect(filings[0]).toContain('Can read: connections home.')
+  expect(candidates[0]).toContain('Can read: connections home.')
 
   // Only the announcement shows; the drain was refused, not run.
   const [monitor] = await familiar.monitors.list()
@@ -139,7 +143,7 @@ test("filing's candidate becomes an announced monitor through a set-up turn that
   await host.say('The tank was full again.')
   clock.advanceTo(timeAt('2026-03-08 04:00'))
   await idle()
-  expect(filings[1]).toContain(
+  expect(candidates[1]).toContain(
     'Stopped, never to suggest again: Dehumidifier tank.',
   )
   expect(await familiar.monitors.list()).toEqual([])

@@ -7,7 +7,7 @@ import type {
 } from '@earendil-works/pi-durable'
 import { modelKey, type ModelChoice } from '../conversation/models.ts'
 import type { WorkspaceOptions } from './index.ts'
-import { FILING_EXTENSION, WATCHING_EXTENSION } from '../memory/filing/task.ts'
+import { FILING_EXTENSION, CANDIDATE_EXTENSION } from '../memory/filing/task.ts'
 
 export const DEFAULT_CONTEXT_BUDGET = 128_000
 
@@ -17,7 +17,7 @@ export const DEFAULT_CONTEXT_BUDGET = 128_000
  */
 export const MEMORY_WRITERS: ReadonlySet<string> = new Set([
   FILING_EXTENSION,
-  WATCHING_EXTENSION,
+  CANDIDATE_EXTENSION,
 ])
 
 /** How long a model response may go silent before it fails and is retried. */
