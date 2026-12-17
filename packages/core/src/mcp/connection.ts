@@ -35,6 +35,7 @@ import {
   type McpStatus,
 } from './servers.ts'
 import { declarationTokens, defineTool } from '../tools.ts'
+import { resourceSubscriptions, type ServerResources } from './subscriptions.ts'
 import { toolResult } from './tool-result.ts'
 
 /** One call of a server tool, by a model or a person's run. */
@@ -188,6 +189,8 @@ export function openConnection(
     stdio?: McpStdioFactory
     /** Where a server's questions for the person go; without it, it can't ask. */
     questions?: Pick<QuestionsApi, 'ask'>
+    /** What's wanted of this server's resources: the connection subscribes to it. */
+    resources: ServerResources
     /** The server forgot its session; the owner of connections replaces this one. */
     expired(): void
   },
@@ -204,10 +207,17 @@ export function openConnection(
   let instructions: string | undefined
   // The turned-on tools' weight, as last installed.
   let weight = 0
+  // Resource subscriptions follow the status: kept in step while
+  // connected, unknown with the reason otherwise.
   const update = (next: McpStatus, listed = tools) => {
     if (!signal.aborted) {
       status = next
       tools = listed
+      if (next.type === 'connected') {
+        subscriptions.reconcile()
+      } else {
+        subscriptions.lose(describeStatus(server.name, next))
+      }
     }
   }
   const failed = (error: unknown) =>
@@ -248,6 +258,8 @@ export function openConnection(
       },
     },
   )
+
+  const subscriptions = resourceSubscriptions(client, options.resources, signal)
 
   // Calls in progress, newest last. MCP doesn't say which call a server's
   // question belongs to, so it's shown with the newest, and every call's
@@ -459,6 +471,14 @@ export function openConnection(
     },
     /** Calls a tool once, as a model's call does, outside any task. */
     call: invoke,
+    /** What's wanted of its resources changed: subscribe to match, once connected. */
+    resubscribe: () => {
+      if (status.type === 'connected') {
+        subscriptions.reconcile()
+      }
+    },
+    readResource: subscriptions.read,
+    listResources: subscriptions.list,
     /** The owner changed this server's mode or tool settings. */
     configure: (next: McpChoices) => {
       choices = next
@@ -467,6 +487,8 @@ export function openConnection(
       }
     },
     close: async () => {
+      // Its values are unknown before the next connection reads them.
+      subscriptions.lose(`${server.name} was closed.`)
       closing.abort()
       registry.uninstall({ name: extensionName })
       await ready
@@ -481,6 +503,18 @@ export function openConnection(
       status = { type: 'disconnected' }
       tools = []
     },
+  }
+}
+
+/** Why a server's resources are unknown, in a status that isn't connected. */
+function describeStatus(server: string, status: McpStatus) {
+  switch (status.type) {
+    case 'failed':
+      return `${server} failed: ${status.error}`
+    case 'needs-auth':
+      return `${server} needs signing in.`
+    default:
+      return `${server} is ${status.type}.`
   }
 }
 

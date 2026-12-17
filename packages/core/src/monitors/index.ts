@@ -9,6 +9,8 @@ import {
 } from '@earendil-works/pi-durable'
 import type { ModelChoice } from '../conversation/models.ts'
 import type { ImagesApi } from '../images/index.ts'
+import type { McpResources } from '../mcp/manager.ts'
+import type { SubscribableResource } from '../mcp/subscriptions.ts'
 import type { Notify } from '../notify.ts'
 import { argsProblem, type ToolRunsApi } from '../tool-runs/index.ts'
 import {
@@ -190,6 +192,15 @@ export function createMonitors(
     /** Whether a Familiar uses a connection, read in the commit that asks. */
     uses: Uses
     /**
+     * MCP resources: subscribed to while monitors read them, read once for
+     * a dry run, and the ones a Familiar's connections offer.
+     */
+    resources: Pick<McpResources, 'subscribe' | 'read'> & {
+      offered(
+        familiar: FamiliarId,
+      ): Promise<(SubscribableResource & { connection: string })[]>
+    }
+    /**
      * A firing's words from proactive calls (see `createProactive`);
      * undefined sends it as written.
      */
@@ -214,6 +225,7 @@ export function createMonitors(
   })
   const evaluator = createEvaluator(harness, {
     read: tools.read,
+    subscribe: options.resources.subscribe,
     now,
     setTimer:
       options.setTimer ??
@@ -337,11 +349,13 @@ export function createMonitors(
   }
 
   /**
-   * Reads each polled source `monitor` names once, by source key, and its
-   * picture, refusing any its Familiar can't read: the dry run's values,
-   * and the proof that pollers and pictures only call read-only tools.
+   * Reads each polled source and resource `monitor` names once, by source
+   * key, and its picture, refusing any its Familiar can't read: the dry
+   * run's values, and the proof that pollers and pictures only call
+   * read-only tools and subscriptions are to resources that allow them.
+   * Whether its Familiar uses their connections is checked as it's added.
    */
-  const readPolled = async (familiar: FamiliarId, monitor: NewMonitor) => {
+  const readOnce = async (familiar: FamiliarId, monitor: NewMonitor) => {
     const read = new Map<string, JsonValue | undefined>()
     const refs = [
       ...Object.values(monitor.signals),
@@ -349,17 +363,21 @@ export function createMonitors(
     ]
     for (const ref of refs) {
       const key = sourceKey(ref)
-      if (!('tool' in ref) || read.has(key)) {
+      if ('source' in ref || read.has(key)) {
         continue
       }
-      const result = await tools.read({
-        familiar,
-        tool: ref.tool,
-        args: ref.args,
-      })
+      const result =
+        'tool' in ref
+          ? await tools.read({ familiar, tool: ref.tool, args: ref.args })
+          : await options.resources.read({
+              connection: ref.connection,
+              uri: ref.resource,
+            })
       if (result.outcome === 'unavailable') {
         throw new MonitorError(
-          `${ref.tool} can't be read: it must be one of this Familiar's read-only tools, not set to ask first, and its args must fit.`,
+          'tool' in ref
+            ? `${ref.tool} can't be read: it must be one of this Familiar's read-only tools, not set to ask first, and its args must fit.`
+            : `${ref.resource} can't be subscribed to: ${ref.connection} must be connected and let clients subscribe to its resources.`,
         )
       }
       read.set(
@@ -391,7 +409,7 @@ export function createMonitors(
       throw new MonitorError('Say in one line what you will keep an eye on.')
     }
     const actions = await checkActions(familiar, monitor)
-    const polled = await readPolled(familiar, monitor)
+    const read = await readOnce(familiar, monitor)
     // In the mailbox, so the evaluator's values are the ones it commits with.
     return evaluator.change(async (tx) => {
       const added = await addMonitor(
@@ -403,9 +421,9 @@ export function createMonitors(
       )
       const valueOf = (name: string) => {
         const ref = added.signals[name]!
-        return 'tool' in ref
-          ? pick(polled.get(sourceKey(ref)), ref.path)
-          : evaluator.valueOf(added, ref)
+        return 'source' in ref
+          ? evaluator.valueOf(added, ref)
+          : pick(read.get(sourceKey(ref)), ref.path)
       }
       const when = evaluate(added.when, valueOf, new Set())
       const dryRun: DryRun = {
@@ -515,6 +533,7 @@ export function createMonitors(
                 }),
               )
             },
+            resources: options.resources.offered,
           })
         : [],
     }),

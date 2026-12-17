@@ -1,6 +1,12 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import { createRegistry, Harness } from '@earendil-works/pi-durable'
-import { InMemoryTransport, Server } from '@modelcontextprotocol/server'
+import {
+  InMemoryTransport,
+  McpServer,
+  Server,
+  type Transport,
+} from '@modelcontextprotocol/server'
+import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { expect, test } from 'vitest'
 import { createWebhookApi } from '../http/index.ts'
 import { fakeClock, testHost } from '../testing.ts'
@@ -223,6 +229,127 @@ test('monitors on one polled tool share a poller, and a failed read holds their 
   await expect.poll(states).toEqual([undefined, undefined])
   expect(status.reads).toBe(6)
 })
+
+/**
+ * A printer whose status is a resource clients subscribe to, served in the
+ * 2025 era (connected directly) or the 2026 one (through `serveStdio`).
+ */
+function subscribablePrinter(era: 'legacy' | 'modern') {
+  const uri = 'printer://status'
+  const printer = { state: 'printing' }
+  /** Legacy subscriptions, by URI, as the server holds them. */
+  const subscribed = new Set<string>()
+  const servers = new Set<McpServer>()
+  const transports: Transport[] = []
+  const make = () => {
+    const server = new McpServer(
+      { name: 'printer', version: '1.0.0' },
+      { capabilities: { resources: { subscribe: true } } },
+    )
+    server.registerResource('status', uri, {}, (href) => ({
+      contents: [{ uri: href.href, text: JSON.stringify(printer) }],
+    }))
+    server.server.setRequestHandler('resources/subscribe', ({ params }) => {
+      subscribed.add(params.uri)
+      return {}
+    })
+    server.server.setRequestHandler('resources/unsubscribe', ({ params }) => {
+      subscribed.delete(params.uri)
+      return {}
+    })
+    servers.add(server)
+    server.server.onclose = () => servers.delete(server)
+    return server
+  }
+  return {
+    printer,
+    subscribed,
+    /** Changes the state and tells subscribers, as the server's own events would. */
+    change: async (state: string) => {
+      printer.state = state
+      for (const server of servers) {
+        if (era === 'modern' || subscribed.has(uri)) {
+          await server.server.sendResourceUpdated({ uri })
+        }
+      }
+    },
+    /** Drops the connection from the server's side. */
+    drop: () => Promise.all(transports.map((transport) => transport.close())),
+    transport: () => {
+      const [client, end] = InMemoryTransport.createLinkedPair()
+      transports.push(end)
+      if (era === 'modern') {
+        serveStdio(make, { transport: end })
+      } else {
+        void make().connect(end)
+      }
+      return client
+    },
+  }
+}
+
+test.each(['legacy', 'modern'] as const)(
+  'a monitor on a subscribed resource fires on its notification, holds while the connection is lost, and unsubscribes once removed (%s)',
+  async (era) => {
+    const printer = subscribablePrinter(era)
+    const host = await testHost({ mcpStdio: printer.transport })
+    const workspace = host.workspace()
+    await workspace.mcp.add({
+      name: 'printer',
+      transport: { type: 'stdio', command: 'printer', args: [] },
+    })
+    await expect
+      .poll(async () => {
+        const [connection] = await workspace.connections.list()
+        return connection?.kind === 'mcp' && connection.status.type
+      })
+      .toBe('connected')
+    const familiar = host.familiar()
+    await familiar.setCapabilities({ mcp: ['printer'] })
+
+    const { monitor, dryRun } = await familiar.monitors.create({
+      room: host.dm().id,
+      people: ['aidan'],
+      signals: {
+        state: {
+          connection: 'printer',
+          resource: 'printer://status',
+          path: 'state',
+        },
+      },
+      when: { signal: 'state', is: 'error' },
+      notice: { title: 'Print failed', text: 'The print stopped.' },
+      proactivity: 'notify',
+    })
+    expect(dryRun).toEqual({ values: { state: 'printing' }, when: false })
+    const key = 'resource printer printer://status'
+    const health = () => workspace.monitors.health()[key]?.status
+    const state = async () => (await familiar.monitors.list())[0]?.state?.status
+    await expect.poll(health).toBe('ok')
+
+    // Values arrive as they change: no clock, no poll.
+    await printer.change('error')
+    await expect.poll(state).toBe('firing')
+
+    // Lost, it's unknown: the monitor holds, whatever changes meanwhile.
+    await printer.drop()
+    await expect.poll(health).toBe('failing')
+    printer.printer.state = 'printing'
+    expect(await state()).toBe('firing')
+
+    // A new connection subscribes again and reads what it missed.
+    await workspace.mcp.reconnect('printer')
+    await expect.poll(state).toBeUndefined()
+    expect(health()).toBe('ok')
+
+    // No monitor reads it: nothing is subscribed, and it has no health.
+    await familiar.monitors.remove(monitor.id)
+    expect(health()).toBeUndefined()
+    if (era === 'legacy') {
+      await expect.poll(() => printer.subscribed.size).toBe(0)
+    }
+  },
+)
 
 test('one Familiar watches a signal for a person, checked in the commit that adds the monitor', async () => {
   const host = await testHost()

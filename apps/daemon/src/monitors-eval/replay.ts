@@ -210,7 +210,11 @@ export function score(
       monitors.flatMap((monitor) =>
         names(monitor.when).map((name) => {
           const ref = monitor.signals[name]!
-          return 'tool' in ref ? entityOf(home, ref) : `webhook ${ref.source}`
+          return 'tool' in ref
+            ? entityOf(home, ref)
+            : 'source' in ref
+              ? `webhook ${ref.source}`
+              : `resource ${ref.connection} ${ref.resource}`
         }),
       ),
     ),

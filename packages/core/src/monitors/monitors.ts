@@ -167,12 +167,17 @@ function refProblem(name: string, ref: unknown) {
   if (ref.path.split('.').some((part) => /^\d+$/.test(part))) {
     return `Signal ${name}'s path picks a place in a list, which can come to mean something else. Read the one thing directly instead, such as with a tool that takes its ID.`
   }
-  const webhook = typeof ref.source === 'string' && !('tool' in ref)
+  const kinds = ['source', 'tool', 'resource'].filter((key) => key in ref)
+  const webhook = kinds[0] === 'source' && typeof ref.source === 'string'
   const polled =
-    typeof ref.tool === 'string' && isObject(ref.args) && !('source' in ref)
-  return webhook || polled
+    kinds[0] === 'tool' && typeof ref.tool === 'string' && isObject(ref.args)
+  const subscribed =
+    kinds[0] === 'resource' &&
+    typeof ref.resource === 'string' &&
+    typeof ref.connection === 'string'
+  return kinds.length === 1 && (webhook || polled || subscribed)
     ? undefined
-    : `Signal ${name} is { source, path } or { tool, args, path }.`
+    : `Signal ${name} is { source, path }, { tool, args, path } or { connection, resource, path }.`
 }
 
 /**
@@ -323,17 +328,18 @@ export async function addMonitor(
   }
   // The reverse of what `removeReaders` checks, so what it would remove
   // can't be added.
-  const tools = [
-    ...Object.values(monitor.signals).flatMap((ref) =>
-      'tool' in ref ? [ref.tool] : [],
-    ),
-    ...(monitor.picture ? [monitor.picture.tool] : []),
-  ]
-  for (const tool of tools) {
-    const connection = mcpServerOfTool(tool)
+  for (const ref of [
+    ...Object.values(monitor.signals),
+    ...(monitor.picture ? [monitor.picture] : []),
+  ]) {
+    if ('source' in ref) {
+      continue
+    }
+    const connection =
+      'tool' in ref ? mcpServerOfTool(ref.tool) : ref.connection
     if (!connection || !(await uses(tx, familiar, connection))) {
       throw new MonitorError(
-        `${tool} isn't from a connection this Familiar uses.`,
+        `${'tool' in ref ? ref.tool : ref.resource} isn't from a connection this Familiar uses.`,
       )
     }
   }
@@ -464,7 +470,11 @@ const readsThrough = (monitor: Monitor, reads: Reads) => {
   return [
     ...Object.values(monitor.signals),
     ...(monitor.picture ? [monitor.picture] : []),
-  ].some((ref) => 'tool' in ref && ref.tool.startsWith(prefix))
+  ].some((ref) =>
+    'tool' in ref
+      ? ref.tool.startsWith(prefix)
+      : 'resource' in ref && ref.connection === reads.connection,
+  )
 }
 
 /**

@@ -2,6 +2,7 @@ import * as schema from '@earendil-works/pi-schema'
 import type { JsonValue } from '@earendil-works/chord/json'
 import type { JsonObject } from '@earendil-works/pi-durable'
 import type { InRoom } from '../conversation/message.ts'
+import type { SubscribableResource } from '../mcp/subscriptions.ts'
 import type { RoomId } from '../rooms/rooms.ts'
 import { callInput, defineTool, familiar } from '../tools.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
@@ -44,6 +45,10 @@ export type MonitorToolsApi = {
   sources(
     familiar: FamiliarId,
   ): Promise<{ id: string; name: string; value?: JsonValue }[]>
+  /** The resources its connections let it subscribe to. */
+  resources(
+    familiar: FamiliarId,
+  ): Promise<(SubscribableResource & { connection: string })[]>
 }
 
 const text = (value: string) => ({
@@ -84,7 +89,11 @@ const signal = schema.obj({
   source: schema.opt(schema.str({ description: 'Webhook source ID' })),
   tool: schema.opt(schema.str({ description: 'Or a read-only tool' })),
   args: schema.opt(object),
-  path: schema.str({ description: "Dot path, such as a.b.0; '' for all" }),
+  resource: schema.opt(
+    schema.str({ description: 'Or a resource URI, with its connection' }),
+  ),
+  connection: schema.opt(schema.str()),
+  path: schema.str({ description: "Dot path, such as a.b; '' for all" }),
 })
 
 const condition = schema.unsafe<Condition>({ type: 'object' })
@@ -104,7 +113,7 @@ export function monitorTools(api: MonitorToolsApi) {
   const watch = defineTool({
     name: 'monitors__watch',
     callers: ['tools'],
-    description: `Tell the person when something happens (a tank full, a print failing), with no model: when the condition holds, your notice is posted here. Values come from a webhook source (monitors__list) or a read-only tool, polled each minute; check what they return first, and read one thing by its ID: a path can't pick a place in a list. Conditions: {all:[…]}, {any:[…]}, {not:…}, or {signal, is|above|below: value} or {signal, changed: true}, signal being a name in signals. announce is posted as a card now: don't repeat it. One Familiar watches a signal per person: if another does, tell them.`,
+    description: `Tell the person when something happens (a tank full, a print failing), with no model: when the condition holds, your notice is posted here. Values come from a webhook source or a resource (both in monitors__list; a resource's changes arrive as they happen, so prefer one), or a read-only tool, polled each minute; check what they return first, and read one thing by its ID: a path can't pick a place in a list. Conditions: {all:[…]}, {any:[…]}, {not:…}, or {signal, is|above|below: value} or {signal, changed: true}, signal being a name in signals. announce is posted as a card now: don't repeat it. One Familiar watches a signal per person: if another does, tell them.`,
     parameters: schema.obj({
       title: schema.str({ description: 'A few words: Dehumidifier tank' }),
       text: schema.str({ description: 'The notice, short, for when it fires' }),
@@ -223,13 +232,14 @@ export function monitorTools(api: MonitorToolsApi) {
     name: 'monitors__list',
     callers: ['tools'],
     description:
-      'Your monitors, with their IDs, where each is and what it reads, and the webhook sources you can read with their latest values.',
+      'Your monitors, with their IDs, where each is and what it reads; the webhook sources you can read with their latest values; and the resources you can subscribe to.',
     parameters: schema.obj({}),
     replay: 'safe',
     execute: async (_args, _tool, context) => {
       const owner = await familiar(context).familiarId()
       const monitors = await api.list(owner)
       const sources = await api.sources(owner)
+      const resources = await api.resources(owner)
       return text(
         [
           monitors.length ? monitors.map(describe).join('\n') : 'No monitors.',
@@ -241,6 +251,14 @@ export function monitorTools(api: MonitorToolsApi) {
                 )
                 .join('\n')}`
             : 'No webhook sources.',
+          resources.length
+            ? `Resources ({ connection, resource }):\n${resources
+                .map(
+                  ({ connection, uri, name, description }) =>
+                    `${connection} ${uri} (${name}${description ? `: ${description}` : ''})`,
+                )
+                .join('\n')}`
+            : 'No resources to subscribe to.',
         ].join('\n\n'),
       )
     },
