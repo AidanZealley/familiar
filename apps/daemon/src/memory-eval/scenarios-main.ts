@@ -15,6 +15,8 @@ const { values } = parseArgs({
     model: { type: 'string', default: REPLY_MODEL },
     'memory-model': { type: 'string', default: MEMORY_MODEL },
     only: { type: 'string' },
+    /** Gives the Familiar a mock home to watch, so filing may propose monitors. */
+    watching: { type: 'boolean', default: false },
     'max-tokens': { type: 'string', default: '20000000' },
   },
 })
@@ -42,7 +44,9 @@ const results: ScenarioResult[] = []
 try {
   for (const scenario of chosen) {
     console.log(`\n${scenario.id}: ${scenario.tests}`)
-    results.push(await runScenario(scenario, access, root, console.log))
+    results.push(
+      await runScenario(scenario, access, root, console.log, values.watching),
+    )
   }
 } catch (error) {
   const left = chosen.filter((s) => !results.some((r) => r.id === s.id))
@@ -63,7 +67,11 @@ for (const result of failed) {
   }
 }
 console.log(
-  `\nSaved ${saveResult('scenarios', { models: access.names, results })}`,
+  `\nSaved ${saveResult(values.watching ? 'scenarios-watching' : 'scenarios', {
+    models: access.names,
+    watching: values.watching,
+    results,
+  })}`,
 )
 if (failed.length) {
   process.exitCode ||= 1

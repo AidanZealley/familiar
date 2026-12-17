@@ -43,6 +43,20 @@ test('grading is by strings alone, without regard to case', () => {
   ])
 })
 
+test('a stale phrase fails only where its line claims it, not where it denies it', () => {
+  const check = { stale: ['dehumidifier in Rusty'] }
+  expect(
+    grade(
+      'memory pages',
+      check,
+      'Rusty gets damp.\nAidan no longer keeps the dehumidifier in Rusty.',
+    ),
+  ).toEqual([])
+  expect(
+    grade('memory pages', check, 'Aidan keeps the dehumidifier in Rusty.'),
+  ).toEqual(['memory pages claims "dehumidifier in Rusty"'])
+})
+
 test('a scenario is played in a real workspace and graded on what the model said and was shown', async () => {
   const models = () =>
     scriptedModels(

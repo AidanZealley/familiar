@@ -4,8 +4,11 @@ import type {
   ClassifierAnswer,
   ClassifierContext,
   Context,
+  JsonObject,
+  Message,
   Models,
   ThinkingLevel,
+  Tool,
   Usage,
 } from '@earendil-works/pi-ai'
 import type { Harness } from '@earendil-works/pi-durable'
@@ -13,6 +16,8 @@ import type { ModelChoice } from '../conversation/models.ts'
 import { hourOn, localDay } from '../time.ts'
 import type { UsageApi } from '../usage/index.ts'
 import {
+  DecisionEntry,
+  NO_USAGE,
   ProactiveEntry,
   recordCall,
   type Decide,
@@ -28,7 +33,8 @@ import { MONITOR_LIMITS, type Monitor, type Occurrence } from './monitors.ts'
  * from the values and context. Every call is admitted by one gate, which
  * counts this month's proactive calls, admitting one at a time, so the cap
  * holds even when deliveries run at once. Over the cap, or with no
- * decision model, a notice goes as written.
+ * decision model, a notice goes as written. A monitor's set-up step
+ * passes the same gate (see setup.ts).
  */
 
 /** Proactive calls a workspace makes in a calendar month, by default. */
@@ -37,11 +43,50 @@ export const MAX_PROACTIVE_CALLS = 300
 /** How long a triage call may take before the notice goes as written. */
 export const TRIAGE_TIMEOUT_MS = 5_000
 const JUDGEMENT_TIMEOUT_MS = 30_000
+/** How long each request of a call with tools may take. */
+const CALL_TIMEOUT_MS = 60_000
+/** Each request's output ceiling, reasoning included: room for a monitor's arguments. */
+const CALL_MAX_TOKENS = 4_000
 /** A judgement turn's output ceiling, reasoning included: a cost cap, not a length. */
 const JUDGEMENT_MAX_TOKENS = 2_000
 
 /** How much of each value's JSON a proactive call sees. */
 const VALUE_CLIP = 400
+
+/** A tool a call with tools may use: run with the model's arguments, its text the result. */
+export type CallTool = {
+  tool: Tool
+  run: (args: JsonObject) => Promise<string>
+  /** Once it ran without an error, the call ends. */
+  final?: boolean
+}
+
+/** A call with tools (see `run` in `createProactive`). */
+export type ToolCall = {
+  familiar: FamiliarId
+  /** What it runs on: the Familiar's memory model. */
+  memory: ModelChoice
+  prompt: { system: string; input: string }
+  tools: CallTool[]
+  /** The most requests it makes. */
+  steps: number
+  /** Whether the proactive cap admits and counts it. */
+  capped: boolean
+}
+
+/** Adds `more` to `total`. */
+function addUsage(total: Usage, more: Usage) {
+  total.input += more.input
+  total.output += more.output
+  total.cacheRead += more.cacheRead
+  total.cacheWrite += more.cacheWrite
+  total.totalTokens += more.totalTokens
+  total.cost.input += more.cost.input
+  total.cost.output += more.cost.output
+  total.cost.cacheRead += more.cost.cacheRead
+  total.cost.cacheWrite += more.cost.cacheWrite
+  total.cost.total += more.cost.total
+}
 
 /** What triage chose. */
 export type Triage = 'send' | 'judge'
@@ -233,7 +278,109 @@ export function createProactive(options: ProactiveOptions) {
     return text ? text.slice(0, MONITOR_LIMITS.text) : undefined
   }
 
+  /**
+   * A small call with tools, outside any chat: up to `steps` requests, each
+   * answered with its tool calls' results, until the model stops calling
+   * tools or a `final` tool ran. A `capped` call is admitted under the cap
+   * and recorded as one proactive call; any other as a decision call. Both
+   * in the Familiar's upkeep, with the usage of all its requests. Returns
+   * whether it ran: false with no model, over the cap, or on a failed request.
+   */
+  async function run({
+    familiar,
+    memory,
+    prompt,
+    tools,
+    steps,
+    capped,
+  }: ToolCall): Promise<boolean> {
+    const found = models.getModel(memory.model.provider, memory.model.modelId)
+    if (!found || (capped && !(await admit()))) {
+      return false
+    }
+    const messages: Message[] = [
+      { role: 'user', content: prompt.input, timestamp: now() },
+    ]
+    const usage = structuredClone(NO_USAGE)
+    let model: string | undefined
+    try {
+      for (let step = 0; step < steps; step++) {
+        const message = await models.completeSimple(
+          found,
+          {
+            systemPrompt: prompt.system,
+            messages,
+            tools: tools.map(({ tool }) => tool),
+          },
+          {
+            signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+            maxTokens: CALL_MAX_TOKENS,
+            ...(memory.thinkingLevel !== 'off' && {
+              reasoning: memory.thinkingLevel as ThinkingLevel,
+            }),
+          },
+        )
+        model = message.model
+        addUsage(usage, message.usage)
+        messages.push(message)
+        const calls = message.content.filter((part) => part.type === 'toolCall')
+        if (message.stopReason !== 'toolUse' || !calls.length) {
+          return message.stopReason === 'stop'
+        }
+        let ended = false
+        for (const call of calls) {
+          const tool = tools.find(({ tool }) => tool.name === call.name)
+          const result = await (tool
+            ? tool.run(call.arguments).then(
+                (text) => ({ text, isError: false }),
+                (error: unknown) => ({
+                  text: error instanceof Error ? error.message : String(error),
+                  isError: true,
+                }),
+              )
+            : { text: `There's no tool ${call.name}.`, isError: true })
+          ended ||= !!tool?.final && !result.isError
+          messages.push({
+            role: 'toolResult',
+            toolCallId: call.id,
+            toolName: call.name,
+            content: [{ type: 'text', text: result.text }],
+            isError: result.isError,
+            timestamp: now(),
+          })
+        }
+        if (ended) {
+          return true
+        }
+      }
+      return true
+    } catch {
+      return false
+    } finally {
+      if (model !== undefined) {
+        const data = {
+          provider: found.provider,
+          model,
+          at: now(),
+          usage: usage as JsonRepresentation<Usage>,
+        }
+        await recordCall(
+          harness,
+          familiar,
+          capped
+            ? {
+                kind: ProactiveEntry.kind,
+                data: { ...data, call: 'setup' },
+              }
+            : { kind: DecisionEntry.kind, data },
+          context,
+        ).catch(() => {})
+      }
+    }
+  }
+
   return {
+    run,
     /**
      * The words `input`'s notice goes with: undefined to send it as
      * written, as with no context to judge by, no decision model, a failed

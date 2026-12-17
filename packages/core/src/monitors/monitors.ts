@@ -469,6 +469,8 @@ export type MonitorChecks = {
   read: (ref: SignalRef) => JsonValue | undefined
   /** Problems found before the commit, such as an action that fits no tool. */
   found?: readonly MonitorProblem[]
+  /** Made by a set-up step, never asked for. */
+  automatic?: boolean
 }
 
 /**
@@ -479,14 +481,17 @@ export type MonitorChecks = {
  * one-Familiar-per-signal-per-person rule, all checked in the same commit,
  * which pi-durable runs alone, so two Familiars can't claim a signal at
  * once and no source or connection is lost between the check and the
- * write. Every fact about its tools is settled here.
+ * write. Every fact about its tools is settled here. An `automatic`
+ * monitor, a set-up step's, is also refused where one of this Familiar's
+ * monitors for its people holds one of its signals or a removal record
+ * names one.
  */
 export async function addMonitor(
   tx: Tx,
   familiar: FamiliarId,
   monitor: NewMonitor,
   now: number,
-  { uses, read, found = [] }: MonitorChecks,
+  { uses, read, found = [], automatic = false }: MonitorChecks,
 ): Promise<Monitor> {
   const own = monitorProblems(monitor)
   if (own.length) {
@@ -599,6 +604,28 @@ export async function addMonitor(
       .filter((name) => readableNames.has(name))
       .map((name) => [signalKey(added.signals[name]!), name]),
   )
+  // Made from memory, never asked for: it may not watch what this Familiar
+  // already watches for them, or bring back what was stopped.
+  if (automatic) {
+    const covered = Object.values(mine.monitors).find(
+      (monitor) =>
+        monitor.people.some((person) => added.people.includes(person)) &&
+        heldSignals(monitor).some((key) => held.has(key)),
+    )
+    if (covered) {
+      throw new MonitorError(
+        `You already keep an eye on that ("${covered.notice.title}"): change nothing.`,
+      )
+    }
+    const stopped = mine.removed.find(({ signals }) =>
+      signals.some((key) => held.has(key)),
+    )
+    if (stopped) {
+      throw new MonitorError(
+        `Watching "${stopped.title}" was stopped, so don't watch it again unasked.`,
+      )
+    }
+  }
   const { familiars } = await tx.doc(Familiars)
   for (const [id, other] of Object.entries(familiars)) {
     if (Number(id) === familiar) {
