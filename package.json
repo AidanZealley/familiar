@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "pnpm --parallel --filter @familiar-ai/daemon --filter @familiar-ai/web dev",
     "dev:live": "pnpm --filter @familiar-ai/web dev:live",
+    "sandbox": "pnpm --parallel --filter @familiar-ai/daemon --filter @familiar-ai/web sandbox",
+    "sandbox:reset": "pnpm --filter @familiar-ai/daemon sandbox:reset",
     "build": "pnpm --filter @familiar-ai/web build",
     "build:packages": "pnpm --filter \"./packages/*\" build",
     "build:docs": "pnpm --filter @familiar-ai/docs build",

@@ -37,14 +37,16 @@ export const startOf = (story: Story) =>
  * Plays `story` into a fresh workspace through its API, on `clock`, which
  * starts at `startOf(story)`: who's who and their tools, then every room's
  * history in time order, memory seeded on the way (see memory.ts), letting schedules fall due on the way. Then
- * real time resumes and each room's `live` message is sent and left
- * running. `first` is the Familiar the daemon created, the story's first.
+ * real time resumes and, unless `live` is false, each room's `live` message
+ * is sent and left running. `first` is the Familiar the daemon created, the
+ * story's first.
  */
 export async function seedHousehold(
   workspace: Workspace,
   first: FamiliarId,
   story: Story,
   clock: DemoClock,
+  { live = true }: { live?: boolean } = {},
 ) {
   const author = { id: OWNER_ID, name: story.owner }
   await workspace.people.rename(OWNER_ID, story.owner)
@@ -168,6 +170,9 @@ export async function seedHousehold(
   }
 
   // Live: the first is left running, so the others queue behind it.
+  if (!live) {
+    return
+  }
   const [running, ...waiting] = story.rooms.filter((room) => room.live)
   if (running) {
     const posted = await post(running, running.live!)
