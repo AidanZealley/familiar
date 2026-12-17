@@ -40,15 +40,15 @@ const pause = (ms: number, signal: AbortSignal) =>
       resolve()
       return
     }
-    const timer = setTimeout(resolve, ms)
-    signal.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer)
-        resolve()
-      },
-      { once: true },
-    )
+    const abort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', abort, { once: true })
   })
 
 /** One URI's subscription within a period: started by reconcile, ended by abort. */
@@ -168,12 +168,17 @@ export function openPeriod(client: Client, resources: ServerResources) {
             })
             return
           }
-          attempt = 0
           dirty = true
           while (!signal.aborted && !remoteEnded) {
             if (dirty) {
               dirty = false
-              deliver(await read(uri, signal))
+              const value = await read(uri, signal)
+              deliver(value)
+              // Backs off afresh only once a value came through: a server
+              // that acks and then ends it keeps backing off.
+              if (value.outcome === 'read') {
+                attempt = 0
+              }
               continue
             }
             await new Promise<void>((resolve) => {
@@ -233,15 +238,10 @@ export function openPeriod(client: Client, resources: ServerResources) {
     /** The server says `uri` changed. */
     changed: (uri: string) => lifetimes.get(uri)?.changed(),
     /**
-     * Ends the period: every lifetime stops, and every wanted URI is
-     * unknown, with `message` for why.
+     * Ends the period: every lifetime stops. The connection says why its
+     * values are unknown.
      */
-    end: (message: string) => {
-      period.abort()
-      for (const uri of resources.wanted()) {
-        resources.deliver(uri, { outcome: 'failed', message })
-      }
-    },
+    end: () => period.abort(),
     /** Reads `uri` once, if it can be subscribed to: a dry run's value. */
     read: async (
       uri: string,

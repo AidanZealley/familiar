@@ -211,32 +211,42 @@ export function openConnection(
   let instructions: string | undefined
   // The turned-on tools' weight, as last installed.
   let weight = 0
-  // The connected period resource subscriptions live in, written only
-  // here: it starts as the status becomes connected and ends, its values
-  // unknown with the reason, as it becomes anything else.
+  // The connected period resource subscriptions live in. Written only by
+  // `reconcile`: it starts as the status becomes connected and ends as it
+  // becomes anything else.
   let period: Period | undefined
-  const endPeriod = (message: string) => {
-    period?.end(message)
+  /**
+   * Brings resource subscriptions in step with the status and what's
+   * wanted: while connected, the period's lifetimes; otherwise every
+   * wanted URI is unknown, with the status's reason (again, for one wanted
+   * since, which is harmless). On every status change and every change to
+   * what's wanted.
+   */
+  const reconcile = () => {
+    if (signal.aborted) {
+      return
+    }
+    if (status.type === 'connected') {
+      period ??= openPeriod(client, options.resources)
+      period.reconcile()
+      return
+    }
+    period?.end()
     period = undefined
+    // Still connecting: unknown, with nothing to say yet.
+    if (status.type === 'connecting') {
+      return
+    }
+    const message = describeStatus(server.name, status)
+    for (const uri of options.resources.wanted()) {
+      options.resources.deliver(uri, { outcome: 'failed', message })
+    }
   }
   const update = (next: McpStatus, listed = tools) => {
     if (!signal.aborted) {
       status = next
       tools = listed
-      if (next.type === 'connected') {
-        period ??= openPeriod(client, options.resources)
-        period.reconcile()
-      } else if (period) {
-        endPeriod(describeStatus(server.name, next))
-      } else {
-        // Never connected: its values say why.
-        for (const uri of options.resources.wanted()) {
-          options.resources.deliver(uri, {
-            outcome: 'failed',
-            message: describeStatus(server.name, next),
-          })
-        }
-      }
+      reconcile()
     }
   }
   const failed = (error: unknown) =>
@@ -494,7 +504,7 @@ export function openConnection(
     /** Calls a tool once, as a model's call does, outside any task. */
     call: invoke,
     /** What's wanted of its resources changed: subscribe to match, once connected. */
-    resubscribe: () => period?.reconcile(),
+    resubscribe: reconcile,
     /** Reads a resource once; `unavailable` unless connected and it can be subscribed to. */
     readResource: async (uri: string) =>
       period ? period.read(uri) : { outcome: 'unavailable' as const },
@@ -508,7 +518,7 @@ export function openConnection(
     },
     close: async () => {
       // Its values are unknown before the next connection reads them.
-      endPeriod(`${server.name} was closed.`)
+      update({ type: 'disconnected' })
       closing.abort()
       registry.uninstall({ name: extensionName })
       await ready
