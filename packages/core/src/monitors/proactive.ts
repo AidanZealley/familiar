@@ -162,18 +162,20 @@ export function createProactive(options: ProactiveOptions) {
   /** Admissions so far, each after the one before it. */
   let admitting = Promise.resolve()
   /**
-   * This month's proactive calls. Written only by `gated`, the one writer
+   * This month's proactive calls. Written only by `admit`, the one writer
    * of the `proactive` usage kind, so the ledger is read only when the
    * month changes, as after a restart; from then on it counts here.
    */
   let month: { start: number; used: number } | undefined
 
   /**
-   * Runs `call` if this month's calls are under the cap; else undefined.
-   * Admission is serial and counts the call, whether or not it succeeds
-   * or is recorded; admitted calls run at once.
+   * Whether a call may be made: true while this month's calls are under
+   * the cap, counting it. Asked only once a call has its model, just
+   * before it's made, so "no model" never uses the cap; one admitted
+   * counts whether or not it succeeds or is recorded. Serial; admitted
+   * calls run at once.
    */
-  const gated = async <T>(call: () => Promise<T | undefined>) => {
+  const admit = () => {
     const admitted = admitting.then(async () => {
       const start = monthStart(now(), timeZone)
       if (month?.start !== start) {
@@ -189,14 +191,14 @@ export function createProactive(options: ProactiveOptions) {
       () => {},
       () => {},
     )
-    return (await admitted) ? call() : undefined
+    return admitted
   }
 
   /** A judgement turn's words, recorded in the Familiar's upkeep; undefined if none came. */
   const judge = async (input: NoticeInput) => {
     const { model, thinkingLevel } = input.memory
     const found = models.getModel(model.provider, model.modelId)
-    if (!found) {
+    if (!found || !(await admit())) {
       return undefined
     }
     const message = await models.completeSimple(found, judgementPrompt(input), {
@@ -242,18 +244,16 @@ export function createProactive(options: ProactiveOptions) {
         return undefined
       }
       const familiar: FamiliarId = input.monitor.familiar
-      const answers = await gated(() =>
-        options.decide(
-          triageQuestion(input.monitor, input.occurrence),
-          TRIAGE_TIMEOUT_MS,
-          familiar,
-          true,
-        ),
+      const answers = await options.decide(
+        triageQuestion(input.monitor, input.occurrence),
+        TRIAGE_TIMEOUT_MS,
+        familiar,
+        admit,
       )
       if (triageOf(answers) !== 'judge') {
         return undefined
       }
-      return gated(() => judge(input).catch(() => undefined))
+      return judge(input).catch(() => undefined)
     },
   }
 }

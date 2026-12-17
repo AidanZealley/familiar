@@ -46,13 +46,15 @@ export type DecisionFor =
  * undefined if it has none, or the call failed or took longer than
  * `timeout` ms. Never rejects. A call made is recorded in the upkeep
  * conversation of the Familiar it was `for` (see `DecisionEntry`), or as a
- * `ProactiveEntry` when it's `proactive`: one of monitors' triage calls.
+ * `ProactiveEntry` when it's proactive: one of monitors' triage calls,
+ * made only if `admit`, asked once the model is found, says it may be.
  */
 export type Decide = (
   context: ClassifierContext,
   timeout: number,
   forFamiliar: DecisionFor,
-  proactive?: boolean,
+  /** Monitors' cap, for a proactive call. */
+  admit?: () => Promise<boolean>,
 ) => Promise<DecisionAnswers | undefined>
 
 /** A decision call's spend: what it ran on, when, and its usage. */
@@ -174,11 +176,12 @@ export function createDecide(
   choices: DecisionChoices,
   context: Context,
 ): Decide {
-  return async (question, timeout, forFamiliar, proactive = false) => {
+  return async (question, timeout, forFamiliar, admit) => {
+    const proactive = admit !== undefined
     try {
       const chosen = await harness.snapshot(ChosenDefaults, context)
       const model = choices.resolve(chosen?.decision)
-      if (!model) {
+      if (!model || (admit && !(await admit()))) {
         return undefined
       }
       const result = await models.classify(model, question, {
