@@ -140,3 +140,43 @@ export function tokenDeclaration(transport: McpHttpTransport): PluginSecret {
     },
   }
 }
+
+/**
+ * Whether `server` runs on this machine or its own network: a command, or
+ * an address on localhost, a private range or a Tailscale tailnet. Reading
+ * one often costs nothing outside; anything else may be someone's metered
+ * service.
+ */
+export function runsLocally(server: Pick<McpServer, 'transport'>) {
+  if (server.transport.type === 'stdio') {
+    return true
+  }
+  let host: string
+  try {
+    host = new URL(server.transport.url).hostname.replace(/^\[|\]$/g, '')
+  } catch {
+    return false
+  }
+  if (
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host.endsWith('.ts.net') ||
+    host === '::1' ||
+    /^f[cd][0-9a-f]{2}:/i.test(host)
+  ) {
+    return true
+  }
+  const parts = host.split('.').map(Number)
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part))) {
+    return false
+  }
+  const [a, b] = parts as [number, number]
+  return (
+    a === 127 ||
+    a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    // Tailscale's addresses (100.64.0.0/10).
+    (a === 100 && b >= 64 && b <= 127)
+  )
+}

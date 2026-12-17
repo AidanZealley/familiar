@@ -14,6 +14,7 @@ import type { TurnInput } from '../rooms/log.ts'
 import { leaveRooms } from '../rooms/rooms.ts'
 import { TURN_TASK } from '../rooms/turn.ts'
 import { Monitors } from '../monitors/monitors.ts'
+import { Acted, Suggestions } from '../monitors/setup.ts'
 import { revokeFamiliar, Sources } from '../monitors/sources.ts'
 import { Schedules } from '../schedules/schedules.ts'
 import { familiarRecord, Familiars, type FamiliarId } from './familiars.ts'
@@ -29,6 +30,8 @@ const FAMILIAR_DOCS: SessionDocFamilyToken<JsonObject, null>[] = [
   Filing,
   Schedules,
   Monitors,
+  Acted,
+  Suggestions,
   ThinkingLevels,
   RoomCursors,
 ]
@@ -42,7 +45,8 @@ const FAMILIAR_DOCS: SessionDocFamilyToken<JsonObject, null>[] = [
  * no owner for its conversations, which stay in storage with the rooms'
  * history. Then Pi's aborts stop what it was doing:
  * its turns in every room, its chat's run and queue, its schedules and
- * memory upkeep (its chat's background tasks), and upkeep's run. Throws for
+ * memory upkeep and monitor suggestions (its chat's background tasks),
+ * and the runs of upkeep and of its `watching` conversation. Throws for
  * a Familiar that doesn't exist.
  */
 export async function removeFamiliar(
@@ -52,8 +56,8 @@ export async function removeFamiliar(
   /** Runs the removing commit: monitors' `change`, as it changes what they watch. */
   commit: <T>(run: (tx: Tx) => Promise<T>) => Promise<T>,
 ) {
-  const upkeep = await commit(async (tx) => {
-    const { upkeep } = await familiarRecord(tx, familiar)
+  const { upkeep, watching } = await commit(async (tx) => {
+    const { upkeep, watching } = await familiarRecord(tx, familiar)
     const registry = await tx.doc(Familiars)
     delete registry.familiars[familiar]
     registry.secretsToDelete = [...(registry.secretsToDelete ?? []), familiar]
@@ -69,7 +73,7 @@ export async function removeFamiliar(
     for (const family of FAMILIAR_DOCS) {
       await tx.retireDoc(family, String(familiar))
     }
-    return upkeep
+    return { upkeep, watching }
   })
 
   // Turns first: one being delivered could otherwise queue an input in the
@@ -85,7 +89,7 @@ export async function removeFamiliar(
   await Promise.all(turns.map((task) => harness.abortTask(task.id, context)))
   await Promise.all(turns.map((task) => harness.waitForTask(task.id, context)))
 
-  for (const conversation of [familiar, upkeep]) {
+  for (const conversation of [familiar, upkeep, watching]) {
     await (
       await harness.conversation(conversation, context)
     )?.abort(context, {

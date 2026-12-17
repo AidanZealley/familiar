@@ -15,7 +15,7 @@ import { fakeClock, testHost } from '../testing.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import { harnessOptions } from '../workspace/harness.ts'
 import { SILENT_AFTER_MS, step } from './evaluator.ts'
-import { addMonitor, MonitorError, RETIRE_AFTER_MS } from './monitors.ts'
+import { addMonitor, MonitorError } from './monitors.ts'
 import type { Monitor, NewMonitor } from './index.ts'
 import type { NoticeData } from '../rooms/log.ts'
 
@@ -634,7 +634,7 @@ test("a Familiar's monitor reads a polled tool only through its own access, and 
   expect(await nova.monitors.list()).toEqual([])
 })
 
-test("a monitor can't poll a tool from a connection its Familiar doesn't use, checked in the commit that adds it", async () => {
+test("a monitor can't poll a tool from a connection its Familiar doesn't use, nor an automatic one a connection off this network, checked in the commit that adds it", async () => {
   const host = await testHost()
   const { id } = host.familiar()
   const room = host.dm().id
@@ -652,7 +652,7 @@ test("a monitor can't poll a tool from a connection its Familiar doesn't use, ch
     ),
     BACKGROUND_CONTEXT,
   )
-  const polling = (uses: boolean) =>
+  const polling = (uses: boolean, automatic = false, local = false) =>
     harness.commit(
       (tx) =>
         addMonitor(
@@ -673,6 +673,8 @@ test("a monitor can't poll a tool from a connection its Familiar doesn't use, ch
             uses: async (_tx, _familiar, connection) =>
               uses && connection === 'printer',
             read: () => undefined,
+            local: async () => local,
+            automatic,
           },
         ),
       BACKGROUND_CONTEXT,
@@ -680,6 +682,11 @@ test("a monitor can't poll a tool from a connection its Familiar doesn't use, ch
   try {
     await expect(polling(false)).rejects.toThrow(MonitorError)
     await expect(polling(false)).rejects.toThrow(/isn't from a connection/)
+    // Unasked, a call a minute only goes to this machine or its network.
+    await expect(polling(true, true)).rejects.toThrow(MonitorError)
+    await expect(polling(true, true, true)).resolves.toMatchObject({
+      familiar: id,
+    })
     await expect(polling(true)).resolves.toMatchObject({ familiar: id })
   } finally {
     await harness.close(BACKGROUND_CONTEXT)
@@ -751,38 +758,6 @@ test("a follow-up monitor's silent source is told of once per silence, across a 
   status.broken = true
   await wait(MINUTE + SILENT_AFTER_MS)
   await expect.poll(async () => (await silent()).length).toBe(2)
-})
-
-test('a monitor never used retires after 30 days, and one that fired stays', async () => {
-  const clock = fakeClock(start)
-  const host = await testHost({ now: clock.now, setTimer: clock.setTimer })
-  const familiar = host.familiar()
-  const source = await host.workspace().monitors.sources.add({
-    name: 'Home',
-    familiars: [familiar.id],
-  })
-  const monitor = (title: string, signal: string): NewMonitor => ({
-    ...tankFull(source.id, host.dm().id),
-    signals: { tank: { source: source.id, path: signal } },
-    for: undefined,
-    notice: { title, text: title },
-  })
-  await familiar.monitors.create(monitor('Unused', 'humidity'))
-  await familiar.monitors.create(monitor('Fired', 'tank'))
-  await host.workspace().monitors.push(source.token, { tank: 'full' })
-
-  const titles = async () =>
-    (await familiar.monitors.list()).map(({ notice }) => notice.title)
-  clock.advanceTo(start + RETIRE_AFTER_MS - MINUTE)
-  await host.workspace().monitors.settled()
-  expect(await titles()).toEqual(['Unused', 'Fired'])
-  // Past 30 days, a look at a time, as the timer wakes and re-arms.
-  await expect
-    .poll(async () => {
-      clock.advanceTo(clock.now() + MINUTE)
-      return titles()
-    })
-    .toEqual(['Fired'])
 })
 
 test('a monitor is refused with every problem at once, each with its field', async () => {
@@ -873,4 +848,43 @@ test('a path that picks nothing in a value is refused with what is there, and no
     await host.dm().history({ order: 'ascending' }, 100)
   ).items.filter((entry) => entry.kind === 'familiar.notice')
   expect(notices).toEqual([])
+})
+
+test('a monitor that ends goes without a stop: after its first notice, or at its time', async () => {
+  const clock = fakeClock(start)
+  const host = await testHost({ now: clock.now, setTimer: clock.setTimer })
+  const workspace = () => host.workspace()
+  const familiar = host.familiar()
+  const source = await workspace().monitors.sources.add({
+    name: 'Home',
+    familiars: [familiar.id],
+  })
+  await workspace().monitors.push(source.token, { tank: 'ok' })
+  const once = await familiar.monitors.create({
+    ...tankFull(source.id, host.dm().id),
+    for: 0,
+    ends: 'first',
+  })
+  const until = await familiar.monitors.create({
+    ...tankFull(source.id, host.dm().id, ['sam']),
+    ends: start + 60 * MINUTE,
+  })
+  const ids = async () =>
+    (await familiar.monitors.list()).map(({ id }) => id).sort()
+  expect(await ids()).toEqual([once.monitor.id, until.monitor.id].sort())
+
+  await workspace().monitors.push(source.token, { tank: 'full' })
+  await expect.poll(ids).toEqual([until.monitor.id])
+  const notices = (await host.dm().history({ order: 'ascending' }, 100)).items
+    .filter(({ kind }) => kind === 'familiar.notice')
+    .map(({ data }) => (data as NoticeData).text)
+  expect(notices).toContain('The dehumidifier tank is full.')
+
+  clock.advanceTo(start + 60 * MINUTE)
+  await workspace().monitors.settled()
+  await expect.poll(ids).toEqual([])
+  // Neither is a stop: both can be watched again unasked.
+  const watch = await host.familiar().monitors.watch()
+  await watch.stop()
+  expect(watch.value?.removed).toEqual([])
 })

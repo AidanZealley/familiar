@@ -34,7 +34,6 @@ import {
   addMonitor,
   existingMonitor,
   MonitorError,
-  monitorOf,
   monitorProblems,
   Monitors,
   removeMonitor,
@@ -67,6 +66,7 @@ import {
   type SourcesState,
   type WebhookSource,
 } from './sources.ts'
+import { createSetup, type SetupOptions } from './setup.ts'
 import { MONITORS_NAMESPACE, monitorTools } from './tools.ts'
 
 export type { Condition } from './conditions.ts'
@@ -75,7 +75,6 @@ export {
   MONITOR_LIMITS,
   MonitorError,
   PROACTIVITY,
-  RETIRE_AFTER_MS,
   type MonitorProblem,
   TAGS,
   type Monitor,
@@ -195,6 +194,8 @@ export function createMonitors(
     live: boolean
     /** Whether a Familiar uses a connection, read in the commit that asks. */
     uses: Uses
+    /** Whether a connection runs on this machine or its network, read in the commit that asks. */
+    local: (tx: Tx, connection: string) => Promise<boolean>
     /**
      * MCP resources: subscribed to while monitors read them, read once for
      * a dry run, and the ones a Familiar's connections offer.
@@ -211,6 +212,13 @@ export function createMonitors(
     triage: (input: NoticeInput) => Promise<string | undefined>
     /** What a Familiar's memory, and so its judgement turns, runs on. */
     memoryOf: (tx: Tx, record: FamiliarRecord) => Promise<ModelChoice>
+    /** The models automatic monitors' suggestion calls run on. */
+    models: SetupOptions['models']
+    /** The MCP connections a Familiar uses, as of `tx`: what it can watch through. */
+    connections: (tx: Tx, familiar: FamiliarId) => Promise<string[]>
+    /** Admits one proactive call under the month's cap (see `createProactive`). */
+    admit: () => Promise<boolean>
+    timeZone: string
     now: () => number
     setTimer?: SetTimer
     report: (error: unknown) => void
@@ -226,6 +234,8 @@ export function createMonitors(
     now,
     triage: options.triage,
     memoryOf: options.memoryOf,
+    // Declared below; only called once a notice has gone out.
+    ended: () => void evaluator.refresh().catch(() => {}),
   })
   const evaluator = createEvaluator(harness, {
     read: tools.read,
@@ -237,16 +247,8 @@ export function createMonitors(
         const timer = setTimeout(fire, delay)
         return () => clearTimeout(timer)
       }),
-    // One delivery per occurrence, started with its firing or not at all,
-    // and a monitor that fired is never retired for going unused.
+    // One delivery per occurrence, started with its firing or not at all.
     onFire: async (tx, monitor, occurrence) => {
-      const stored = monitorOf(
-        await familiarDoc(tx, Monitors, monitor.familiar),
-        monitor.id,
-      )
-      if (stored && !stored.used) {
-        stored.used = true
-      }
       await startDelivery(tx, delivery, monitor, { occurrence })
     },
     onSilent: async (tx, monitor, since) => {
@@ -296,7 +298,7 @@ export function createMonitors(
           const { familiars } = existingSource(state, id)
           delete state.sources[id]
           await tx.retireDoc(PushedValues, id)
-          await removeReaders(tx, { source: id }, familiars, now())
+          await removeReaders(tx, { source: id }, familiars)
         }),
       grant: (id, familiars) =>
         changeSources(async (state, tx) => {
@@ -306,7 +308,7 @@ export function createMonitors(
             (familiar) => !familiars.includes(familiar),
           )
           source.familiars = [...new Set(familiars)]
-          await removeReaders(tx, { source: id }, lost, now())
+          await removeReaders(tx, { source: id }, lost)
         }),
     },
     health: evaluator.health,
@@ -456,6 +458,7 @@ export function createMonitors(
     familiar: FamiliarId,
     monitor: NewMonitor,
     announce?: string,
+    how: { automatic?: boolean; asked?: boolean } = {},
   ): Promise<{ monitor: Monitor; dryRun: DryRun }> => {
     if (!options.live) {
       throw new MonitorError("This host can't run monitors.")
@@ -475,50 +478,63 @@ export function createMonitors(
     const { actions, problems: unfit } = await checkActions(familiar, monitor)
     const { read, problems: unread } = await readOnce(familiar, monitor)
     // In the mailbox, so the evaluator's values are the ones it commits with.
-    return evaluator.change(async (tx) => {
-      const sourceValue = (ref: SignalRef) =>
-        'source' in ref
-          ? evaluator.sourceValue(familiar, ref)
-          : read.get(sourceKey(ref))
-      const added = await addMonitor(
-        tx,
-        familiar,
-        { ...monitor, actions },
-        now(),
-        { uses: options.uses, read: sourceValue, found: [...unfit, ...unread] },
-      )
-      const valueOf = (name: string) => {
-        const ref = added.signals[name]!
-        return pick(sourceValue(ref), ref.path)
-      }
-      const when = evaluate(added.when, valueOf, new Set())
-      const dryRun: DryRun = {
-        values: Object.fromEntries(
-          Object.keys(added.signals).map((name) => [
-            name,
-            valueOf(name) ?? null,
-          ]),
-        ),
-        when: when ?? null,
-      }
-      if (announce !== undefined) {
-        await options.post(
+    return evaluator.change(
+      async (tx) => {
+        const sourceValue = (ref: SignalRef) =>
+          'source' in ref
+            ? evaluator.sourceValue(familiar, ref)
+            : read.get(sourceKey(ref))
+        const added = await addMonitor(
           tx,
-          added.room,
+          familiar,
+          { ...monitor, actions },
+          now(),
           {
-            familiar,
-            monitor: added.id,
-            title: added.notice.title,
-            text: announce.trim(),
-            values: dryRun.values,
-            actions: [],
-            at: now(),
+            uses: options.uses,
+            read: sourceValue,
+            found: [...unfit, ...unread],
+            local: options.local,
+            ...how,
           },
-          noticeRequest(added.id),
         )
-      }
-      return { monitor: added, dryRun }
-    })
+        const valueOf = (name: string) => {
+          const ref = added.signals[name]!
+          return pick(sourceValue(ref), ref.path)
+        }
+        const when = evaluate(added.when, valueOf, new Set())
+        const dryRun: DryRun = {
+          values: Object.fromEntries(
+            Object.keys(added.signals).map((name) => [
+              name,
+              valueOf(name) ?? null,
+            ]),
+          ),
+          when: when ?? null,
+        }
+        if (announce !== undefined) {
+          await options.post(
+            tx,
+            added.room,
+            {
+              familiar,
+              monitor: added.id,
+              title: added.notice.title,
+              text: announce.trim(),
+              values: dryRun.values,
+              actions: [],
+              at: now(),
+            },
+            noticeRequest(added.id),
+          )
+        }
+        return { monitor: added, dryRun }
+      },
+      // Unasked and already true: the person knows; tell them of the next time.
+      ({ monitor: added, dryRun }) =>
+        how.automatic && dryRun.when === true
+          ? [{ id: added.id, values: dryRun.values }]
+          : [],
+    )
   }
 
   const list = async (familiar: FamiliarId): Promise<MonitorView[]> => {
@@ -542,11 +558,46 @@ export function createMonitors(
       seeLess(existingMonitor(await familiarDoc(tx, Monitors, familiar), id)),
     )
 
+  /** The webhook sources `familiar` may read, with their latest values. */
+  const readableSources = async (familiar: FamiliarId) => {
+    const state = await harness.snapshot(Sources, context)
+    const readable = Object.values(state?.sources ?? {}).filter(({ id }) =>
+      granted(state!, id, familiar),
+    )
+    return Promise.all(
+      readable.map(async ({ id, name }) => {
+        const { value } =
+          (await harness.snapshot(PushedValues, id, context)) ?? {}
+        return { id, name, ...(value !== undefined && { value }) }
+      }),
+    )
+  }
+
+  const setup = createSetup(harness, {
+    models: options.models,
+    tools,
+    connections: options.connections,
+    memoryOf: options.memoryOf,
+    admit: options.admit,
+    sources: readableSources,
+    resources: options.resources.offered,
+    // Never asked for: checked against what it watches and was stopped.
+    create: (familiar, monitor, announce) =>
+      create(familiar, monitor, announce, { automatic: true }),
+    timeZone: options.timeZone,
+    now,
+    context,
+  })
+
   return {
     api,
+    /** The set-up step's extension: install it, but select it only in `watching` conversations. */
+    setupExtension: setup.extension,
     extension: defineExtension({
       name: 'familiar.monitors',
-      tasks: [delivery],
+      tasks: [delivery, ...setup.tasks],
+      // Automatic monitors need the evaluator too.
+      hooks: options.live ? setup.hooks : [],
       ...(options.live && { namespace: MONITORS_NAMESPACE }),
       // The evaluator needs a process that stays up.
       tools: options.live
@@ -589,19 +640,7 @@ export function createMonitors(
               }
               return [...signals.values()]
             },
-            sources: async (familiar) => {
-              const state = await harness.snapshot(Sources, context)
-              const readable = Object.values(state?.sources ?? {}).filter(
-                ({ id }) => granted(state!, id, familiar),
-              )
-              return Promise.all(
-                readable.map(async ({ id, name }) => {
-                  const { value } =
-                    (await harness.snapshot(PushedValues, id, context)) ?? {}
-                  return { id, name, ...(value !== undefined && { value }) }
-                }),
-              )
-            },
+            sources: readableSources,
             resources: options.resources.offered,
           })
         : [],
@@ -619,7 +658,7 @@ export function createMonitors(
      * `change`'s: a connection removed, or no longer theirs.
      */
     removeReaders: (tx: Tx, reads: Reads, familiars: readonly FamiliarId[]) =>
-      removeReaders(tx, reads, familiars, now()),
+      removeReaders(tx, reads, familiars),
     /** `familiar`'s monitors. */
     open: async (familiar: FamiliarId): Promise<MonitorsApi> => {
       // Others' creates read it in their one-per-signal check.
@@ -628,7 +667,9 @@ export function createMonitors(
       }, context)
       return {
         list: () => list(familiar),
-        create: (monitor) => create(familiar, monitor),
+        // A host creates only when a person asks, so a stop never refuses it.
+        create: (monitor) =>
+          create(familiar, monitor, undefined, { asked: true }),
         remove: (id) => remove(familiar, id),
         seeLess: (id) => stepDown(familiar, id),
         setProactivity: (id, proactivity) =>

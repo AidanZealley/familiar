@@ -197,10 +197,13 @@ export function createUsage(
         ...(older.length > size && { next: requests.at(-1)!.entry }),
       }
     },
+    // Calls, not requests: a set-up's requests count once, by their call.
     count: async (kind, since) =>
-      (await current())
-        .flatMap(({ projection }) => projection.requests)
-        .filter((request) => request.kind === kind && request.at >= since)
-        .length,
+      new Set(
+        (await current())
+          .flatMap(({ projection }) => projection.requests)
+          .filter((request) => request.kind === kind && request.at >= since)
+          .map(({ call, entry }) => call ?? entry),
+      ).size,
   }
 }

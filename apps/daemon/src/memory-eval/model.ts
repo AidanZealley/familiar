@@ -280,8 +280,14 @@ export type EvalAccess = {
   memory: ModelChoice
   reply: ModelChoice
   judge: ModelChoice
-  /** Models for filing or a reply, counted by `meter`. */
-  models(meter: Meter): ReturnType<typeof createModels>
+  /**
+   * Models for filing or a reply, counted by `meter`; `around` wraps the
+   * provider first, such as to answer some requests without the network.
+   */
+  models(
+    meter: Meter,
+    around?: (provider: Provider) => Provider,
+  ): ReturnType<typeof createModels>
   /** Models for the judge, counted by `meter`. */
   judgeModels(meter: Meter): ReturnType<typeof createModels>
 }
@@ -318,9 +324,9 @@ export async function evalAccess(
       `The eval has no ChatGPT sign-in. Run FAMILIAR_DATA_DIR=${evalDirectory(home)} pnpm sign-in.`,
     )
   }
-  const signIn = (meter: Meter) => {
+  const signIn = (meter: Meter, around = (provider: Provider) => provider) => {
     const models = createModels({ credentials: chatgpt })
-    models.setProvider(meter.wrap(openaiProvider()))
+    models.setProvider(meter.wrap(around(openaiProvider())))
     return models
   }
   const keyFile = join(evalDirectory(home), 'openai-api-key')

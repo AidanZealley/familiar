@@ -160,7 +160,7 @@ export function decisionChoices(
 export type DecisionChoices = ReturnType<typeof decisionChoices>
 
 /** A call's usage when its service reported none. */
-const NO_USAGE: Usage = {
+export const NO_USAGE: Usage = {
   input: 0,
   output: 0,
   cacheRead: 0,
