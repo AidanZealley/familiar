@@ -19,6 +19,8 @@ Each scheduled reply is also sent as a notification to every device that has tur
 
 A check that finds nothing to tell you, such as whether something has finished yet, stays quiet: no notification and nothing in the chat.
 
+To be told when something happens rather than at a time, such as a tank filling, use a [monitor](/familiar/use/monitors/).
+
 To turn them on, open **Settings › Notifications** on each device and choose **Enable**. Notifications need:
 
 - an HTTPS address, such as the Tailscale address setup prints
