@@ -51,7 +51,7 @@ export function createMemory(harness: Harness, options: MemoryOptions) {
   })
 
   return {
-    extensions: [extension, filing.extension],
+    extensions: [extension, ...filing.extensions],
     /** `familiar`'s automatic recall, once its memory has loaded. */
     recallFor: async (familiar: FamiliarId): Promise<Recall> => {
       const view = viewOf(familiar)

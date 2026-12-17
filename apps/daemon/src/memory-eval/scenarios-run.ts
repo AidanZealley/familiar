@@ -1,3 +1,4 @@
+import { setTimeout } from 'node:timers/promises'
 import { MemoryStorage } from '@earendil-works/pi-durable'
 import type {
   Message,
@@ -20,6 +21,7 @@ import {
   textOf,
   type Rejection,
 } from '@familiar-ai/core/diagnostics'
+import { createHome } from '../monitors-eval/home.ts'
 import { openDaemonWorkspace } from '../workspace.ts'
 import { createClock, EVAL_TIME_ZONE, noonOf } from './clock.ts'
 import {
@@ -177,6 +179,11 @@ export async function runScenario(
   access: EvalAccess,
   root: Meter,
   progress: (message: string) => void = () => {},
+  /**
+   * Gives the Familiar eval 2's mock home, so filing is told what it can
+   * watch and may propose a monitor, as for a Familiar with connections.
+   */
+  watching = false,
 ): Promise<ScenarioResult> {
   const meter = createMeter(Infinity, { parent: root })
   const clock = createClock(noonOf(START))
@@ -208,6 +215,7 @@ export async function runScenario(
     ],
   })
   const sameModel = access.memory.model.modelId === access.reply.model.modelId
+  const home = watching ? createHome() : undefined
   const { workspace, familiar } = await openDaemonWorkspace(
     {
       storage,
@@ -224,11 +232,31 @@ export async function runScenario(
           filing.push({ at: at(), rejected: error.rejected })
         }
       },
+      ...(home && { mcpStdio: home.transport }),
       plugins: scenario.page ? [plugin] : [],
       ...(scenario.page && { defaultCapabilities: { plugins: ['scenario'] } }),
     },
     'Familiar',
   )
+  if (home) {
+    await workspace.mcp.add({
+      name: 'home',
+      transport: { type: 'stdio', command: 'home', args: [] },
+    })
+    const deadline = Date.now() + 30_000
+    while (
+      !(await workspace.connections.list()).some(
+        (connection) =>
+          connection.kind === 'mcp' && connection.status.type === 'connected',
+      )
+    ) {
+      if (Date.now() > deadline) {
+        throw new Error('The mock home never connected.')
+      }
+      await setTimeout(10)
+    }
+    await workspace.familiars.get(familiar)!.setCapabilities({ mcp: ['home'] })
+  }
 
   const rooms = new Map<string, RoomApi>()
   const roomFor = async (who: string, name?: string) => {

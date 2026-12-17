@@ -32,7 +32,8 @@ const evidence = {
   }),
 }
 
-export const FileArgs = schema.obj({
+/** What `file` takes: what a batch adds to notes and the journal. */
+const fields = {
   subjects: schema.opt(
     schema.arr(
       schema.obj({
@@ -85,6 +86,16 @@ export const FileArgs = schema.obj({
       }),
     ),
   ),
+}
+
+export const FileArgs = schema.obj(fields)
+
+/**
+ * `FileArgs` with its one optional extra, a monitor candidate: offered only
+ * to a Familiar with something to watch, so no other call changes.
+ */
+const WatchingFileArgs = schema.obj({
+  ...fields,
   watch: schema.opt(
     schema.obj({
       about: schema.str({ description: 'A few words' }),
@@ -93,19 +104,23 @@ export const FileArgs = schema.obj({
   ),
 })
 
-export type FileArgs = schema.Static<typeof FileArgs>
+export type FileArgs = schema.Static<typeof WatchingFileArgs>
 
-/** Only receives its answer and ends the call; the pass applies it. */
-export const fileTool = defineTool({
-  name: 'file',
-  description:
-    'Write what is worth keeping from these messages, all in one call. Call it with nothing if nothing is.',
-  parameters: FileArgs,
-  execute: async () => ({
-    output: [{ type: 'text' as const, text: 'Received.' }],
-    control: { terminate: true },
-  }),
-})
+/**
+ * Only receives its answer and ends the call; the pass applies it. With
+ * `watching`, it also takes a monitor candidate.
+ */
+export const fileTool = (watching: boolean) =>
+  defineTool({
+    name: 'file',
+    description:
+      'Write what is worth keeping from these messages, all in one call. Call it with nothing if nothing is.',
+    parameters: watching ? WatchingFileArgs : FileArgs,
+    execute: async () => ({
+      output: [{ type: 'text' as const, text: 'Received.' }],
+      control: { terminate: true },
+    }),
+  })
 
 /**
  * The message whose words hold `quote`, and who said them: one it cites,

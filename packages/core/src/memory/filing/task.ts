@@ -90,6 +90,12 @@ export const Filing = defineDocFamily<FilingState, null>({
 /** The extension memory's calls run with; no other conversation gets it. */
 export const FILING_EXTENSION = 'familiar.filing'
 
+/**
+ * Filing's for a Familiar with something to watch: its `file` also takes a
+ * monitor candidate. Like FILING_EXTENSION, only memory's calls get it.
+ */
+export const WATCHING_EXTENSION = 'familiar.filing.watching'
+
 type Input = { familiar: FamiliarId }
 
 type Call = { conversation: ConversationId; reset: EntryId; input: string }
@@ -102,6 +108,8 @@ type Step =
       messages: BatchMessage[]
       through: EntryId
       pages: string[]
+      /** It was offered `watch`: only then is a candidate taken. */
+      watching?: true
     } & Call)
   | { phase: 'profile' }
   | ({ phase: 'profiling'; subject: string; changed: number } & Call)
@@ -135,14 +143,14 @@ export function createFiling(options: FilingOptions) {
     tx: Tx,
     record: FamiliarRecord,
     instructions: string,
-    withFile: boolean,
+    extensions: Extension[],
     input: string,
   ): Promise<Call> => {
     const { model, thinkingLevel } = await options.memoryModelOf(tx, record)
     await configure(tx, record.upkeep, {
       model,
       thinkingLevel,
-      extensions: withFile ? [filingExtension] : [],
+      extensions,
       instructions,
     })
     const reset = await tx.appendEntry(ResetEntry, record.upkeep, {
@@ -248,11 +256,12 @@ export function createFiling(options: FilingOptions) {
             messages: selected.messages,
             through: selected.end!,
             pages: [...pages.keys()],
+            ...(watching && { watching: true }),
             ...(await startCall(
               tx,
               record,
               filingInstructions(record.name, !!watching),
-              true,
+              [watching ? watchingExtension : filingExtension],
               input,
             )),
           })
@@ -303,6 +312,7 @@ export function createFiling(options: FilingOptions) {
           const about = clipText(args.watch?.about ?? '', LIMITS.line)
           if (
             options.watch &&
+            step.watching &&
             watch &&
             about &&
             watch.message.room !== undefined
@@ -353,7 +363,7 @@ export function createFiling(options: FilingOptions) {
               tx,
               record,
               profileInstructions(record.name, subject.name, LIMITS.profile),
-              false,
+              [],
               `Notes about ${subject.name}, oldest first:\n${notes}`,
             )),
           })
@@ -393,11 +403,15 @@ export function createFiling(options: FilingOptions) {
   const filingExtension: Extension = defineExtension({
     name: FILING_EXTENSION,
     tasks: [NightTask],
-    tools: [fileTool],
+    tools: [fileTool(false)],
+  })
+  const watchingExtension: Extension = defineExtension({
+    name: WATCHING_EXTENSION,
+    tools: [fileTool(true)],
   })
 
   return {
-    extension: filingExtension,
+    extensions: [filingExtension, watchingExtension],
 
     /** Ensures `familiar`'s one task is running. */
     start: async (tx: Tx, familiar: FamiliarId) => {
