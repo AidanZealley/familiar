@@ -56,3 +56,12 @@ export {
   triageOf,
   triageQuestion,
 } from './monitors/proactive.ts'
+export {
+  candidateOf,
+  messageLine,
+  QUIET_MS,
+  SETUP_EXTENSION,
+  SUGGEST_TASK,
+  suggestionContext,
+  watchingText,
+} from './monitors/setup.ts'

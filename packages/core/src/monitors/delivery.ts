@@ -19,6 +19,7 @@ import {
 } from '../workspace/familiars.ts'
 import { MonitorStates } from './evaluator.ts'
 import {
+  endMonitor,
   monitorOf,
   Monitors,
   type Monitor,
@@ -110,8 +111,7 @@ export const FOLLOW_UP_AFTER_MS = 15 * 60_000
  * `input`'s monitor if what's delivered is still due as of `tx`, else
  * undefined. A firing's first notice: while the monitor exists. Its
  * follow-up (`repeat`): while the monitor is follow-up and the occurrence
- * still fires. A silence: while the monitor is follow-up and the evaluator
- * still holds that silence. Read in the commit that acts on it, so the
+ * still fires. A silence: while the evaluator still holds that silence. Read in the commit that acts on it, so the
  * evaluator never cancels a task.
  */
 async function stillDue(tx: Tx, input: DeliveryInput, repeat = false) {
@@ -124,8 +124,7 @@ async function stillDue(tx: Tx, input: DeliveryInput, repeat = false) {
   }
   const states = await tx.doc(MonitorStates)
   if ('silent' in input) {
-    return monitor.proactivity === 'follow-up' &&
-      states.silent?.[input.monitor] === input.silent
+    return states.silences?.[input.monitor]?.since === input.silent
       ? monitor
       : undefined
   }
@@ -165,6 +164,8 @@ export function createDeliveryTask(options: {
   triage: (input: NoticeInput) => Promise<string | undefined>
   /** What `record`'s memory, and so its judgement turns, runs on. */
   memoryOf: (tx: Tx, record: FamiliarRecord) => Promise<ModelChoice>
+  /** A monitor ended with its first notice: the evaluator reads storage again. */
+  ended: () => void
 }) {
   /** Tells the host, reporting a failure rather than failing the task. */
   const tellHost = async (
@@ -251,6 +252,7 @@ export function createDeliveryTask(options: {
         const current = (tx: Tx) => stillDue(tx, task.input)
         // A task commit returns its next state, not values, so read into this.
         let monitor: Monitor | undefined
+        let ended = false
         await runtime.commit(async (tx) => {
           // A copy: what a commit reads is only readable inside it.
           const found = await current(tx)
@@ -314,12 +316,21 @@ export function createDeliveryTask(options: {
                 : `silent:${id}:${silent}`,
             )
           }
+          // "Tell me when it's done": told, so it ends, with no record.
+          if (occurrence && still.ends === 'first') {
+            endMonitor(await familiarDoc(tx, Monitors, familiar), id)
+            ended = true
+          }
           const { proactivity } = still
+          // A no-data notice only notifies when it must not be missed.
+          const notifies =
+            proactivity !== 'quiet' &&
+            (occurrence !== undefined || proactivity === 'follow-up')
           return {
             status: 'running',
             checkpoint: {
               phase: 'notify',
-              ...(proactivity !== 'quiet' && {
+              ...(notifies && {
                 tell: {
                   notification: {
                     title: name,
@@ -335,6 +346,9 @@ export function createDeliveryTask(options: {
             },
           }
         }, context)
+        if (ended) {
+          options.ended()
+        }
       },
 
       notify: async (task, runtime, context) => {

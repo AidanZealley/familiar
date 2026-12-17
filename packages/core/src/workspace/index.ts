@@ -8,6 +8,7 @@ import {
   type ModelRef,
   type SessionEnd,
   type Storage,
+  type Tx,
   type Wake,
   type WatchHandle,
 } from '@earendil-works/pi-durable'
@@ -48,7 +49,7 @@ import {
 } from './harness.ts'
 import { createUsage, type UsageApi } from '../usage/index.ts'
 import { createMcp } from '../mcp/manager.ts'
-import { McpServers } from '../mcp/servers.ts'
+import { McpServers, runsLocally } from '../mcp/servers.ts'
 import type { McpApi, McpStdioFactory } from '../mcp/servers.ts'
 import { createMemory, type MemoryApi } from '../memory/index.ts'
 import type { Notify } from '../notify.ts'
@@ -82,6 +83,7 @@ import {
   change,
   checkIdentity,
   createFamiliar,
+  ensureConversations,
   Familiars,
   familiarRecord,
   type FamiliarId,
@@ -101,7 +103,7 @@ import {
   type CapabilitiesChange,
   type FamiliarCapabilities,
 } from './capabilities.ts'
-import { MEMORY_WRITERS } from './harness.ts'
+import { OWN_CALLS } from './harness.ts'
 import {
   ChosenDefaults,
   replaceModels,
@@ -125,6 +127,7 @@ import {
   type MonitorsApi,
   type WorkspaceMonitorsApi,
 } from '../monitors/index.ts'
+import { checkFromNow } from '../monitors/setup.ts'
 
 export type { FamiliarId, FamiliarIdentity } from './familiars.ts'
 export type {
@@ -593,10 +596,22 @@ export async function openWorkspace(
       now: options.now ?? Date.now,
       context,
     })
+    /** The MCP connections `familiar` uses, as of `tx`. */
+    const connectionsOf = async (tx: Tx, familiar: FamiliarId) => {
+      const servers = (await tx.doc(McpServers)).servers.map(({ name }) => name)
+      return capabilitiesOf(
+        await tx.doc(AgentDoc, familiar),
+        available(),
+      ).mcp.filter((connection) => servers.includes(connection))
+    }
     const monitors = createMonitors(harness, {
       tools: toolRuns,
       triage: proactive.notice,
       memoryOf: settings.memoryOf,
+      models: options.models,
+      connections: connectionsOf,
+      admit: proactive.admit,
+      timeZone: options.timeZone,
       images,
       post: rooms.postNotice,
       notify: options.notify,
@@ -605,13 +620,13 @@ export async function openWorkspace(
       // Read in the commit that adds a monitor, which every removal of a
       // connection, or a Familiar's use of one, also commits through.
       uses: async (tx, familiar, connection) =>
-        (await tx.doc(McpServers)).servers.some(
+        (await connectionsOf(tx, familiar)).includes(connection),
+      local: async (tx, connection) => {
+        const server = (await tx.doc(McpServers)).servers.find(
           ({ name }) => name === connection,
-        ) &&
-        capabilitiesOf(
-          await tx.doc(AgentDoc, familiar),
-          available(),
-        ).mcp.includes(connection),
+        )
+        return !!server && runsLocally(server)
+      },
       // Through the connections, which exist further down, once monitors run.
       resources: {
         subscribe: (resource, listener) =>
@@ -701,6 +716,7 @@ export async function openWorkspace(
         }),
     })
     registry.install(mcp.extension)
+    registry.install(monitors.setupExtension)
 
     // What people are called, on the first open only, as with the default
     // tools below.
@@ -712,7 +728,9 @@ export async function openWorkspace(
     }
     // The registries exist from the first open, so watches attach to them.
     await harness.commit(async (tx) => {
-      await tx.doc(Familiars)
+      for (const familiar of await ensureConversations(tx)) {
+        await checkFromNow(tx, familiar)
+      }
       await tx.doc(Rooms)
       await tx.doc(Shown)
       await questions.clear(tx)
@@ -734,7 +752,7 @@ export async function openWorkspace(
         .snapshot()
         .installed()
         .map((extension) => extension.name)
-        .filter((name) => !MEMORY_WRITERS.has(name)),
+        .filter((name) => !OWN_CALLS.has(name)),
     })
     // The host's default tools, on the first open only.
     if ((await harness.snapshot(DefaultCapabilities, context)) === undefined) {

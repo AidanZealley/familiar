@@ -1,7 +1,7 @@
 import * as schema from '@earendil-works/pi-schema'
 import type { JsonValue } from '@earendil-works/chord/json'
 import type { JsonObject } from '@earendil-works/pi-durable'
-import type { InRoom } from '../conversation/message.ts'
+import type { Author, InRoom } from '../conversation/message.ts'
 import type { SubscribableResource } from '../mcp/subscriptions.ts'
 import type { RoomId } from '../rooms/rooms.ts'
 import { callInput, defineTool, familiar } from '../tools.ts'
@@ -36,6 +36,7 @@ export type MonitorToolsApi = {
     familiar: FamiliarId,
     monitor: NewMonitor,
     announce: string,
+    by: 'chat' | 'asked',
   ): Promise<{ monitor: Monitor; dryRun: DryRun }>
   list(familiar: FamiliarId): Promise<MonitorView[]>
   remove(familiar: FamiliarId, id: string): Promise<void>
@@ -135,6 +136,124 @@ export const MONITORS_NAMESPACE = {
     'Post a notice here when a condition over live values holds: tools.monitors__watch (describeTool() first), tools.monitors__list, tools.monitors__context (current values), tools.monitors__see_less, tools.monitors__stop.',
 }
 
+/** monitors__watch's description, for every caller that offers it. */
+export const WATCH_DESCRIPTION = `Tell the person when something happens (a tank full, a print failing): when the condition holds, your notice is posted here. Values come from a webhook source or a resource (both in monitors__list; a resource's changes arrive as they happen, so prefer one), or a read-only tool, polled each minute; check what they return first, and read one thing by its ID: a path can't pick a place in a list. Conditions: {all:[…]}, {any:[…]}, {not:…}, or {signal, is|above|below: value} or {signal, changed: true}, signal being a name in signals. announce is posted as a card now: don't repeat it. One Familiar watches a signal per person: if another does, tell them.`
+
+/** A watch's fields, for every caller that offers one. */
+const watchFields = {
+  title: schema.str({ description: 'A few words: Dehumidifier tank' }),
+  text: schema.str({ description: 'The notice, short, for when it fires' }),
+  announce: schema.str({
+    description: "One line now: I'll keep an eye on the tank.",
+  }),
+  signals: schema.map(signal, { description: 'By lower-case name' }),
+  when: condition,
+  for_seconds: schema.opt(
+    schema.num({ description: 'How long when must hold' }),
+  ),
+  resolved: schema.opt(condition),
+  actions: schema.opt(
+    schema.arr(
+      schema.obj({
+        label: schema.str(),
+        done: schema.opt(schema.str({ description: 'Once run: Paused' })),
+        tool: schema.str(),
+        args: object,
+      }),
+      {
+        description: `Up to ${MONITOR_LIMITS.actions} buttons that call your tools`,
+      },
+    ),
+  ),
+  picture: schema.opt(
+    schema.obj(
+      { tool: schema.str(), args: object },
+      { description: 'A read-only tool returning an image' },
+    ),
+  ),
+  proactivity: schema.oneOf(PROACTIVITY, {
+    description: 'quiet: room only; notify; follow-up: must not be missed',
+  }),
+  tags: schema.opt(schema.arr(schema.oneOf(TAGS))),
+  context: schema.opt(
+    schema.arr(schema.str(), {
+      description:
+        'Names in signals read only to judge the notice when it fires, never to fire or resolve, such as presence',
+    }),
+  ),
+  once: schema.opt(
+    schema.bool({
+      description:
+        'Stop watching after the first notice: tell me when the print is done',
+    }),
+  ),
+  until: schema.opt(
+    schema.str({ description: 'Stop watching at this ISO time' }),
+  ),
+}
+
+/** An automatic monitor's watch: never asked for. */
+export const watchParameters = schema.obj(watchFields)
+
+/** monitors__watch's parameters: in chat, a person may have asked. */
+const chatWatchParameters = schema.obj({
+  ...watchFields,
+  asked: schema.opt(
+    schema.bool({
+      description: 'They asked for this in their message just now',
+    }),
+  ),
+})
+
+/** What monitors__watch is called with. */
+export type WatchArgs = schema.Static<typeof chatWatchParameters>
+
+/**
+ * Creates the monitor `args` describe, in `room` for `creator`, through
+ * `create`, and says what it watches now; a refusal throws with every
+ * problem by the parameter it's in.
+ */
+export async function watchFor(
+  create: (
+    monitor: NewMonitor,
+    announce: string,
+  ) => Promise<{ monitor: Monitor; dryRun: DryRun }>,
+  args: WatchArgs,
+  room: RoomId,
+  creator: Author,
+) {
+  const {
+    announce,
+    for_seconds,
+    signals,
+    once,
+    until,
+    asked: _,
+    ...rest
+  } = args
+  const ends = once ? 'first' : until ? Date.parse(until) : undefined
+  const { monitor, dryRun } = await refusedAs(() =>
+    create(
+      {
+        ...rest,
+        signals: signals as Record<string, SignalRef>,
+        ...(for_seconds !== undefined && {
+          for: Math.round(for_seconds * 1000),
+        }),
+        ...(ends !== undefined && { ends: Number.isNaN(ends) ? -1 : ends }),
+        notice: { title: args.title, text: args.text },
+        room,
+        people: [creator.id],
+        creator,
+      } as NewMonitor,
+      announce,
+    ),
+  )
+  const holds =
+    dryRun.when === null ? 'unknown yet' : dryRun.when ? 'yes' : 'no'
+  return `Watching as ${monitor.id}. Values now: ${JSON.stringify(dryRun.values)}. Does when hold now: ${holds}. A null value is null or not available yet (no value from its source, its connection down, or a failed read): if the source is wrong, stop it (monitors__stop).`
+}
+
 /**
  * monitors__watch, monitors__list and monitors__stop, called from code
  * only: their declarations would cost every request.
@@ -143,49 +262,8 @@ export function monitorTools(api: MonitorToolsApi) {
   const watch = defineTool({
     name: 'monitors__watch',
     callers: ['tools'],
-    description: `Tell the person when something happens (a tank full, a print failing): when the condition holds, your notice is posted here. Values come from a webhook source or a resource (both in monitors__list; a resource's changes arrive as they happen, so prefer one), or a read-only tool, polled each minute; check what they return first, and read one thing by its ID: a path can't pick a place in a list. Conditions: {all:[…]}, {any:[…]}, {not:…}, or {signal, is|above|below: value} or {signal, changed: true}, signal being a name in signals. announce is posted as a card now: don't repeat it. One Familiar watches a signal per person: if another does, tell them.`,
-    parameters: schema.obj({
-      title: schema.str({ description: 'A few words: Dehumidifier tank' }),
-      text: schema.str({ description: 'The notice, short, for when it fires' }),
-      announce: schema.str({
-        description: "One line now: I'll keep an eye on the tank.",
-      }),
-      signals: schema.map(signal, { description: 'By lower-case name' }),
-      when: condition,
-      for_seconds: schema.opt(
-        schema.num({ description: 'How long when must hold' }),
-      ),
-      resolved: schema.opt(condition),
-      actions: schema.opt(
-        schema.arr(
-          schema.obj({
-            label: schema.str(),
-            done: schema.opt(schema.str({ description: 'Once run: Paused' })),
-            tool: schema.str(),
-            args: object,
-          }),
-          {
-            description: `Up to ${MONITOR_LIMITS.actions} buttons that call your tools`,
-          },
-        ),
-      ),
-      picture: schema.opt(
-        schema.obj(
-          { tool: schema.str(), args: object },
-          { description: 'A read-only tool returning an image' },
-        ),
-      ),
-      proactivity: schema.oneOf(PROACTIVITY, {
-        description: 'quiet: room only; notify; follow-up: must not be missed',
-      }),
-      tags: schema.opt(schema.arr(schema.oneOf(TAGS))),
-      context: schema.opt(
-        schema.arr(schema.str(), {
-          description:
-            'Names in signals read only to judge the notice when it fires, never to fire or resolve, such as presence',
-        }),
-      ),
-    }),
+    description: WATCH_DESCRIPTION,
+    parameters: chatWatchParameters,
     // It posts its announcement as it creates, so a rerun could do both twice.
     replay: 'unsafe',
     execute: async (args, tool, context) => {
@@ -201,28 +279,19 @@ export function monitorTools(api: MonitorToolsApi) {
       if (room === undefined || !creator) {
         throw new Error('A monitor is made in a room, for someone in it.')
       }
-      const { announce, for_seconds, signals, ...rest } = args
-      const { monitor, dryRun } = await refusedAs(() =>
-        api.create(
-          owner,
-          {
-            ...rest,
-            signals: signals as Record<string, SignalRef>,
-            ...(for_seconds !== undefined && {
-              for: Math.round(for_seconds * 1000),
-            }),
-            notice: { title: args.title, text: args.text },
-            room: room as RoomId,
-            people: [creator.id],
-            creator,
-          } as NewMonitor,
-          announce,
-        ),
-      )
-      const holds =
-        dryRun.when === null ? 'unknown yet' : dryRun.when ? 'yes' : 'no'
       return text(
-        `Watching as ${monitor.id}. Values now: ${JSON.stringify(dryRun.values)}. Does when hold now: ${holds}. A null value is null or not available yet (no value from its source, its connection down, or a failed read): if the source is wrong, stop it (monitors__stop).`,
+        await watchFor(
+          (monitor, announce) =>
+            api.create(
+              owner,
+              monitor,
+              announce,
+              args.asked === true ? 'asked' : 'chat',
+            ),
+          args,
+          room as RoomId,
+          creator,
+        ),
       )
     },
   })

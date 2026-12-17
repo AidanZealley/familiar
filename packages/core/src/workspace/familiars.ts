@@ -62,6 +62,11 @@ export type FamiliarRecord = FamiliarIdentity & {
    * nothing. Named for the nightly upkeep it replaced.
    */
   upkeep: ConversationId
+  /**
+   * Where automatic monitors are set up, one candidate at a time, each
+   * from nothing (see monitors/setup.ts). Not a room, never filed.
+   */
+  watching: ConversationId
 }
 
 export type FamiliarsState = {
@@ -117,7 +122,8 @@ export function familiarIn(
     return conversation
   }
   const owner = Object.entries(state.familiars).find(
-    ([, record]) => record.upkeep === conversation,
+    ([, record]) =>
+      record.upkeep === conversation || record.watching === conversation,
   )
   return owner && (Number(owner[0]) as FamiliarId)
 }
@@ -204,9 +210,28 @@ export async function createFamiliar(tx: Tx, identity: FamiliarIdentity) {
   const ownerless = { ownership: { kind: 'ownerless' } } as const
   const chat = await tx.createConversation(ownerless)
   const upkeep = await tx.createConversation(ownerless)
+  const watching = await tx.createConversation(ownerless)
   ;(await tx.doc(Familiars)).familiars[chat.id] = {
     ...checkIdentity(identity),
     upkeep: upkeep.id,
+    watching: watching.id,
   }
   return chat.id as FamiliarId
+}
+
+/** Gives each Familiar made before `watching` existed its conversation. */
+export async function ensureConversations(tx: Tx) {
+  const added: FamiliarId[] = []
+  for (const [id, record] of Object.entries(
+    (await tx.doc(Familiars)).familiars,
+  )) {
+    if (record.watching === undefined) {
+      record.watching = (
+        await tx.createConversation({ ownership: { kind: 'ownerless' } })
+      ).id
+      added.push(Number(id) as FamiliarId)
+    }
+  }
+  /** The Familiars that had none: older ones, given it now. */
+  return added
 }

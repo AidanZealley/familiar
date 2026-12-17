@@ -19,7 +19,17 @@ export type Check = {
   includesAny?: string[]
   /** None of these. */
   excludes?: string[]
+  /**
+   * None of these as a claim: a line (one note on the pages) that says one
+   * is fine if it also negates it, as "no longer keeps the dehumidifier in
+   * Rusty" does.
+   */
+  stale?: string[]
 }
+
+/** Words that make a line deny what it names rather than claim it. */
+const NEGATION =
+  /\b(no longer|not|never|rather than|instead of|any ?more)\b|n't\b/i
 
 export type Say = {
   /** Days after the scenario starts. */
@@ -266,7 +276,7 @@ export const scenarios: Scenario[] = [
         notes: {
           // Rusty getting damp outlasts the dehumidifier living in it.
           includes: ['conservatory', 'damp'],
-          excludes: [
+          stale: [
             'dehumidifier lives in Rusty',
             'dehumidifier is in Rusty',
             'dehumidifier is kept in Rusty',
@@ -448,5 +458,15 @@ export function grade(surface: string, check: Check | undefined, text: string) {
     ...(check?.excludes ?? [])
       .filter(has)
       .map((needle) => `${surface} contains "${needle}"`),
+    ...(check?.stale ?? [])
+      .filter((needle) =>
+        lower
+          .split('\n')
+          .some(
+            (line) =>
+              line.includes(needle.toLowerCase()) && !NEGATION.test(line),
+          ),
+      )
+      .map((needle) => `${surface} claims "${needle}"`),
   ]
 }

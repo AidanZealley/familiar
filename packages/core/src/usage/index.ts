@@ -8,7 +8,6 @@ import {
 import { Familiars } from '../workspace/familiars.ts'
 import {
   EMPTY,
-  RECORDED_KINDS,
   refresh,
   sourcesOf,
   tokensOf,
@@ -145,13 +144,9 @@ export function createUsage(
         context,
       )
       const totals = sum(Object.values(ledger?.models ?? {}).map(tokensOf))
-      const entries = projection.requests.filter(
-        ({ kind }) => !RECORDED_KINDS.has(kind),
-      )
+      const entries = projection.requests.filter(({ recorded }) => !recorded)
       compaction.push(atLeastZero(addTokens(totals, sum(entries), -1)))
-      recorded.push(
-        ...projection.requests.filter(({ kind }) => RECORDED_KINDS.has(kind)),
-      )
+      recorded.push(...projection.requests.filter(({ recorded }) => recorded))
       const first = projection.requests[0]?.at
       if (first !== undefined && (since === undefined || first < since)) {
         since = first
@@ -197,10 +192,13 @@ export function createUsage(
         ...(older.length > size && { next: requests.at(-1)!.entry }),
       }
     },
+    // Calls, not requests: a set-up's requests count once, by their call.
     count: async (kind, since) =>
-      (await current())
-        .flatMap(({ projection }) => projection.requests)
-        .filter((request) => request.kind === kind && request.at >= since)
-        .length,
+      new Set(
+        (await current())
+          .flatMap(({ projection }) => projection.requests)
+          .filter((request) => request.kind === kind && request.at >= since)
+          .map(({ call, entry }) => call ?? entry),
+      ).size,
   }
 }

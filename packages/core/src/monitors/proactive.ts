@@ -235,6 +235,12 @@ export function createProactive(options: ProactiveOptions) {
 
   return {
     /**
+     * Admits one proactive call under this month's cap, counting it: false
+     * once the cap is reached. An automatic monitor's set-up asks once per
+     * step, before the commit that starts it.
+     */
+    admit,
+    /**
      * The words `input`'s notice goes with: undefined to send it as
      * written, as with no context to judge by, no decision model, a failed
      * call, or the month's cap reached.

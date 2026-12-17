@@ -85,10 +85,11 @@ export type Monitor = {
   tags: Tag[]
   created: number
   /**
-   * It fired, or a person changed its proactivity: it is never retired
-   * for going unused. Set in the commit that does either; never unset.
+   * When it ends by itself: after its first notice (`'first'`, for "tell me
+   * when the print's done"), or at a time in ms. Absent, it lasts until
+   * someone stops it. Ending leaves no removal record.
    */
-  used?: true
+  ends?: 'first' | number
 }
 
 /** What a removal leaves, so automatic creation never brings back one stopped. */
@@ -168,18 +169,13 @@ export const MONITOR_LIMITS = {
   path: 200,
   /** The longest `for`: a week. */
   for: 7 * 24 * 60 * 60 * 1000,
-  /** Removal records kept per Familiar. */
-  removed: 100,
 } as const
-
-/** How long a monitor that is never used lasts before it retires. */
-export const RETIRE_AFTER_MS = 30 * 24 * 60 * 60 * 1000
 
 const SIGNAL_NAME = /^[a-z][a-z0-9_]{0,31}$/
 
 export type NewMonitor = Omit<
   Monitor,
-  'id' | 'familiar' | 'created' | 'used' | 'context' | 'actions' | 'tags'
+  'id' | 'familiar' | 'created' | 'context' | 'actions' | 'tags'
 > & {
   context?: string[]
   actions?: MonitorAction[]
@@ -374,6 +370,14 @@ export function monitorProblems(monitor: NewMonitor): MonitorProblem[] {
   if (!PROACTIVITY.includes(monitor.proactivity)) {
     add('shape', 'proactivity', `One of ${PROACTIVITY.join(', ')}.`)
   }
+  const { ends } = monitor
+  if (
+    ends !== undefined &&
+    ends !== 'first' &&
+    !(Number.isSafeInteger(ends) && ends > 0)
+  ) {
+    add('shape', 'ends', "'first', or a time in ms since the epoch.")
+  }
   const tags = monitor.tags ?? []
   if (!Array.isArray(tags) || tags.some((tag) => !TAGS.includes(tag))) {
     add('shape', 'tags', `Tags come from ${TAGS.join(', ')}.`)
@@ -459,6 +463,18 @@ export type Uses = (
 ) => Promise<boolean>
 
 /** What `addMonitor` learns outside its commit, from reads it can't make in one. */
+/**
+ * How a monitor came to be made:
+ * - `step`: by a set-up step, never asked for. It may not watch what this
+ *   Familiar already watches for its people, may have no actions, and may
+ *   poll only a `local` connection's tools.
+ * - `chat`: by the Familiar in chat, not asked for just now; a stop of the
+ *   same signal refuses it.
+ * - `asked`: a person asked for it just now (in chat or through a host),
+ *   so a stop of the same signal gives way.
+ */
+export type MadeBy = 'step' | 'chat' | 'asked'
+
 export type MonitorChecks = {
   /** Whether `familiar` uses an MCP connection, as of the commit. */
   uses: Uses
@@ -469,6 +485,15 @@ export type MonitorChecks = {
   read: (ref: SignalRef) => JsonValue | undefined
   /** Problems found before the commit, such as an action that fits no tool. */
   found?: readonly MonitorProblem[]
+  /** Who made it; `chat` by default. */
+  by?: MadeBy
+  /**
+   * Its ID, fixed by the caller so a retry or a second call makes it
+   * once: refused if a monitor had it already. A new one by default.
+   */
+  id?: string
+  /** Whether a connection runs on this machine or its network, as of the commit `tx`. */
+  local?: (tx: Tx, connection: string) => Promise<boolean>
 }
 
 /**
@@ -486,11 +511,34 @@ export async function addMonitor(
   familiar: FamiliarId,
   monitor: NewMonitor,
   now: number,
-  { uses, read, found = [] }: MonitorChecks,
+  {
+    uses,
+    read,
+    found = [],
+    by = 'chat',
+    id = crypto.randomUUID(),
+    local = async () => false,
+  }: MonitorChecks,
 ): Promise<Monitor> {
+  const automatic = by === 'step'
   const own = monitorProblems(monitor)
   if (own.length) {
     throw new MonitorError(own)
+  }
+  if (typeof monitor.ends === 'number' && monitor.ends <= now) {
+    throw new MonitorError([
+      { code: 'shape', path: 'ends', message: 'An end in the future.' },
+    ])
+  }
+  if (automatic && monitor.actions?.length) {
+    throw new MonitorError([
+      {
+        code: 'access',
+        path: 'actions',
+        message:
+          'A monitor nobody asked for has no buttons: leave actions out.',
+      },
+    ])
   }
   // One problem per field: the first found says it.
   const problems = [...found]
@@ -546,17 +594,44 @@ export async function addMonitor(
       continue
     }
     readableNames.add(name)
+    if (automatic && 'tool' in ref) {
+      const connection = mcpServerOfTool(ref.tool)
+      if (!connection || !(await local(tx, connection))) {
+        add({
+          code: 'access',
+          path: `${at}.tool`,
+          message: `Polling ${connection ?? ref.tool} each minute costs it a call a minute: unasked, only read a server on this network that way, or a resource.`,
+        })
+        continue
+      }
+    }
     const value = read(ref)
     const problem =
       value === undefined ? undefined : pathProblem(value, ref.path)
     if (problem) {
       add({ code: 'path_not_found', path: `${at}.path`, message: problem })
+      continue
+    }
+    // A condition tests one value: a whole object or list never equals one.
+    const picked = value === undefined ? undefined : pick(value, ref.path)
+    if (picked !== null && typeof picked === 'object') {
+      add({
+        code: 'path_not_found',
+        path: `${at}.path`,
+        message: `\`${ref.path || '(the whole value)'}\` picks more than one value: it ${whatIs(picked)}. Pick one.`,
+      })
     }
   }
   if (monitor.picture) {
     await readable(monitor.picture, 'picture')
   }
   const mine = await familiarDoc(tx, Monitors, familiar)
+  if (
+    Object.hasOwn(mine.monitors, id) ||
+    mine.removed.some((removed) => removed.id === id)
+  ) {
+    throw new MonitorError('That monitor is made already: change nothing.')
+  }
   if (Object.keys(mine.monitors).length >= MONITOR_LIMITS.monitors) {
     add({
       code: 'limit',
@@ -566,7 +641,7 @@ export async function addMonitor(
   }
 
   const added: Monitor = {
-    id: crypto.randomUUID(),
+    id,
     familiar,
     room: monitor.room,
     people: [...new Set(monitor.people)],
@@ -590,6 +665,7 @@ export async function addMonitor(
     proactivity: monitor.proactivity,
     tags: [...new Set(monitor.tags ?? [])],
     created: now,
+    ...(monitor.ends !== undefined && { ends: monitor.ends }),
   }
 
   // Every clash, each at the `when` signal it's on: what the
@@ -599,6 +675,32 @@ export async function addMonitor(
       .filter((name) => readableNames.has(name))
       .map((name) => [signalKey(added.signals[name]!), name]),
   )
+  // A person's stop holds until they ask again, whoever writes the monitor.
+  if (by !== 'asked') {
+    const stopped = mine.removed.find(({ signals }) =>
+      signals.some((key) => held.has(key)),
+    )
+    if (stopped) {
+      throw new MonitorError(
+        automatic
+          ? `Watching "${stopped.title}" was stopped, so don't watch it again unasked.`
+          : `They stopped "${stopped.title}" before: watch it again only if they ask for it now (asked: true).`,
+      )
+    }
+  }
+  // Never asked for: it may not watch what this Familiar already watches.
+  if (automatic) {
+    const covered = Object.values(mine.monitors).find(
+      (monitor) =>
+        monitor.people.some((person) => added.people.includes(person)) &&
+        heldSignals(monitor).some((key) => held.has(key)),
+    )
+    if (covered) {
+      throw new MonitorError(
+        `You already keep an eye on that ("${covered.notice.title}"): change nothing.`,
+      )
+    }
+  }
   const { familiars } = await tx.doc(Familiars)
   for (const [id, other] of Object.entries(familiars)) {
     if (Number(id) === familiar) {
@@ -653,7 +755,7 @@ export type SeeLess =
 /**
  * One step down: follow-up → notify → quiet. Quiet is the bottom: it changes
  * nothing, and the person is asked whether to stop watching, never stopped
- * for. A step marks the monitor used.
+ * for.
  */
 export function seeLess(monitor: Monitor): SeeLess {
   const was = monitor.proactivity
@@ -662,20 +764,32 @@ export function seeLess(monitor: Monitor): SeeLess {
     return { outcome: 'ask' }
   }
   monitor.proactivity = now
-  monitor.used = true
   return { outcome: 'quieter', was, now }
 }
 
-/** Sets proactivity, such as undoing a step down; marks the monitor used. */
+/** Sets proactivity, such as undoing a step down. */
 export function setProactivity(monitor: Monitor, proactivity: Proactivity) {
   if (!PROACTIVITY.includes(proactivity)) {
     throw new MonitorError(`proactivity is one of ${PROACTIVITY.join(', ')}.`)
   }
   monitor.proactivity = proactivity
-  monitor.used = true
 }
 
-/** Removes a monitor, leaving a record of it; throws a MonitorError if there's none. */
+/**
+ * Ends a monitor with no record: it ended by itself (`ends`), or lost what
+ * it reads. Nothing if it's gone already.
+ */
+export function endMonitor(state: MonitorsState, id: string) {
+  if (monitorOf(state, id)) {
+    delete state.monitors[id]
+  }
+}
+
+/**
+ * A person stopped a monitor: removes it, leaving a record so nothing
+ * brings it back unasked. Records are kept for good: a stop is never
+ * forgotten. Throws a MonitorError if there's none.
+ */
 export function removeMonitor(state: MonitorsState, id: string, now: number) {
   const monitor = existingMonitor(state, id)
   delete state.monitors[id]
@@ -687,7 +801,7 @@ export function removeMonitor(state: MonitorsState, id: string, now: number) {
       signals: heldSignals(monitor),
       removed: now,
     },
-  ].slice(-MONITOR_LIMITS.removed)
+  ]
 }
 
 /** What a monitor can lose access to: a webhook source, or a connection. */
@@ -712,15 +826,14 @@ const readsThrough = (monitor: Monitor, reads: Reads) => {
 }
 
 /**
- * Removes, with a record each, the monitors of `familiars` that read
- * through `reads`: what losing a webhook source or a connection means, in
- * the commit that loses it, so granting it again brings nothing back.
+ * Ends the monitors of `familiars` that read through `reads`: what losing a
+ * webhook source or a connection means, in the commit that loses it. No
+ * records: they were lost, not stopped, so they may be made again.
  */
 export async function removeReaders(
   tx: Tx,
   reads: Reads,
   familiars: readonly FamiliarId[],
-  now: number,
 ) {
   const registry = (await tx.doc(Familiars)).familiars
   for (const familiar of familiars) {
@@ -729,8 +842,9 @@ export async function removeReaders(
     }
     const state = await familiarDoc(tx, Monitors, familiar)
     for (const monitor of Object.values(state.monitors)) {
+      // Lost, not stopped: no record, so it may be made again.
       if (readsThrough(monitor, reads)) {
-        removeMonitor(state, monitor.id, now)
+        endMonitor(state, monitor.id)
       }
     }
   }
