@@ -152,6 +152,13 @@ export const workspaceCommands = (api: Api) => ({
       succeed(api.mcp[':name'].$delete({ param: { name } })),
     reconnect: (name: string) =>
       succeed(api.mcp[':name'].reconnect.$post({ param: { name } })),
+    setListenForUpdates: (name: string, enabled: boolean) =>
+      succeed(
+        api.mcp[':name']['live-updates'].$patch({
+          param: { name },
+          json: { enabled },
+        }),
+      ),
     /** Null lets the server's weight decide. */
     setMode: (name: string, mode: McpMode | null) =>
       succeed(api.mcp[':name'].$patch({ param: { name }, json: { mode } })),

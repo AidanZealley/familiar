@@ -52,6 +52,27 @@ export const mcpRoutes = (mcp: McpApi) =>
         return c.body(null, 204)
       },
     )
+    .patch(
+      '/:name/live-updates',
+      can('mcp.setListenForUpdates'),
+      validator('json', (body, c) => {
+        const enabled = (body as { enabled?: unknown } | null)?.enabled
+        if (typeof enabled !== 'boolean') {
+          return c.json(
+            { error: 'Choose whether to listen for live updates.' },
+            400,
+          )
+        }
+        return { enabled }
+      }),
+      async (c) => {
+        await mcp.setListenForUpdates(
+          c.req.param('name'),
+          c.req.valid('json').enabled,
+        )
+        return c.body(null, 204)
+      },
+    )
     .delete('/:name', can('mcp.remove'), async (c) => {
       await mcp.remove(c.req.param('name'))
       return c.body(null, 204)
