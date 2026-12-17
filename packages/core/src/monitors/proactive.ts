@@ -26,9 +26,8 @@ import { MONITOR_LIMITS, type Monitor, type Occurrence } from './monitors.ts'
  * triages, choosing between sending the notice as written and judging it;
  * then, if it chose to judge, a judgement turn rewrites the notice's words
  * from the values and context. Every call is admitted by one gate, which
- * counts this month's proactive calls in the usage ledger plus those in
- * flight, admitting one at a time, so the cap holds even when deliveries
- * run at once. Over the cap, or with no
+ * counts this month's proactive calls, admitting one at a time, so the cap
+ * holds even when deliveries run at once. Over the cap, or with no
  * decision model, a notice goes as written.
  */
 
@@ -163,48 +162,43 @@ export function createProactive(options: ProactiveOptions) {
   /** Admissions so far, each after the one before it. */
   let admitting = Promise.resolve()
   /**
-   * Calls admitted and not yet finished. Written only by `gated`; in memory,
-   * as nothing is in flight after a restart.
+   * This month's proactive calls. Written only by `admit`, the one writer
+   * of the `proactive` usage kind, so the ledger is read only when the
+   * month changes, as after a restart; from then on it counts here.
    */
-  let inFlight = 0
+  let month: { start: number; used: number } | undefined
 
   /**
-   * Runs `call` if this month's count in the ledger plus the calls in
-   * flight is under the cap; else undefined. Only admission is serial:
-   * admitted calls run at once. `call` records itself before it resolves,
-   * so once it's out of flight the ledger counts it.
+   * Whether a call may be made: true while this month's calls are under
+   * the cap, counting it. Asked only once a call has its model, just
+   * before it's made, so "no model" never uses the cap; one admitted
+   * counts whether or not it succeeds or is recorded. Serial; admitted
+   * calls run at once.
    */
-  const gated = async <T>(call: () => Promise<T | undefined>) => {
+  const admit = () => {
     const admitted = admitting.then(async () => {
-      const used = await options.usage.count(
-        'proactive',
-        monthStart(now(), timeZone),
-      )
-      if (used + inFlight >= cap) {
+      const start = monthStart(now(), timeZone)
+      if (month?.start !== start) {
+        month = { start, used: await options.usage.count('proactive', start) }
+      }
+      if (month.used >= cap) {
         return false
       }
-      inFlight++
+      month.used++
       return true
     })
     admitting = admitted.then(
       () => {},
       () => {},
     )
-    if (!(await admitted)) {
-      return undefined
-    }
-    try {
-      return await call()
-    } finally {
-      inFlight--
-    }
+    return admitted
   }
 
   /** A judgement turn's words, recorded in the Familiar's upkeep; undefined if none came. */
   const judge = async (input: NoticeInput) => {
     const { model, thinkingLevel } = input.memory
     const found = models.getModel(model.provider, model.modelId)
-    if (!found) {
+    if (!found || !(await admit())) {
       return undefined
     }
     const message = await models.completeSimple(found, judgementPrompt(input), {
@@ -250,18 +244,16 @@ export function createProactive(options: ProactiveOptions) {
         return undefined
       }
       const familiar: FamiliarId = input.monitor.familiar
-      const answers = await gated(() =>
-        options.decide(
-          triageQuestion(input.monitor, input.occurrence),
-          TRIAGE_TIMEOUT_MS,
-          familiar,
-          true,
-        ),
+      const answers = await options.decide(
+        triageQuestion(input.monitor, input.occurrence),
+        TRIAGE_TIMEOUT_MS,
+        familiar,
+        admit,
       )
       if (triageOf(answers) !== 'judge') {
         return undefined
       }
-      return gated(() => judge(input).catch(() => undefined))
+      return judge(input).catch(() => undefined)
     },
   }
 }

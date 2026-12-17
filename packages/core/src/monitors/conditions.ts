@@ -109,13 +109,14 @@ export function conditionProblem(
   return check(value)
 }
 
-/** The value at a dot path such as `data.state` or `items.0.name`; '' is the whole. */
+/**
+ * The value at a dot path of object keys such as `data.state`; '' is the
+ * whole. A path never picks a place in a list (see `monitorProblem`).
+ */
 export function pick(value: JsonValue | undefined, path: string) {
   let found: JsonValue | undefined = value
   for (const part of path ? path.split('.') : []) {
-    if (Array.isArray(found) && /^\d+$/.test(part)) {
-      found = found[Number(part)]
-    } else if (isObject(found) && Object.hasOwn(found, part)) {
+    if (isObject(found) && Object.hasOwn(found, part)) {
       found = found[part]
     } else {
       return undefined

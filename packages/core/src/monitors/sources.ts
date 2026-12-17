@@ -92,8 +92,16 @@ export const SOURCE_NAME_LENGTH = 80
 /** A change the rules refuse; nothing was changed. */
 export class SourceError extends Error {}
 
-export function sourceOf(state: SourcesState, id: string) {
-  const source = state.sources[id]
+/**
+ * `state`'s source `id`, if it has one: the one lookup by an outside ID,
+ * so an ID such as `__proto__` never reaches the prototype.
+ */
+export const sourceOf = (state: Readonly<SourcesState>, id: string) =>
+  Object.hasOwn(state.sources, id) ? state.sources[id] : undefined
+
+/** `state`'s source `id`, or a SourceError if there's none. */
+export function existingSource(state: SourcesState, id: string) {
+  const source = sourceOf(state, id)
   if (!source) {
     throw new SourceError(`No source ${id}.`)
   }
@@ -129,4 +137,11 @@ export const granted = (
   state: Readonly<SourcesState>,
   id: string,
   familiar: FamiliarId,
-) => state.sources[id]?.familiars.includes(familiar) ?? false
+) => sourceOf(state, id)?.familiars.includes(familiar) ?? false
+
+/** Takes `familiar` off every source: part of removing it. */
+export function revokeFamiliar(state: SourcesState, familiar: FamiliarId) {
+  for (const source of Object.values(state.sources)) {
+    source.familiars = source.familiars.filter((id) => id !== familiar)
+  }
+}

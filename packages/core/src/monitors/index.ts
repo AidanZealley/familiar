@@ -31,6 +31,7 @@ import {
 import { createEvaluator, readValue, type SourceHealth } from './evaluator.ts'
 import {
   addMonitor,
+  existingMonitor,
   MonitorError,
   monitorOf,
   monitorProblem,
@@ -57,7 +58,7 @@ import {
   sourceKey,
   valueKey,
   SourceError,
-  sourceOf,
+  existingSource,
   granted,
   Sources,
   type SourcesState,
@@ -87,11 +88,7 @@ export {
 export { SILENT_AFTER_MS } from './evaluator.ts'
 export {
   createProactive,
-  judgementPrompt,
   MAX_PROACTIVE_CALLS,
-  TRIAGE_TIMEOUT_MS,
-  triageOf,
-  triageQuestion,
   type Proactive,
   type Triage,
 } from './proactive.ts'
@@ -236,8 +233,10 @@ export function createMonitors(
     // One delivery per occurrence, started with its firing or not at all,
     // and a monitor that fired is never retired for going unused.
     onFire: async (tx, monitor, occurrence) => {
-      const stored = (await familiarDoc(tx, Monitors, monitor.familiar))
-        .monitors[monitor.id]
+      const stored = monitorOf(
+        await familiarDoc(tx, Monitors, monitor.familiar),
+        monitor.id,
+      )
       if (stored && !stored.used) {
         stored.used = true
       }
@@ -259,7 +258,7 @@ export function createMonitors(
     const registry = (await tx.doc(Familiars)).familiars
     if (
       !Array.isArray(familiars) ||
-      familiars.some((familiar) => !registry[familiar])
+      familiars.some((familiar) => !Object.hasOwn(registry, familiar))
     ) {
       throw new SourceError('Grant it to Familiars this workspace has.')
     }
@@ -287,14 +286,14 @@ export function createMonitors(
       // Losing a source removes the monitors that read it.
       remove: (id) =>
         changeSources(async (state, tx) => {
-          const { familiars } = sourceOf(state, id)
+          const { familiars } = existingSource(state, id)
           delete state.sources[id]
           await tx.retireDoc(PushedValues, id)
           await removeReaders(tx, { source: id }, familiars, now())
         }),
       grant: (id, familiars) =>
         changeSources(async (state, tx) => {
-          const source = sourceOf(state, id)
+          const source = existingSource(state, id)
           await checkFamiliars(tx, familiars)
           const lost = source.familiars.filter(
             (familiar) => !familiars.includes(familiar),
@@ -490,7 +489,7 @@ export function createMonitors(
   // Through the evaluator, as silence is told of only for follow-up.
   const stepDown = (familiar: FamiliarId, id: string) =>
     evaluator.change(async (tx) =>
-      seeLess(monitorOf(await familiarDoc(tx, Monitors, familiar), id)),
+      seeLess(existingMonitor(await familiarDoc(tx, Monitors, familiar), id)),
     )
 
   return {
@@ -582,7 +581,7 @@ export function createMonitors(
         setProactivity: (id, proactivity) =>
           evaluator.change(async (tx) =>
             setProactivity(
-              monitorOf(await familiarDoc(tx, Monitors, familiar), id),
+              existingMonitor(await familiarDoc(tx, Monitors, familiar), id),
               proactivity,
             ),
           ),

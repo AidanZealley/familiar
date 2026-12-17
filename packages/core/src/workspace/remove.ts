@@ -14,6 +14,7 @@ import type { TurnInput } from '../rooms/log.ts'
 import { leaveRooms } from '../rooms/rooms.ts'
 import { TURN_TASK } from '../rooms/turn.ts'
 import { Monitors } from '../monitors/monitors.ts'
+import { revokeFamiliar, Sources } from '../monitors/sources.ts'
 import { Schedules } from '../schedules/schedules.ts'
 import { familiarRecord, Familiars, type FamiliarId } from './familiars.ts'
 
@@ -34,7 +35,8 @@ const FAMILIAR_DOCS: SessionDocFamilyToken<JsonObject, null>[] = [
 
 /**
  * Removes a Familiar, then stops its work. One commit takes it out of the
- * registry and every named room, retires its documents and lists its saved
+ * registry, every named room and every webhook source's grants, retires
+ * its documents and lists its saved
  * logins for `deleteRemovedSecrets`, so nothing new can start for it: rooms
  * route nothing to it, its DMs refuse new messages, and `familiarOf` finds
  * no owner for its conversations, which stay in storage with the rooms'
@@ -56,6 +58,7 @@ export async function removeFamiliar(
     delete registry.familiars[familiar]
     registry.secretsToDelete = [...(registry.secretsToDelete ?? []), familiar]
     await leaveRooms(tx, familiar)
+    revokeFamiliar(await tx.doc(Sources), familiar)
     const memory = await tx.doc(Memory, String(familiar), null)
     for (const subject of memory.subjects) {
       await tx.retireDoc(Pages, keyOf(familiar, subject.id))

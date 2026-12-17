@@ -102,7 +102,7 @@ const condition = schema.unsafe<Condition>({ type: 'object' })
 export const MONITORS_NAMESPACE = {
   name: 'monitors',
   description:
-    'Tell people when something happens, with no model: tools.monitors__watch posts your notice here when a condition over live values holds; tools.monitors__list, tools.monitors__context (values your monitors read now), tools.monitors__see_less, tools.monitors__stop. describeTool() before watching.',
+    'Post a notice here when a condition over live values holds: tools.monitors__watch (describeTool() first), tools.monitors__list, tools.monitors__context (current values), tools.monitors__see_less, tools.monitors__stop.',
 }
 
 /**
@@ -113,7 +113,7 @@ export function monitorTools(api: MonitorToolsApi) {
   const watch = defineTool({
     name: 'monitors__watch',
     callers: ['tools'],
-    description: `Tell the person when something happens (a tank full, a print failing), with no model: when the condition holds, your notice is posted here. Values come from a webhook source or a resource (both in monitors__list; a resource's changes arrive as they happen, so prefer one), or a read-only tool, polled each minute; check what they return first, and read one thing by its ID: a path can't pick a place in a list. Conditions: {all:[…]}, {any:[…]}, {not:…}, or {signal, is|above|below: value} or {signal, changed: true}, signal being a name in signals. announce is posted as a card now: don't repeat it. One Familiar watches a signal per person: if another does, tell them.`,
+    description: `Tell the person when something happens (a tank full, a print failing): when the condition holds, your notice is posted here. Values come from a webhook source or a resource (both in monitors__list; a resource's changes arrive as they happen, so prefer one), or a read-only tool, polled each minute; check what they return first, and read one thing by its ID: a path can't pick a place in a list. Conditions: {all:[…]}, {any:[…]}, {not:…}, or {signal, is|above|below: value} or {signal, changed: true}, signal being a name in signals. announce is posted as a card now: don't repeat it. One Familiar watches a signal per person: if another does, tell them.`,
     parameters: schema.obj({
       title: schema.str({ description: 'A few words: Dehumidifier tank' }),
       text: schema.str({ description: 'The notice, short, for when it fires' }),

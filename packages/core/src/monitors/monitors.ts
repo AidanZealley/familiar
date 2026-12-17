@@ -400,9 +400,16 @@ export async function addMonitor(
   return added
 }
 
+/**
+ * `state`'s monitor `id`, if it has one: the one lookup by an outside ID,
+ * so an ID such as `__proto__` never reaches the prototype.
+ */
+export const monitorOf = (state: Readonly<MonitorsState>, id: string) =>
+  Object.hasOwn(state.monitors, id) ? state.monitors[id] : undefined
+
 /** `state`'s monitor `id`, or a MonitorError if there's none. */
-export function monitorOf(state: MonitorsState, id: string) {
-  const monitor = state.monitors[id]
+export function existingMonitor(state: MonitorsState, id: string) {
+  const monitor = monitorOf(state, id)
   if (!monitor) {
     throw new MonitorError(`No monitor ${id}.`)
   }
@@ -441,16 +448,14 @@ export function setProactivity(monitor: Monitor, proactivity: Proactivity) {
 
 /** Removes a monitor, leaving a record of it; throws a MonitorError if there's none. */
 export function removeMonitor(state: MonitorsState, id: string, now: number) {
-  const monitor = monitorOf(state, id)
+  const monitor = existingMonitor(state, id)
   delete state.monitors[id]
   state.removed = [
     ...state.removed,
     {
       id,
       title: monitor.notice.title,
-      signals: [...new Set(signalsIn(monitor.when))].map((name) =>
-        signalKey(monitor.signals[name]!),
-      ),
+      signals: heldSignals(monitor),
       removed: now,
     },
   ].slice(-MONITOR_LIMITS.removed)

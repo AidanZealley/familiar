@@ -174,11 +174,15 @@ export function openPeriod(client: Client, resources: ServerResources) {
               dirty = false
               const value = await read(uri, signal)
               deliver(value)
+              // A failed read ends this attempt: unsubscribed, it's
+              // subscribed and read again after the backoff, so a lost
+              // change notice can't leave the value failed for good.
+              if (value.outcome !== 'read') {
+                break
+              }
               // Backs off afresh only once a value came through: a server
               // that acks and then ends it keeps backing off.
-              if (value.outcome === 'read') {
-                attempt = 0
-              }
+              attempt = 0
               continue
             }
             await new Promise<void>((resolve) => {
