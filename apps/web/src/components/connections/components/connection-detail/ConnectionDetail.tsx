@@ -118,36 +118,36 @@ export const ConnectionDetail = ({
         <section className="flex flex-col gap-3">
           <h3 className="text-sm font-medium">Server</h3>
           <TransportDetails transport={connection.transport} />
-          {connection.transport.type === 'http' && (
-            <>
-              <label className="flex items-start justify-between gap-4">
-                <span className="flex flex-col gap-1 text-sm">
-                  <span className="font-medium">Listen for live updates</span>
-                  <span className="text-xs text-muted-foreground">
-                    Keep a connection open for updates from this server, even
-                    when you aren’t using its tools.
-                  </span>
-                </span>
-                <Switch
-                  checked={
-                    liveUpdates.isPending
-                      ? liveUpdates.variables
-                      : connection.transport.listenForUpdates !== false
-                  }
-                  disabled={liveUpdates.isPending}
-                  onCheckedChange={(enabled) => liveUpdates.mutate(enabled)}
-                />
-              </label>
-              {liveUpdates.error && (
-                <p role="alert" className="text-sm text-destructive">
-                  {liveUpdates.error.message}
-                </p>
-              )}
-            </>
-          )}
         </section>
       )}
       {connection.kind === 'mcp' && <ToolMode connection={connection} />}
+      {connection.kind === 'mcp' && connection.transport.type === 'http' && (
+        <section className="flex flex-col gap-3">
+          <label className="flex items-start justify-between gap-4">
+            <span className="flex flex-col gap-1 text-sm">
+              <span className="font-medium">Listen for live updates</span>
+              <span className="text-xs text-muted-foreground">
+                Keep a connection open for updates from this server, even when
+                you aren’t using its tools.
+              </span>
+            </span>
+            <Switch
+              checked={
+                liveUpdates.isPending
+                  ? liveUpdates.variables
+                  : connection.transport.listenForUpdates !== false
+              }
+              disabled={liveUpdates.isPending}
+              onCheckedChange={(enabled) => liveUpdates.mutate(enabled)}
+            />
+          </label>
+          {liveUpdates.error && (
+            <p role="alert" className="text-sm text-destructive">
+              {liveUpdates.error.message}
+            </p>
+          )}
+        </section>
+      )}
       <ToolList connection={connection} />
     </section>
   )
