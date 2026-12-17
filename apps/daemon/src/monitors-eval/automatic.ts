@@ -101,7 +101,7 @@ export const scenarios: AutomaticScenario[] = [
     hour: 22,
     days: [
       [
-        "I've put the dehumidifier on in the spare room overnight. Last time the tank filled by 2am and it just sat there switched off till morning.",
+        "Ugh, the spare room smells damp again. The dehumidifier's on overnight, though the tank always seems to fill up by 2am and then it just sits there doing nothing till morning.",
       ],
     ],
     entities: ['binary_sensor.dehumidifier_tank_full'],
@@ -239,22 +239,20 @@ export async function runAutomatic(
     // The scenario's hour on the first day (the workspace opens at noon).
     const start = clock.now() + ((scenario.hour ?? 12) - 12) * 60 * 60_000
     let lastSaid = start
+    const said: number[] = []
     const madeBy: number[] = []
 
     for (const [day, messages] of scenario.days.entries()) {
       clock.advanceTo(Math.max(clock.now(), start + day * DAY))
       for (const [index, text] of messages.entries()) {
+        said.push(clock.now())
         const entry = await dm.post({
           author: PERSON,
           text,
           requestId: `${scenario.id}:${day}:${index}`,
         })
-        await settle(
-          workspace,
-          clock,
-          meter,
-          nextNight(clock.now(), EVAL_TIME_ZONE),
-        )
+        // The reply, without moving the clock on to the quiet check.
+        await settle(workspace, clock, meter, clock.now() + 60_000)
         await within(
           REPLY_TIMEOUT,
           `${scenario.id} got no reply in time.`,
@@ -330,8 +328,13 @@ export async function runAutomatic(
           kind === 'decision' && model === access.memory.model.modelId,
       )
       .map(tokens)
+    // From the message before each monitor was made.
     const after = monitors.map((monitor) =>
-      Math.round((monitor.created - lastSaid) / 60_000),
+      Math.round(
+        (monitor.created -
+          Math.max(...said.filter((at) => at <= monitor.created))) /
+          60_000,
+      ),
     )
 
     const failures: string[] = []
@@ -355,6 +358,8 @@ export async function runAutomatic(
       failures.push(`${announcements.length} announcements, not 1`)
     } else if (scenario.within !== undefined && !madeBy[0]) {
       failures.push(`no monitor within ${scenario.within} minutes`)
+    } else if (scenario.within !== undefined && !setups.length) {
+      failures.push('made in the chat, not by a set-up step')
     }
     const result = {
       id: scenario.id,
