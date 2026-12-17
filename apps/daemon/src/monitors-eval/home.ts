@@ -274,6 +274,8 @@ export function createHome() {
     set: (entityId: string, state: string) => {
       get(entityId).state = state
     },
+    /** A new MCP server over this home, to connect to any transport. */
+    server,
     /** A client transport to this home, for the workspace's `mcpStdio`. */
     transport: () => {
       const [client, end] = InMemoryTransport.createLinkedPair()

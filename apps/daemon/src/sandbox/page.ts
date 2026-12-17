@@ -1,0 +1,99 @@
+/** The mock home's page: take it offline, change entities, push webhooks. */
+export const HOME_PAGE = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandbox home</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.4 system-ui, sans-serif; }
+  body { margin: 0 auto; padding: 16px; max-width: 760px; }
+  h2 { font-size: 15px; margin: 24px 0 8px; }
+  input, select, textarea, button { font: inherit; border-radius: 0; }
+  input[type=search] { width: 100%; box-sizing: border-box; padding: 6px; }
+  .row { display: flex; gap: 8px; align-items: center; padding: 4px 0;
+    border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+  .row .id { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .row .area { opacity: .6; width: 96px; flex: none; }
+  .row input, .row select { width: 128px; flex: none; }
+  .source textarea { width: 100%; box-sizing: border-box; height: 64px; }
+  #status { min-height: 1.4em; opacity: .7; }
+</style>
+</head>
+<body>
+<h1>Sandbox home</h1>
+<label><input type="checkbox" id="online"> Online (off: every poll fails)</label>
+<p id="status"></p>
+<h2>Webhook sources</h2>
+<div id="sources"></div>
+<h2>Entities</h2>
+<input type="search" id="filter" placeholder="Filter by ID, area or state">
+<div id="entities"></div>
+<script>
+const $ = (id) => document.getElementById(id)
+const say = (text) => { $('status').textContent = text }
+const post = (path, body) => fetch(path, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
+let entities = []
+
+function showEntities() {
+  const words = $('filter').value.toLowerCase()
+  $('entities').replaceChildren(...entities
+    .filter((e) => [e.entity_id, e.area, e.state].join(' ').toLowerCase().includes(words))
+    .map((e) => {
+      const row = document.createElement('div')
+      row.className = 'row'
+      row.innerHTML = '<span class="area"></span><span class="id"></span>'
+      row.querySelector('.area').textContent = e.area
+      row.querySelector('.id').textContent = e.entity_id + (e.unit ? ' (' + e.unit + ')' : '')
+      const choices = e.options ?? (/^(binary_sensor|switch|light)\\./.test(e.entity_id) ? ['on', 'off'] : null)
+      const field = document.createElement(choices ? 'select' : 'input')
+      if (choices) field.append(...choices.map((value) => new Option(value, value)))
+      field.value = e.state
+      field.onchange = async () => {
+        const response = await post('/entities', { entity_id: e.entity_id, state: field.value })
+        e.state = field.value
+        say(response.ok ? e.entity_id + ' is ' + field.value : 'Not changed.')
+      }
+      row.append(field)
+      return row
+    }))
+}
+
+function showSources(sources) {
+  $('sources').replaceChildren(...(sources.length ? sources.map((s) => {
+    const box = document.createElement('div')
+    box.className = 'source'
+    box.innerHTML = '<strong></strong><textarea>{"ringing": true}</textarea><button>Push</button>'
+    box.querySelector('strong').textContent = s.name
+    box.querySelector('button').onclick = async () => {
+      const text = box.querySelector('textarea').value
+      try { JSON.parse(text) } catch { return say('That is not JSON.') }
+      const response = await fetch('/push/' + encodeURIComponent(s.token), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text,
+      })
+      say(response.ok ? 'Pushed to ' + s.name + '.' : 'Push failed: ' + response.status)
+    }
+    return box
+  }) : [Object.assign(document.createElement('p'), { textContent: 'None, or the daemon is not running.' })]))
+}
+
+async function load() {
+  const state = await (await fetch('/state')).json()
+  $('online').checked = state.online
+  entities = state.entities
+  showEntities()
+  showSources(state.sources)
+}
+$('online').onchange = async () => {
+  await post('/online', { online: $('online').checked })
+  say($('online').checked ? 'Online.' : 'Offline: polls fail until it is back.')
+}
+$('filter').oninput = showEntities
+load()
+</script>
+</body>
+</html>
+`

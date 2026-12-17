@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite",
     "dev:live": "FAMILIAR_API=http://127.0.0.1:4317 vite --port 5173 --strictPort",
+    "sandbox": "FAMILIAR_API=http://127.0.0.1:4319 vite --port 5175 --strictPort",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b",

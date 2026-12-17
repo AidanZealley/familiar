@@ -30,12 +30,12 @@ const computers = dockerHost({
 })
 const data = mkdtempSync(join(tmpdir(), 'familiar-demo-'))
 const files = fileStoreIn(keptFiles(join(data, 'files'), { days: 7 }))
-const workspace = await openDemo(
-  async (notification) => {
+const workspace = await openDemo({
+  notify: async (notification) => {
     console.log('Notification:', JSON.stringify(notification))
     await push.notify(notification)
   },
-  [
+  plugins: [
     computer({
       host: computers,
       exports: exportsIn(keptFiles(join(data, 'exports'), { days: 1 })),
@@ -43,7 +43,7 @@ const workspace = await openDemo(
     }),
   ],
   files,
-)
+})
 serveWorkspace(workspace, {
   host: '127.0.0.1',
   port: Number(process.env.FAMILIAR_DEMO_PORT ?? 4318),
