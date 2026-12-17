@@ -17,6 +17,7 @@ import {
 } from '../workspace/familiars.ts'
 import { canonical, evaluate, pick, signalsIn } from './conditions.ts'
 import {
+  monitorOf,
   Monitors,
   removeMonitor,
   RETIRE_AFTER_MS,
@@ -26,6 +27,7 @@ import {
 } from './monitors.ts'
 import {
   PushedValues,
+  sourceOf,
   Sources,
   valueKey,
   type SignalRef,
@@ -76,7 +78,7 @@ const silenceWindow = (monitor: Monitor) =>
 
 /** How a source is doing, kept in memory: a restart starts over. */
 export type SourceHealth = {
-  /** `waiting`: nothing yet since the workspace opened. */
+  /** `waiting`: nothing yet since the workspace opened, nor stored. */
   status: 'ok' | 'failing' | 'waiting'
   /** When it last changed status. */
   since: number
@@ -131,14 +133,16 @@ export function step(
     }
     return now >= state.since + (monitor.for ?? 0) ? fire() : { state }
   }
-  // Firing holds while `when` is unknown, whatever `resolved` reads.
+  // Firing holds while `when` holds or is unknown, whatever `resolved`
+  // reads: otherwise overlapping conditions would resolve and refire on
+  // every evaluation.
   const holds = when()
-  if (holds === undefined) {
+  if (holds !== false) {
     return { state }
   }
   const resolved = monitor.resolved
     ? evaluate(monitor.resolved, valueOf, changed)
-    : !holds
+    : true
   return resolved === true ? { state: undefined } : { state }
 }
 
@@ -409,7 +413,8 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     await harness.commit(async (tx) => {
       for (const { familiar, id } of retiring) {
         const state = await familiarDoc(tx, Monitors, familiar)
-        if (state.monitors[id] && !state.monitors[id].used) {
+        const stored = monitorOf(state, id)
+        if (stored && !stored.used) {
           removeMonitor(state, id, time)
         }
       }
@@ -573,7 +578,7 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     const changes = new Map<string, JsonValue | undefined>()
     for (const key of health.keys()) {
       const [kind, id] = key.split(' ')
-      if (kind === 'webhook' && !sources.sources[id!]) {
+      if (kind === 'webhook' && !sourceOf(sources, id!)) {
         changes.set(key, undefined)
         health.delete(key)
       }
@@ -581,11 +586,16 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     for (const id of Object.keys(sources.sources)) {
       const key = `webhook ${id}`
       if (!health.has(key)) {
-        const stored = await harness.snapshot(PushedValues, id, context)
-        if (stored?.value !== undefined) {
-          changes.set(key, stored.value)
+        // A stored value is one the source pushed: it's ok, not waiting.
+        const { value } =
+          (await harness.snapshot(PushedValues, id, context)) ?? {}
+        if (value !== undefined) {
+          changes.set(key, value)
         }
-        health.set(key, { status: 'waiting', since: now() })
+        health.set(key, {
+          status: value === undefined ? 'waiting' : 'ok',
+          since: now(),
+        })
       }
     }
     await evaluateAll(changes)
@@ -612,7 +622,7 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     push: (id: string, value: JsonValue) =>
       send(async () => {
         const key = `webhook ${id}`
-        if (!sources.sources[id]) {
+        if (!sourceOf(sources, id)) {
           return
         }
         setHealth(key, 'ok')

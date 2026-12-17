@@ -18,7 +18,12 @@ import {
   type FamiliarRecord,
 } from '../workspace/familiars.ts'
 import { MonitorStates } from './evaluator.ts'
-import { Monitors, type Monitor, type Occurrence } from './monitors.ts'
+import {
+  monitorOf,
+  Monitors,
+  type Monitor,
+  type Occurrence,
+} from './monitors.ts'
 import type { NoticeInput } from './proactive.ts'
 
 /** Posts a notice to `room` once per request ID, in the commit `tx`. */
@@ -110,9 +115,10 @@ export const FOLLOW_UP_AFTER_MS = 15 * 60_000
  * evaluator never cancels a task.
  */
 async function stillDue(tx: Tx, input: DeliveryInput, repeat = false) {
-  const monitor = (await familiarDoc(tx, Monitors, input.familiar)).monitors[
-    input.monitor
-  ]
+  const monitor = monitorOf(
+    await familiarDoc(tx, Monitors, input.familiar),
+    input.monitor,
+  )
   if (!monitor) {
     return undefined
   }

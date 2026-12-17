@@ -1,12 +1,11 @@
 import type { ClassifierContext, ClassifierResult } from '@earendil-works/pi-ai'
 import {
-  triageOf,
-  triageQuestion,
   type Monitor,
   type Proactivity,
   type Tag,
   type Triage,
 } from '@familiar-ai/core'
+import { triageOf, triageQuestion } from '@familiar-ai/core/diagnostics'
 
 /**
  * Eval 3: monitors' triage. Labelled synthetic firings, each a monitor that

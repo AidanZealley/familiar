@@ -134,10 +134,7 @@ function line(
       )
     }
     const what = notice.occurrence ? 'notice' : 'new monitor'
-    return said(
-      `${whose} ${what}`,
-      `${notice.title}: ${notice.text} ${JSON.stringify(notice.values)}`,
-    )
+    return said(`${whose} ${what}`, `${notice.title}: ${notice.text}`)
   }
   return undefined
 }

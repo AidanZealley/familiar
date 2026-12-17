@@ -527,6 +527,28 @@ test('a firing monitor holds while when is unknown, even if resolved holds', () 
   })
 })
 
+test("a firing monitor doesn't resolve while when still holds", () => {
+  const monitor = {
+    signals: { level: { source: 's', path: 'level' } },
+    when: { signal: 'level', above: 1 },
+    resolved: { signal: 'level', below: 5 },
+  } as unknown as Monitor
+  const valueOf = () => 3
+  const first = step(monitor, undefined, valueOf, new Set(['level']), 1)
+  expect(first.fired).toBeDefined()
+  expect(step(monitor, first.state, valueOf, new Set(), 2)).toEqual({
+    state: first.state,
+  })
+})
+
+test("an outside ID never reaches the prototype: __proto__ isn't a monitor", async () => {
+  const ada = (await testHost()).familiar()
+  await expect(
+    ada.monitors.setProactivity('__proto__', 'quiet'),
+  ).rejects.toThrow(MonitorError)
+  expect(({} as { proactivity?: unknown }).proactivity).toBeUndefined()
+})
+
 test("losing a webhook source removes the Familiar's monitors on it, and restoring it brings none back", async () => {
   const host = await testHost()
   const workspace = host.workspace()

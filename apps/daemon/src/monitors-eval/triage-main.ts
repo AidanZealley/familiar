@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util'
-import { TRIAGE_TIMEOUT_MS } from '@familiar-ai/core'
+import { TRIAGE_TIMEOUT_MS } from '@familiar-ai/core/diagnostics'
 import { evalDirectory } from '../memory-eval/longmem-data.ts'
 import { saveResult } from '../memory-eval/results.ts'
 import { FIRINGS, runTriage } from './triage.ts'

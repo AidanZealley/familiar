@@ -19,7 +19,7 @@ The TypeScript declarations in [`packages/core/src`](https://github.com/AidanZea
 | `@familiar-ai/core/storage/memory`    | `MemoryStorage`                                                                           |
 | `@familiar-ai/core/extensions`        | Pi Durable's extension types and helpers                                                  |
 | `@familiar-ai/core/node`              | Node building blocks. See [Plugin API](/familiar/reference/plugins/#node-building-blocks) |
-| `@familiar-ai/core/diagnostics`       | Memory internals for evaluation tools                                                     |
+| `@familiar-ai/core/diagnostics`       | Memory internals and monitor triage for evaluation tools                                  |
 
 The model and extension entries re-export Pi at the exact version core depends on.
 
@@ -58,7 +58,7 @@ A workspace holds Familiars and the rooms people talk to them in. Each Familiar 
 
 ### Notifications
 
-`notify(notification, context?)` receives `{ title, body, url? }`. A scheduled run also passes `{ scheduleId, creator }`, where `creator` is the `Author` who made the schedule, or `undefined`; one that stays quiet sends nothing. A plugin's notification has no context.
+`notify(notification, context?)` receives `{ title, body, url? }`. A scheduled run also passes `{ scheduleId, creator }`, where `creator` is the `Author` who made the schedule, or `undefined`; one that stays quiet sends nothing. A monitor's notice passes `{ monitorId, creator, proactivity, about }`: `proactivity` is `notify` or `follow-up` (quiet monitors send nothing), and `about` is `fired`, `repeat` or `silent`. A plugin's notification has no context.
 
 Familiar never chooses recipients; your host does. The creator is attribution, not a recipient. [Serve the API](/familiar/build/serve-the-api/#notifications) has an example.
 
@@ -88,7 +88,8 @@ Familiar stores no permissions; a tool, or the API behind it, checks the author.
 - A Familiar's prompt opens with `You are {name}.`, then its `persona`, or `defaultPersona` without one. Its name also titles its notifications.
 - An `avatar` is a string of up to 64 characters that your UI interprets; core never reads it.
 - Without `capabilities`, a new Familiar uses the defaults. A plugin added to the workspace later is off for every Familiar until turned on.
-- A removed Familiar leaves its named rooms, its DMs stay readable but refuse new messages, and rooms keep its replies.
+- A removed Familiar leaves its named rooms and its webhook sources' grants, its DMs stay readable but refuse new messages, and rooms keep its replies.
+- **Monitors.** A Familiar writes monitors with its tools: a condition over values from webhook sources, its read-only tools or MCP resources, posting a notice in its room when it holds. They need a host that stays up: with `onWake`, Familiars can't create them. `createWebhookApi(workspace)` accepts bodies up to 64 KiB.
 
 **Rooms**
 
@@ -142,6 +143,9 @@ Each `RoomApi` has:
 | `memory.forget(note)`                             | Forget a note; its page's profile is cleared until that night         |
 | `schedules.watch()`                               | Its schedules                                                         |
 | `schedules.cancel(id)`, `pause(id)`, `resume(id)` | A paused one-off whose time passes runs, late, once resumed           |
+| `monitors.list()`, `monitors.watch()`             | Its monitors, each with its current state                             |
+| `monitors.remove(id)`, `seeLess(id)`              | Stop one, or step it down a level. Throw `MonitorError`               |
+| `monitors.setProactivity(id, level)`              | Set how proactively it tells, such as to undo See less                |
 
 **Shared**
 
@@ -157,6 +161,8 @@ Each `RoomApi` has:
 | `images.upload(bytes)`, `images.get(id)`                                                | See [Images](#images)                                                   |
 | `files.upload(name, bytes)`                                                             | See [Files](#files)                                                     |
 | `questions.answer(familiar, id, answer)`                                                | Answer a tool approval, an MCP server's question or a private form      |
+| `monitors.sources.list()`, `add(source)`, `remove(id)`, `grant(id, familiars)`          | Webhook sources, `{ name, familiars }`. Throw `SourceError`             |
+| `monitors.push(token, value)`                                                           | A webhook's JSON for the source with that token; `false` for none       |
 | `account`                                                                               | The account's API, if `account` was passed                              |
 
 **Lifecycle**
