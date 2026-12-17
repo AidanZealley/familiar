@@ -646,13 +646,24 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
       quiet?: (result: T) => { id: string; values: Occurrence['values'] }[],
     ) =>
       send(async () => {
-        const result = await harness.commit(commit, context)
-        for (const { id, values } of quiet?.(result) ?? []) {
-          states[id] = {
-            status: 'firing',
-            occurrence: { id: crypto.randomUUID(), firedAt: now(), values },
+        // Seeds are stored in the change's own commit, so a restart
+        // finds them firing too.
+        const { result, seeded } = await harness.commit(async (tx) => {
+          const result = await commit(tx)
+          const seeded: Record<string, MonitorState> = {}
+          for (const { id, values } of quiet?.(result) ?? []) {
+            seeded[id] = {
+              status: 'firing',
+              occurrence: { id: crypto.randomUUID(), firedAt: now(), values },
+            }
           }
-        }
+          if (Object.keys(seeded).length) {
+            const doc = await tx.doc(MonitorStates)
+            doc.states = { ...doc.states, ...seeded }
+          }
+          return { result, seeded }
+        }, context)
+        Object.assign(states, seeded)
         await reconcile()
         return result
       }),

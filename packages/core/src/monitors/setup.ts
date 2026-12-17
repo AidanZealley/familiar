@@ -155,6 +155,11 @@ type SetupFor = {
   room: RoomId
   creator: Author
   about: string
+  /**
+   * The ID its monitor gets, from the step's reset: a second `watch` in
+   * the step, or a rerun of one, is refused rather than making another.
+   */
+  monitor: string
 }
 
 /** Where suggestion checks got to. Written only by the Familiar's suggestion task. */
@@ -176,6 +181,21 @@ export const Suggestions = defineDocFamily<
   initial: () => ({}),
   checkpointWhen: () => true,
 })
+
+/**
+ * Starts `familiar`'s checks from now, in `tx`: for a Familiar that had
+ * chatted before automatic monitors, whose older inputs `Acted` never saw.
+ */
+export async function checkFromNow(tx: Tx, familiar: FamiliarId) {
+  const page = await tx.scanEntries(
+    { conversationId: familiar, order: 'descending' },
+    1,
+  )
+  const newest = page.items[0]?.id
+  if (newest !== undefined) {
+    ;(await familiarDoc(tx, Suggestions, familiar)).checked = newest
+  }
+}
 
 /** A person's message, as a suggestion call reads it. */
 type Said = {
@@ -404,6 +424,7 @@ export type SetupOptions = {
     familiar: FamiliarId,
     monitor: NewMonitor,
     announce: string,
+    id: string,
   ) => Promise<{ monitor: Monitor; dryRun: DryRun }>
   timeZone: string
   now: () => number
@@ -565,20 +586,34 @@ export function createSetup(harness: Harness, options: SetupOptions) {
     description:
       'Watch one value: when the condition holds, the person is told. Signals: { tool, args, path } (a read-only tool, polled), { source, path } (a webhook source) or { connection, resource, path }. A path is a dot path into the value, never a list position.',
     parameters: watchParameters,
-    // It posts its announcement as it creates, so a rerun could do both twice.
-    replay: 'unsafe',
+    // The monitor's ID is the step's, and it's announced in the commit
+    // that makes it: a rerun finds it made and changes nothing.
+    replay: 'safe',
     execute: async (args, api, context) => {
       const target = await api.commit(async (tx) => {
         const familiar = await familiarFor(tx, api.conversationId)
         const { setup } = await familiarDoc(tx, Suggestions, familiar)
-        return setup && { familiar, setup: copy(setup) }
+        const made =
+          !!setup &&
+          Object.hasOwn(
+            (await familiarDoc(tx, Monitors, familiar)).monitors,
+            setup.monitor,
+          )
+        return setup && { familiar, setup: copy(setup), made }
       }, context)
       if (!target) {
         throw new Error('There is nothing to set up now.')
       }
-      const { familiar, setup } = target
+      const { familiar, setup, made } = target
+      if (made) {
+        return {
+          output: [{ type: 'text', text: 'Watching it already.' }],
+          control: { terminate: true },
+        }
+      }
       const text = await watchFor(
-        (monitor, announce) => options.create(familiar, monitor, announce),
+        (monitor, announce) =>
+          options.create(familiar, monitor, announce, setup.monitor),
         args as WatchArgs,
         setup.room,
         setup.creator,
@@ -594,9 +629,6 @@ export function createSetup(harness: Harness, options: SetupOptions) {
    */
   const noteTool = hook(ToolTask, {
     afterTool: async (call, result, api, context) => {
-      if (result.isError) {
-        return undefined
-      }
       const familiar = api.conversationId as FamiliarId
       // Only a Familiar's chat: its conversation ID is the Familiar's.
       const registry = await harness.snapshot(Familiars, context)
@@ -612,7 +644,9 @@ export function createSetup(harness: Harness, options: SetupOptions) {
         connection?.annotations?.readOnlyHint === true
           ? readLine(call.name, call.arguments as JsonObject)
           : undefined
-      if (looks && !reads) {
+      // A failed look shows nothing; a failed act still counts, as the
+      // device may have acted before the call failed.
+      if ((looks && !reads) || (result.isError && (looks || reads))) {
         return undefined
       }
       await harness.commit(async (tx) => {
@@ -704,7 +738,9 @@ export function createSetup(harness: Harness, options: SetupOptions) {
 
   /**
    * What the step that began at `reset` did: watched (its `watch` ran
-   * without an error), or nothing (it answered without watching).
+   * without an error), nothing (it answered without watching, and no tool
+   * failed), or failed. Only nothing is remembered as looked for: a read
+   * that failed, such as an offline connection, says nothing of it.
    */
   const outcomeOf = async (
     tx: Tx,
@@ -713,6 +749,7 @@ export function createSetup(harness: Harness, options: SetupOptions) {
   ) => {
     let watched = false
     let answered = false
+    let errored = false
     for await (const entry of entriesOf(tx, {
       conversationId: watching,
       order: 'ascending',
@@ -721,12 +758,13 @@ export function createSetup(harness: Harness, options: SetupOptions) {
       if (ToolResultEntry.is(entry)) {
         const result = entry.model?.[0] as ToolResultMessage | undefined
         watched ||= result?.toolName === 'watch' && !result.isError
+        errored ||= result?.isError === true
       } else if (AssistantEntry.is(entry)) {
         const message = entry.model?.[0] as AssistantMessage | undefined
         answered ||= message?.stopReason === 'stop'
       }
     }
-    return watched ? 'watched' : answered ? 'nothing' : 'failed'
+    return watched ? 'watched' : answered && !errored ? 'nothing' : 'failed'
   }
 
   const SuggestTask = defineTask<{ familiar: FamiliarId }, SuggestStep, null>({
@@ -743,6 +781,10 @@ export function createSetup(harness: Harness, options: SetupOptions) {
           }
           const state = await familiarDoc(tx, Suggestions, familiar)
           const acted = (await familiarDoc(tx, Acted, familiar)).inputs
+          // Full, `Acted` has dropped older inputs: what they did is unknown,
+          // so they're never read.
+          const kept = Object.keys(acted).map(Number)
+          const floor = kept.length >= ACTED_KEPT ? Math.min(...kept) : 0
           const rooms = await tx.doc(Rooms)
           const said: Omit<Said, 'n' | 'line'>[] = []
           // The newest entry every turn before has finished by.
@@ -764,6 +806,7 @@ export function createSetup(harness: Harness, options: SetupOptions) {
               if (
                 message.role === 'person' &&
                 room !== undefined &&
+                entry.id >= floor &&
                 !turn?.acted
               ) {
                 said.push({
@@ -898,6 +941,7 @@ export function createSetup(harness: Harness, options: SetupOptions) {
             room: candidate.said.room,
             creator: candidate.said.author,
             about: candidate.about,
+            monitor: `step ${record.watching} ${reset.id}`,
           }
           return {
             status: 'running',

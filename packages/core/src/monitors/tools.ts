@@ -36,7 +36,7 @@ export type MonitorToolsApi = {
     familiar: FamiliarId,
     monitor: NewMonitor,
     announce: string,
-    how: { asked?: boolean },
+    by: 'chat' | 'asked',
   ): Promise<{ monitor: Monitor; dryRun: DryRun }>
   list(familiar: FamiliarId): Promise<MonitorView[]>
   remove(familiar: FamiliarId, id: string): Promise<void>
@@ -282,9 +282,12 @@ export function monitorTools(api: MonitorToolsApi) {
       return text(
         await watchFor(
           (monitor, announce) =>
-            api.create(owner, monitor, announce, {
-              asked: args.asked === true,
-            }),
+            api.create(
+              owner,
+              monitor,
+              announce,
+              args.asked === true ? 'asked' : 'chat',
+            ),
           args,
           room as RoomId,
           creator,

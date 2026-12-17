@@ -127,6 +127,7 @@ import {
   type MonitorsApi,
   type WorkspaceMonitorsApi,
 } from '../monitors/index.ts'
+import { checkFromNow } from '../monitors/setup.ts'
 
 export type { FamiliarId, FamiliarIdentity } from './familiars.ts'
 export type {
@@ -727,7 +728,9 @@ export async function openWorkspace(
     }
     // The registries exist from the first open, so watches attach to them.
     await harness.commit(async (tx) => {
-      await ensureConversations(tx)
+      for (const familiar of await ensureConversations(tx)) {
+        await checkFromNow(tx, familiar)
+      }
       await tx.doc(Rooms)
       await tx.doc(Shown)
       await questions.clear(tx)

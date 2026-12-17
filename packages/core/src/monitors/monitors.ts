@@ -169,8 +169,6 @@ export const MONITOR_LIMITS = {
   path: 200,
   /** The longest `for`: a week. */
   for: 7 * 24 * 60 * 60 * 1000,
-  /** Removal records kept per Familiar. */
-  removed: 100,
 } as const
 
 const SIGNAL_NAME = /^[a-z][a-z0-9_]{0,31}$/
@@ -465,6 +463,18 @@ export type Uses = (
 ) => Promise<boolean>
 
 /** What `addMonitor` learns outside its commit, from reads it can't make in one. */
+/**
+ * How a monitor came to be made:
+ * - `step`: by a set-up step, never asked for. It may not watch what this
+ *   Familiar already watches for its people, may have no actions, and may
+ *   poll only a `local` connection's tools.
+ * - `chat`: by the Familiar in chat, not asked for just now; a stop of the
+ *   same signal refuses it.
+ * - `asked`: a person asked for it just now (in chat or through a host),
+ *   so a stop of the same signal gives way.
+ */
+export type MadeBy = 'step' | 'chat' | 'asked'
+
 export type MonitorChecks = {
   /** Whether `familiar` uses an MCP connection, as of the commit. */
   uses: Uses
@@ -475,14 +485,13 @@ export type MonitorChecks = {
   read: (ref: SignalRef) => JsonValue | undefined
   /** Problems found before the commit, such as an action that fits no tool. */
   found?: readonly MonitorProblem[]
+  /** Who made it; `chat` by default. */
+  by?: MadeBy
   /**
-   * Made by a set-up step, never asked for: it may not watch what this
-   * Familiar already watches for its people, may have no actions, and may
-   * poll only a `local` connection's tools.
+   * Its ID, fixed by the caller so a retry or a second call makes it
+   * once: refused if a monitor had it already. A new one by default.
    */
-  automatic?: boolean
-  /** The person asked for it just now, so a stop of the same signal gives way. */
-  asked?: boolean
+  id?: string
   /** Whether a connection runs on this machine or its network, as of the commit `tx`. */
   local?: (tx: Tx, connection: string) => Promise<boolean>
 }
@@ -506,11 +515,12 @@ export async function addMonitor(
     uses,
     read,
     found = [],
-    automatic = false,
-    asked = false,
+    by = 'chat',
+    id = crypto.randomUUID(),
     local = async () => false,
   }: MonitorChecks,
 ): Promise<Monitor> {
+  const automatic = by === 'step'
   const own = monitorProblems(monitor)
   if (own.length) {
     throw new MonitorError(own)
@@ -616,6 +626,12 @@ export async function addMonitor(
     await readable(monitor.picture, 'picture')
   }
   const mine = await familiarDoc(tx, Monitors, familiar)
+  if (
+    Object.hasOwn(mine.monitors, id) ||
+    mine.removed.some((removed) => removed.id === id)
+  ) {
+    throw new MonitorError('That monitor is made already: change nothing.')
+  }
   if (Object.keys(mine.monitors).length >= MONITOR_LIMITS.monitors) {
     add({
       code: 'limit',
@@ -625,7 +641,7 @@ export async function addMonitor(
   }
 
   const added: Monitor = {
-    id: crypto.randomUUID(),
+    id,
     familiar,
     room: monitor.room,
     people: [...new Set(monitor.people)],
@@ -660,7 +676,7 @@ export async function addMonitor(
       .map((name) => [signalKey(added.signals[name]!), name]),
   )
   // A person's stop holds until they ask again, whoever writes the monitor.
-  if (!asked) {
+  if (by !== 'asked') {
     const stopped = mine.removed.find(({ signals }) =>
       signals.some((key) => held.has(key)),
     )
@@ -771,7 +787,8 @@ export function endMonitor(state: MonitorsState, id: string) {
 
 /**
  * A person stopped a monitor: removes it, leaving a record so nothing
- * brings it back unasked. Throws a MonitorError if there's none.
+ * brings it back unasked. Records are kept for good: a stop is never
+ * forgotten. Throws a MonitorError if there's none.
  */
 export function removeMonitor(state: MonitorsState, id: string, now: number) {
   const monitor = existingMonitor(state, id)
@@ -784,7 +801,7 @@ export function removeMonitor(state: MonitorsState, id: string, now: number) {
       signals: heldSignals(monitor),
       removed: now,
     },
-  ].slice(-MONITOR_LIMITS.removed)
+  ]
 }
 
 /** What a monitor can lose access to: a webhook source, or a connection. */

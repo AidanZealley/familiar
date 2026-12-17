@@ -42,12 +42,6 @@ import type { FamiliarId, FamiliarsState } from '../workspace/familiars.ts'
  */
 export type RequestKind = 'chat' | 'memory' | 'decision' | 'proactive'
 
-/** The kinds core records itself, which Pi's totals don't count. */
-export const RECORDED_KINDS: ReadonlySet<RequestKind> = new Set([
-  'decision',
-  'proactive',
-])
-
 /** A call's tokens and their cost at the model catalogue's price. */
 export type Tokens = {
   input: number
@@ -80,6 +74,12 @@ export type UsageRequest = Tokens & {
    * makes several (an automatic monitor's set-up): the cap counts calls.
    */
   call?: EntryId
+  /**
+   * Recorded by core itself (a decision, a triage or judgement turn), so
+   * Pi's totals don't count it. A set-up step's requests are Pi's: they
+   * run in the `watching` conversation, though their kind is proactive.
+   */
+  recorded?: true
 }
 
 /** A Familiar conversation whose calls are read. */
@@ -181,6 +181,7 @@ export function fold(
         provider,
         model,
         ...tokensOf(usage),
+        recorded: true,
       })
     }
   }

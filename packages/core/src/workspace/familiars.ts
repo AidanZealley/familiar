@@ -221,11 +221,17 @@ export async function createFamiliar(tx: Tx, identity: FamiliarIdentity) {
 
 /** Gives each Familiar made before `watching` existed its conversation. */
 export async function ensureConversations(tx: Tx) {
-  for (const record of Object.values((await tx.doc(Familiars)).familiars)) {
+  const added: FamiliarId[] = []
+  for (const [id, record] of Object.entries(
+    (await tx.doc(Familiars)).familiars,
+  )) {
     if (record.watching === undefined) {
       record.watching = (
         await tx.createConversation({ ownership: { kind: 'ownerless' } })
       ).id
+      added.push(Number(id) as FamiliarId)
     }
   }
+  /** The Familiars that had none: older ones, given it now. */
+  return added
 }

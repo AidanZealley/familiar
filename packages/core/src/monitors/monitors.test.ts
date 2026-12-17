@@ -15,7 +15,7 @@ import { fakeClock, testHost } from '../testing.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import { harnessOptions } from '../workspace/harness.ts'
 import { SILENT_AFTER_MS, step } from './evaluator.ts'
-import { addMonitor, MonitorError } from './monitors.ts'
+import { addMonitor, MonitorError, type MadeBy } from './monitors.ts'
 import type { Monitor, NewMonitor } from './index.ts'
 import type { NoticeData } from '../rooms/log.ts'
 
@@ -652,7 +652,7 @@ test("a monitor can't poll a tool from a connection its Familiar doesn't use, no
     ),
     BACKGROUND_CONTEXT,
   )
-  const polling = (uses: boolean, automatic = false, local = false) =>
+  const polling = (uses: boolean, by: MadeBy = 'chat', local = false) =>
     harness.commit(
       (tx) =>
         addMonitor(
@@ -674,7 +674,7 @@ test("a monitor can't poll a tool from a connection its Familiar doesn't use, no
               uses && connection === 'printer',
             read: () => undefined,
             local: async () => local,
-            automatic,
+            by,
           },
         ),
       BACKGROUND_CONTEXT,
@@ -683,8 +683,8 @@ test("a monitor can't poll a tool from a connection its Familiar doesn't use, no
     await expect(polling(false)).rejects.toThrow(MonitorError)
     await expect(polling(false)).rejects.toThrow(/isn't from a connection/)
     // Unasked, a call a minute only goes to this machine or its network.
-    await expect(polling(true, true)).rejects.toThrow(MonitorError)
-    await expect(polling(true, true, true)).resolves.toMatchObject({
+    await expect(polling(true, 'step')).rejects.toThrow(MonitorError)
+    await expect(polling(true, 'step', true)).resolves.toMatchObject({
       familiar: id,
     })
     await expect(polling(true)).resolves.toMatchObject({ familiar: id })

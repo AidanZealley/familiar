@@ -50,6 +50,7 @@ import {
   type Uses,
   type MonitorState,
   type NewMonitor,
+  type MadeBy,
 } from './monitors.ts'
 import type { NoticeInput } from './proactive.ts'
 import {
@@ -458,7 +459,8 @@ export function createMonitors(
     familiar: FamiliarId,
     monitor: NewMonitor,
     announce?: string,
-    how: { automatic?: boolean; asked?: boolean } = {},
+    /** Who made it, and for a step its ID (see `addMonitor`). */
+    { by = 'chat', id }: { by?: MadeBy; id?: string } = {},
   ): Promise<{ monitor: Monitor; dryRun: DryRun }> => {
     if (!options.live) {
       throw new MonitorError("This host can't run monitors.")
@@ -494,7 +496,8 @@ export function createMonitors(
             read: sourceValue,
             found: [...unfit, ...unread],
             local: options.local,
-            ...how,
+            by,
+            ...(id !== undefined && { id }),
           },
         )
         const valueOf = (name: string) => {
@@ -531,7 +534,7 @@ export function createMonitors(
       },
       // Unasked and already true: the person knows; tell them of the next time.
       ({ monitor: added, dryRun }) =>
-        how.automatic && dryRun.when === true
+        by === 'step' && dryRun.when === true
           ? [{ id: added.id, values: dryRun.values }]
           : [],
     )
@@ -582,8 +585,8 @@ export function createMonitors(
     sources: readableSources,
     resources: options.resources.offered,
     // Never asked for: checked against what it watches and was stopped.
-    create: (familiar, monitor, announce) =>
-      create(familiar, monitor, announce, { automatic: true }),
+    create: (familiar, monitor, announce, id) =>
+      create(familiar, monitor, announce, { by: 'step', id }),
     timeZone: options.timeZone,
     now,
     context,
@@ -602,7 +605,8 @@ export function createMonitors(
       // The evaluator needs a process that stays up.
       tools: options.live
         ? monitorTools({
-            create,
+            create: (familiar, monitor, announce, by) =>
+              create(familiar, monitor, announce, { by }),
             list,
             remove,
             seeLess: stepDown,
@@ -669,7 +673,7 @@ export function createMonitors(
         list: () => list(familiar),
         // A host creates only when a person asks, so a stop never refuses it.
         create: (monitor) =>
-          create(familiar, monitor, undefined, { asked: true }),
+          create(familiar, monitor, undefined, { by: 'asked' }),
         remove: (id) => remove(familiar, id),
         seeLess: (id) => stepDown(familiar, id),
         setProactivity: (id, proactivity) =>

@@ -8,7 +8,6 @@ import {
 import { Familiars } from '../workspace/familiars.ts'
 import {
   EMPTY,
-  RECORDED_KINDS,
   refresh,
   sourcesOf,
   tokensOf,
@@ -145,13 +144,9 @@ export function createUsage(
         context,
       )
       const totals = sum(Object.values(ledger?.models ?? {}).map(tokensOf))
-      const entries = projection.requests.filter(
-        ({ kind }) => !RECORDED_KINDS.has(kind),
-      )
+      const entries = projection.requests.filter(({ recorded }) => !recorded)
       compaction.push(atLeastZero(addTokens(totals, sum(entries), -1)))
-      recorded.push(
-        ...projection.requests.filter(({ kind }) => RECORDED_KINDS.has(kind)),
-      )
+      recorded.push(...projection.requests.filter(({ recorded }) => recorded))
       const first = projection.requests[0]?.at
       if (first !== undefined && (since === undefined || first < since)) {
         since = first
