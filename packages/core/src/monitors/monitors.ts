@@ -13,7 +13,8 @@ import {
   type FamiliarId,
 } from '../workspace/familiars.ts'
 import {
-  conditionProblem,
+  conditionProblems,
+  pick,
   signalsIn,
   usesChanged,
   type Condition,
@@ -116,8 +117,44 @@ export const Monitors = defineDocFamily<MonitorsState, null>({
   checkpointWhen: () => true, // small: always store it whole
 })
 
-/** A change the rules refuse; nothing was changed. */
-export class MonitorError extends Error {}
+/**
+ * One thing wrong with a monitor: a short code, the field it belongs to,
+ * as a path such as `signals.tank.path`, `when.all[0]` or `actions[1].args`
+ * ('' for the monitor as a whole), and what to do about it.
+ */
+export type MonitorProblem = {
+  code:
+    | 'shape'
+    | 'limit'
+    | 'name'
+    | 'list_index'
+    | 'unknown_signal'
+    | 'conflict'
+    | 'access'
+    | 'unknown_tool'
+    | 'args'
+    | 'taken'
+    | 'path_not_found'
+  path: string
+  message: string
+}
+
+/** A change the rules refuse, with every problem found; nothing was changed. */
+export class MonitorError extends Error {
+  readonly problems: readonly MonitorProblem[]
+  constructor(problems: string | readonly MonitorProblem[]) {
+    const list =
+      typeof problems === 'string'
+        ? [{ code: 'access' as const, path: '', message: problems }]
+        : problems
+    super(
+      list
+        .map(({ path, message }) => (path ? `${path}: ${message}` : message))
+        .join('\n'),
+    )
+    this.problems = list
+  }
+}
 
 export const MONITOR_LIMITS = {
   /** Per Familiar: each is evaluated on every change and stored whole. */
@@ -155,17 +192,34 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const text = (value: unknown, length: number) =>
   typeof value === 'string' && !!value.trim() && value.length <= length
 
-function refProblem(name: string, ref: unknown) {
+function refProblems(name: string, ref: unknown): MonitorProblem[] {
+  const at = `signals.${name}`
   if (!isObject(ref) || typeof ref.path !== 'string') {
-    return `Signal ${name} needs a path ('' for the whole value).`
+    return [
+      {
+        code: 'shape',
+        path: `${at}.path`,
+        message: "Give a path ('' for the whole value).",
+      },
+    ]
   }
+  const problems: MonitorProblem[] = []
   if (ref.path.length > MONITOR_LIMITS.path) {
-    return `Keep signal ${name}'s path to ${MONITOR_LIMITS.path} characters.`
+    problems.push({
+      code: 'limit',
+      path: `${at}.path`,
+      message: `Keep a path to ${MONITOR_LIMITS.path} characters.`,
+    })
   }
   // A list's order changes as things are added, so a position can come to
   // mean another thing without anyone noticing.
   if (ref.path.split('.').some((part) => /^\d+$/.test(part))) {
-    return `Signal ${name}'s path picks a place in a list, which can come to mean something else. Read the one thing directly instead, such as with a tool that takes its ID.`
+    problems.push({
+      code: 'list_index',
+      path: `${at}.path`,
+      message:
+        'It picks a place in a list, which can come to mean something else. Read the one thing directly instead, such as with a tool that takes its ID.',
+    })
   }
   const kinds = ['source', 'tool', 'resource'].filter((key) => key in ref)
   const webhook = kinds[0] === 'source' && typeof ref.source === 'string'
@@ -175,87 +229,134 @@ function refProblem(name: string, ref: unknown) {
     kinds[0] === 'resource' &&
     typeof ref.resource === 'string' &&
     typeof ref.connection === 'string'
-  return kinds.length === 1 && (webhook || polled || subscribed)
-    ? undefined
-    : `Signal ${name} is { source, path }, { tool, args, path } or { connection, resource, path }.`
+  if (kinds.length !== 1 || !(webhook || polled || subscribed)) {
+    problems.push({
+      code: 'shape',
+      path: at,
+      message:
+        'A signal is { source, path }, { tool, args, path } or { connection, resource, path }.',
+    })
+  }
+  return problems
 }
 
 /**
- * Why `monitor` can't be written as it is, from its own fields; undefined
- * if it can. What depends on the workspace is checked in `addMonitor`.
+ * Every way `monitor` can't be written as it is, from its own fields;
+ * none if it can. What depends on the workspace is checked in `addMonitor`.
  */
-export function monitorProblem(monitor: NewMonitor): string | undefined {
+export function monitorProblems(monitor: NewMonitor): MonitorProblem[] {
   const { signals, when, resolved, notice, people } = monitor
+  const problems: MonitorProblem[] = []
+  const add = (code: MonitorProblem['code'], path: string, message: string) =>
+    problems.push({ code, path, message })
+
+  const names = isObject(signals) ? Object.keys(signals) : []
   if (!isObject(signals)) {
-    return 'Give the signals it reads, by name.'
-  }
-  const names = Object.keys(signals)
-  if (names.length === 0 || names.length > MONITOR_LIMITS.signals) {
-    return `Give between 1 and ${MONITOR_LIMITS.signals} signals.`
+    add('shape', 'signals', 'Give the signals it reads, by name.')
+  } else if (names.length === 0 || names.length > MONITOR_LIMITS.signals) {
+    add('limit', 'signals', `Give between 1 and ${MONITOR_LIMITS.signals}.`)
   }
   for (const name of names) {
     if (!SIGNAL_NAME.test(name)) {
-      return `Name signals in lower case, such as tank_level: not ${name}.`
-    }
-    const problem = refProblem(name, signals[name])
-    if (problem) {
-      return problem
+      add(
+        'name',
+        `signals.${name}`,
+        'Name signals in lower case, such as tank_level.',
+      )
+    } else {
+      problems.push(...refProblems(name, signals[name]))
     }
   }
   const known = new Set(names)
-  const problem =
-    conditionProblem(when, known) ??
-    (resolved === undefined ? undefined : conditionProblem(resolved, known))
-  if (problem) {
-    return problem
+  problems.push(...conditionProblems(when, known, 'when'))
+  if (resolved !== undefined) {
+    problems.push(...conditionProblems(resolved, known, 'resolved'))
   }
+  const conditionsValid = !problems.some(
+    ({ path }) => path.startsWith('when') || path.startsWith('resolved'),
+  )
   if (monitor.for !== undefined) {
     if (
       !Number.isSafeInteger(monitor.for) ||
       monitor.for < 0 ||
       monitor.for > MONITOR_LIMITS.for
     ) {
-      return 'for is a whole number of ms, at most a week.'
-    }
-    if (monitor.for > 0 && usesChanged(when)) {
-      return "changed holds only at the moment of a change, so it can't hold for a while: drop for."
+      add('limit', 'for', 'A whole number of ms, at most a week.')
+    } else if (monitor.for > 0 && conditionsValid && usesChanged(when)) {
+      add(
+        'conflict',
+        'for',
+        "changed holds only at the moment of a change, so it can't hold for a while: drop for.",
+      )
     }
   }
   const context = monitor.context ?? []
-  if (!Array.isArray(context) || context.some((name) => !known.has(name))) {
-    return 'context lists names from signals.'
+  if (!Array.isArray(context)) {
+    add('shape', 'context', 'List names from signals.')
+  } else {
+    // Context is only read to judge a notice, never to fire or resolve one.
+    const conditions = new Set(
+      conditionsValid
+        ? [
+            ...signalsIn(when),
+            ...(resolved === undefined ? [] : signalsIn(resolved)),
+          ]
+        : [],
+    )
+    context.forEach((name, index) => {
+      if (!known.has(name)) {
+        add(
+          'unknown_signal',
+          `context[${index}]`,
+          `${String(name)} is not one of this monitor's signals.`,
+        )
+      } else if (conditions.has(name)) {
+        add(
+          'conflict',
+          `context[${index}]`,
+          `${name} is in when or resolved, so it can't be context too: context is only read to judge the notice.`,
+        )
+      }
+    })
   }
-  // Context is only read to judge a notice, never to fire or resolve one.
-  const conditions = new Set([
-    ...signalsIn(when),
-    ...(resolved === undefined ? [] : signalsIn(resolved)),
-  ])
-  const both = context.find((name) => conditions.has(name))
-  if (both) {
-    return `${both} is in when or resolved, so it can't be context too: context is only read to judge the notice.`
-  }
-  if (
-    !isObject(notice) ||
-    !text(notice.title, MONITOR_LIMITS.title) ||
-    !text(notice.text, MONITOR_LIMITS.text)
-  ) {
-    return `A notice has a title of at most ${MONITOR_LIMITS.title} characters and text of at most ${MONITOR_LIMITS.text}.`
+  if (!isObject(notice)) {
+    add('shape', 'notice', 'A notice is { title, text }.')
+  } else {
+    if (!text(notice.title, MONITOR_LIMITS.title)) {
+      add(
+        'shape',
+        'notice.title',
+        `Give a title of at most ${MONITOR_LIMITS.title} characters.`,
+      )
+    }
+    if (!text(notice.text, MONITOR_LIMITS.text)) {
+      add(
+        'shape',
+        'notice.text',
+        `Give text of at most ${MONITOR_LIMITS.text} characters.`,
+      )
+    }
   }
   const actions = monitor.actions ?? []
-  if (
-    !Array.isArray(actions) ||
-    actions.length > MONITOR_LIMITS.actions ||
-    actions.some(
-      (action) =>
+  if (!Array.isArray(actions) || actions.length > MONITOR_LIMITS.actions) {
+    add('limit', 'actions', `Give at most ${MONITOR_LIMITS.actions} actions.`)
+  } else {
+    actions.forEach((action, index) => {
+      if (
         !isObject(action) ||
         !text(action.label, MONITOR_LIMITS.label) ||
         (action.done !== undefined &&
           !text(action.done, MONITOR_LIMITS.label)) ||
         typeof action.tool !== 'string' ||
-        !isObject(action.args),
-    )
-  ) {
-    return `Give at most ${MONITOR_LIMITS.actions} actions, each { label, done?, tool, args }, labels of at most ${MONITOR_LIMITS.label} characters.`
+        !isObject(action.args)
+      ) {
+        add(
+          'shape',
+          `actions[${index}]`,
+          `An action is { label, done?, tool, args }, labels of at most ${MONITOR_LIMITS.label} characters.`,
+        )
+      }
+    })
   }
   const { picture } = monitor
   if (
@@ -264,14 +365,18 @@ export function monitorProblem(monitor: NewMonitor): string | undefined {
       typeof picture.tool !== 'string' ||
       !isObject(picture.args))
   ) {
-    return 'A picture is { tool, args }: a read-only tool that returns an image.'
+    add(
+      'shape',
+      'picture',
+      'A picture is { tool, args }: a read-only tool that returns an image.',
+    )
   }
   if (!PROACTIVITY.includes(monitor.proactivity)) {
-    return `proactivity is one of ${PROACTIVITY.join(', ')}.`
+    add('shape', 'proactivity', `One of ${PROACTIVITY.join(', ')}.`)
   }
   const tags = monitor.tags ?? []
   if (!Array.isArray(tags) || tags.some((tag) => !TAGS.includes(tag))) {
-    return `Tags come from ${TAGS.join(', ')}.`
+    add('shape', 'tags', `Tags come from ${TAGS.join(', ')}.`)
   }
   if (
     !Array.isArray(people) ||
@@ -279,9 +384,48 @@ export function monitorProblem(monitor: NewMonitor): string | undefined {
     people.length > MONITOR_LIMITS.people ||
     people.some((person) => typeof person !== 'string' || !person)
   ) {
-    return 'Name the people it is for, by ID.'
+    add('shape', 'people', 'Name the people it is for, by ID.')
   }
-  return undefined
+  return problems
+}
+
+/** The most keys a path problem names. */
+const KEYS_SHOWN = 12
+
+/**
+ * Why `path` picks nothing in `value`, naming what is there at the deepest
+ * level it reaches; undefined if it picks something.
+ */
+export function pathProblem(value: JsonValue, path: string) {
+  if (pick(value, path) !== undefined) {
+    return undefined
+  }
+  const parts = path.split('.')
+  let reached = 0
+  let found: JsonValue = value
+  while (isObject(found) && Object.hasOwn(found, parts[reached]!)) {
+    found = found[parts[reached++]!] as JsonValue
+  }
+  const where =
+    reached === 0 ? 'the value' : `\`${parts.slice(0, reached).join('.')}\``
+  return `\`${parts.slice(0, reached + 1).join('.')}\` not found; ${where} ${whatIs(found)}.`
+}
+
+/** What a value is, for saying where a path stopped. */
+function whatIs(value: JsonValue) {
+  if (Array.isArray(value)) {
+    return 'is a list: read one thing by its ID instead'
+  }
+  if (!isObject(value)) {
+    return `is ${value === null ? 'null' : typeof value === 'string' ? 'text' : `a ${typeof value}`}`
+  }
+  const keys = Object.keys(value)
+  if (keys.length === 0) {
+    return 'is an empty object'
+  }
+  const shown = keys.slice(0, KEYS_SHOWN).map((key) => `\`${key}\``)
+  const more = keys.length - shown.length
+  return `has ${shown.join(', ')}${more ? ` and ${more} more` : ''}`
 }
 
 /**
@@ -301,53 +445,104 @@ export type Uses = (
   connection: string,
 ) => Promise<boolean>
 
+/** What `addMonitor` learns outside its commit, from reads it can't make in one. */
+export type MonitorChecks = {
+  /** Whether `familiar` uses an MCP connection, as of the commit. */
+  uses: Uses
+  /**
+   * A signal source's whole value now; undefined while unknown, which
+   * never refuses a monitor. Read only for sources it may read.
+   */
+  read: (ref: SignalRef) => JsonValue | undefined
+  /** Problems found before the commit, such as an action that fits no tool. */
+  found?: readonly MonitorProblem[]
+}
+
 /**
- * Adds a monitor for `familiar`, or throws a MonitorError saying why not:
- * its room, its webhook sources, the connections its tools come from and
- * the one-Familiar-per-signal-per-person rule are checked here, in the same
- * commit, which pi-durable runs alone, so two Familiars can't claim a
- * signal at once and no source or connection is lost between the check
- * and the write. Every fact about its tools is settled here.
+ * Adds a monitor for `familiar`, or throws a MonitorError with every
+ * problem: first its own fields (`monitorProblems`); then, with any
+ * `found`, its room, its webhook sources, the connections its tools come
+ * from, the paths that pick nothing in a source with a value, and the
+ * one-Familiar-per-signal-per-person rule, all checked in the same commit,
+ * which pi-durable runs alone, so two Familiars can't claim a signal at
+ * once and no source or connection is lost between the check and the
+ * write. Every fact about its tools is settled here.
  */
 export async function addMonitor(
   tx: Tx,
   familiar: FamiliarId,
   monitor: NewMonitor,
   now: number,
-  uses: Uses,
+  { uses, read, found = [] }: MonitorChecks,
 ): Promise<Monitor> {
-  const record = (await tx.doc(Rooms)).rooms[monitor.room]
-  if (!record || !membersOf(record).includes(familiar)) {
-    throw new MonitorError('Its room must be one the Familiar is in.')
+  const own = monitorProblems(monitor)
+  if (own.length) {
+    throw new MonitorError(own)
   }
-  const sources = await tx.doc(Sources)
-  for (const ref of Object.values(monitor.signals)) {
-    if ('source' in ref && !granted(sources, ref.source, familiar)) {
-      throw new MonitorError(`No source ${ref.source} this Familiar can read.`)
+  // One problem per field: the first found says it.
+  const problems = [...found]
+  const add = (problem: MonitorProblem) => {
+    if (!problems.some(({ path }) => path === problem.path)) {
+      problems.push(problem)
     }
   }
+  const record = (await tx.doc(Rooms)).rooms[monitor.room]
+  if (!record || !membersOf(record).includes(familiar)) {
+    add({
+      code: 'access',
+      path: 'room',
+      message: 'Its room must be one the Familiar is in.',
+    })
+  }
+  const sources = await tx.doc(Sources)
   // The reverse of what `removeReaders` checks, so what it would remove
   // can't be added.
-  for (const ref of [
-    ...Object.values(monitor.signals),
-    ...(monitor.picture ? [monitor.picture] : []),
-  ]) {
+  const readable = async (ref: SignalRef | { tool: string }, at: string) => {
     if ('source' in ref) {
-      continue
+      if (granted(sources, ref.source, familiar)) {
+        return true
+      }
+      add({
+        code: 'access',
+        path: `${at}.source`,
+        message: `No source ${ref.source} this Familiar can read.`,
+      })
+      return false
     }
     const connection =
       'tool' in ref ? mcpServerOfTool(ref.tool) : ref.connection
-    if (!connection || !(await uses(tx, familiar, connection))) {
-      throw new MonitorError(
-        `${'tool' in ref ? ref.tool : ref.resource} isn't from a connection this Familiar uses.`,
-      )
+    if (connection && (await uses(tx, familiar, connection))) {
+      return true
+    }
+    add({
+      code: 'access',
+      path: `${at}.${'tool' in ref ? 'tool' : 'resource'}`,
+      message: `${'tool' in ref ? ref.tool : ref.resource} isn't from a connection this Familiar uses.`,
+    })
+    return false
+  }
+  for (const [name, ref] of Object.entries(monitor.signals)) {
+    const at = `signals.${name}`
+    if (!(await readable(ref, at))) {
+      continue
+    }
+    const value = read(ref)
+    const problem =
+      value === undefined ? undefined : pathProblem(value, ref.path)
+    if (problem) {
+      add({ code: 'path_not_found', path: `${at}.path`, message: problem })
     }
   }
-  const own = await familiarDoc(tx, Monitors, familiar)
-  if (Object.keys(own.monitors).length >= MONITOR_LIMITS.monitors) {
-    throw new MonitorError(
-      `There are already ${MONITOR_LIMITS.monitors} monitors, the most a Familiar keeps. Remove one first.`,
-    )
+  if (monitor.picture) {
+    await readable(monitor.picture, 'picture')
+  }
+  const mine = await familiarDoc(tx, Monitors, familiar)
+  if (Object.keys(mine.monitors).length >= MONITOR_LIMITS.monitors) {
+    add({
+      code: 'limit',
+      path: '',
+      message: `There are already ${MONITOR_LIMITS.monitors} monitors, the most a Familiar keeps. Remove one first.`,
+    })
   }
 
   const added: Monitor = {
@@ -390,13 +585,22 @@ export async function addMonitor(
         heldSignals(monitor).some((key) => held.has(key)),
     )
     if (clash) {
-      throw new MonitorError(
-        `${other.name} already keeps an eye on that for them ("${clash.notice.title}"), so don't add another.`,
+      const keys = new Set(heldSignals(clash))
+      const name = Object.keys(added.signals).find((name) =>
+        keys.has(signalKey(added.signals[name]!)),
       )
+      add({
+        code: 'taken',
+        path: name ? `signals.${name}` : 'when',
+        message: `${other.name} already keeps an eye on that for them ("${clash.notice.title}"), so don't add another.`,
+      })
     }
   }
+  if (problems.length) {
+    throw new MonitorError(problems)
+  }
 
-  own.monitors[added.id] = added
+  mine.monitors[added.id] = added
   return added
 }
 

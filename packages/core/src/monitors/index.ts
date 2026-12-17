@@ -34,7 +34,7 @@ import {
   existingMonitor,
   MonitorError,
   monitorOf,
-  monitorProblem,
+  monitorProblems,
   Monitors,
   removeMonitor,
   removeReaders,
@@ -42,6 +42,7 @@ import {
   setProactivity,
   type Monitor,
   type MonitorAction,
+  type MonitorProblem,
   type MonitorsState,
   type Proactivity,
   type Reads,
@@ -61,6 +62,7 @@ import {
   existingSource,
   granted,
   Sources,
+  type SignalRef,
   type SourcesState,
   type WebhookSource,
 } from './sources.ts'
@@ -73,6 +75,7 @@ export {
   MonitorError,
   PROACTIVITY,
   RETIRE_AFTER_MS,
+  type MonitorProblem,
   TAGS,
   type Monitor,
   type MonitorAction,
@@ -102,8 +105,8 @@ export type MonitorView = Monitor & { state?: MonitorState }
 
 /**
  * A new monitor's signals against their current values, so a broken one
- * shows when it's written. Null is unknown: no value yet, a failed read, or
- * a path that picks nothing.
+ * shows when it's written. Null is unknown: no value yet or a failed read;
+ * a path that picks nothing in a value is refused.
  */
 export type DryRun = {
   values: Record<string, JsonValue>
@@ -116,11 +119,13 @@ export type MonitorsApi = {
   list(): Promise<MonitorView[]>
   /**
    * Adds a monitor and dry-runs it against current values. Throws a
-   * MonitorError, changing nothing, for a monitor the rules refuse: its own
-   * fields, an action that doesn't fit its tool, a polled signal or picture
-   * that isn't one of this Familiar's read-only tools, a source it can't
-   * read, a signal another Familiar already watches for one of its people,
-   * or any monitor on a host that can't run them (one with `onWake`).
+   * MonitorError with every problem, changing nothing, for a monitor the
+   * rules refuse: its own fields, an action that doesn't fit its tool, a
+   * polled signal or picture that isn't one of this Familiar's read-only
+   * tools, a source it can't read, a path that picks nothing in a source
+   * with a value, a signal another Familiar already watches for one of its
+   * people, or any monitor on a host that can't run them (one with
+   * `onWake`).
    */
   create(monitor: NewMonitor): Promise<{ monitor: Monitor; dryRun: DryRun }>
   /** Removes it, leaving a record. Throws a MonitorError if there's none. */
@@ -318,69 +323,63 @@ export function createMonitors(
   }
 
   /**
-   * `monitor`'s actions, if they fit tools its Familiar has now, each
-   * marked `destructive` as its tool says: settled now, never read again.
+   * `monitor`'s actions, each marked `destructive` as its tool says
+   * (settled now, never read again), and the problems of those that don't
+   * fit a tool its Familiar has now.
    */
-  const checkActions = async (
-    familiar: FamiliarId,
-    monitor: NewMonitor,
-  ): Promise<MonitorAction[]> => {
+  const checkActions = async (familiar: FamiliarId, monitor: NewMonitor) => {
     const actions = monitor.actions ?? []
+    const problems: MonitorProblem[] = []
     if (actions.length === 0) {
-      return []
+      return { actions: [] as MonitorAction[], problems }
     }
     const available = await tools.list(familiar)
-    return actions.map(({ destructive: _, ...action }) => {
+    const checked = actions.map(({ destructive: _, ...action }, index) => {
       const tool = available.find(({ name }) => name === action.tool)
       if (!tool) {
-        throw new MonitorError(
-          `${action.tool} is not one of this Familiar's tools.`,
-        )
+        problems.push({
+          code: 'unknown_tool',
+          path: `actions[${index}].tool`,
+          message: `${action.tool} is not one of this Familiar's tools.`,
+        })
+        return action
       }
       const problem = argsProblem(tool, action.args)
       if (problem) {
-        throw new MonitorError(`${action.label}: ${problem}`)
+        problems.push({
+          code: 'args',
+          path: `actions[${index}].args`,
+          message: problem,
+        })
       }
       return tool.annotations?.destructiveHint === true
         ? { ...action, destructive: true as const }
         : action
     })
-  }
-
-  /**
-   * Reads a resource once for `familiar`, as `tools.read` reads a tool:
-   * only through a connection it uses, checked before anything is sent.
-   * `addMonitor` checks it again in the commit that adds the monitor.
-   */
-  const readResource = async (
-    familiar: FamiliarId,
-    { connection, resource }: { connection: string; resource: string },
-  ) => {
-    const allowed = await harness.commit(
-      (tx) => options.uses(tx, familiar, connection),
-      context,
-    )
-    if (!allowed) {
-      throw new MonitorError(
-        `${resource} isn't from a connection this Familiar uses.`,
-      )
-    }
-    return options.resources.read({ connection, uri: resource })
+    return { actions: checked, problems }
   }
 
   /**
    * Reads each polled source and resource `monitor` names once, by source
-   * key, and its picture, refusing any its Familiar can't read: the dry
-   * run's values, and the proof that pollers and pictures only call
+   * key, and its picture: the values its paths are checked against and its
+   * dry run shows, and the proof that pollers and pictures only call
    * read-only tools and subscriptions are to resources that allow them.
+   * One it can't read at all is a problem; one that fails is unknown. A
+   * resource is read only through a connection its Familiar uses, checked
+   * before anything is sent and again in the commit that adds the monitor.
    */
   const readOnce = async (familiar: FamiliarId, monitor: NewMonitor) => {
     const read = new Map<string, JsonValue | undefined>()
-    const refs = [
-      ...Object.values(monitor.signals),
-      ...(monitor.picture ? [{ ...monitor.picture, path: '' }] : []),
+    const problems: MonitorProblem[] = []
+    const refs: [string, SignalRef][] = [
+      ...Object.entries(monitor.signals).map(
+        ([name, ref]): [string, SignalRef] => [`signals.${name}`, ref],
+      ),
+      ...(monitor.picture
+        ? [['picture', { ...monitor.picture, path: '' }] as [string, SignalRef]]
+        : []),
     ]
-    for (const ref of refs) {
+    for (const [at, ref] of refs) {
       const key = sourceKey(ref)
       if ('source' in ref || read.has(key)) {
         continue
@@ -388,25 +387,39 @@ export function createMonitors(
       const result =
         'tool' in ref
           ? await tools.read({ familiar, tool: ref.tool, args: ref.args })
-          : await readResource(familiar, ref)
+          : (await harness.commit(
+                (tx) => options.uses(tx, familiar, ref.connection),
+                context,
+              ))
+            ? await options.resources.read({
+                connection: ref.connection,
+                uri: ref.resource,
+              })
+            : ({ outcome: 'unavailable' } as const)
       if (result.outcome === 'unavailable') {
-        throw new MonitorError(
-          'tool' in ref
-            ? `${ref.tool} can't be read: it must be one of this Familiar's read-only tools, not set to ask first, and its args must fit.`
-            : `${ref.resource} can't be subscribed to: ${ref.connection} must be connected and let clients subscribe to its resources.`,
-        )
+        problems.push({
+          code: 'access',
+          path: `${at}.${'tool' in ref ? 'tool' : 'resource'}`,
+          message:
+            'tool' in ref
+              ? `${ref.tool} can't be read: it must be one of this Familiar's read-only tools, not set to ask first, and its args must fit.`
+              : `${ref.resource} can't be subscribed to: ${ref.connection} must be one this Familiar uses, connected, and let clients subscribe to its resources.`,
+        })
       }
       read.set(
         key,
         result.outcome === 'read' ? readValue(result.text) : undefined,
       )
     }
-    return read
+    return { read, problems }
   }
 
   /**
    * Adds `monitor` for `familiar` and dry-runs it, posting `announce` as
-   * its announcement in its room in the same commit, if given.
+   * its announcement in its room in the same commit, if given. Refuses it
+   * with every problem found, before anything is committed or announced:
+   * its own fields first, then what depends on the workspace, including a
+   * path that picks nothing in a source with a value.
    */
   const create = async (
     familiar: FamiliarId,
@@ -416,30 +429,36 @@ export function createMonitors(
     if (!options.live) {
       throw new MonitorError("This host can't run monitors.")
     }
-    const problem = monitorProblem(monitor)
-    if (problem) {
-      throw new MonitorError(problem)
-    }
+    const problems = monitorProblems(monitor)
     // Every new monitor is announced, when it's made in chat.
     if (announce !== undefined && !announce.trim()) {
-      throw new MonitorError('Say in one line what you will keep an eye on.')
+      problems.push({
+        code: 'shape',
+        path: 'announce',
+        message: 'Say in one line what you will keep an eye on.',
+      })
     }
-    const actions = await checkActions(familiar, monitor)
-    const read = await readOnce(familiar, monitor)
+    if (problems.length) {
+      throw new MonitorError(problems)
+    }
+    const { actions, problems: unfit } = await checkActions(familiar, monitor)
+    const { read, problems: unread } = await readOnce(familiar, monitor)
     // In the mailbox, so the evaluator's values are the ones it commits with.
     return evaluator.change(async (tx) => {
+      const sourceValue = (ref: SignalRef) =>
+        'source' in ref
+          ? evaluator.sourceValue(familiar, ref)
+          : read.get(sourceKey(ref))
       const added = await addMonitor(
         tx,
         familiar,
         { ...monitor, actions },
         now(),
-        options.uses,
+        { uses: options.uses, read: sourceValue, found: [...unfit, ...unread] },
       )
       const valueOf = (name: string) => {
         const ref = added.signals[name]!
-        return 'source' in ref
-          ? evaluator.valueOf(added, ref)
-          : pick(read.get(sourceKey(ref)), ref.path)
+        return pick(sourceValue(ref), ref.path)
       }
       const when = evaluate(added.when, valueOf, new Set())
       const dryRun: DryRun = {
@@ -519,7 +538,10 @@ export function createMonitors(
               for (const monitor of await list(familiar)) {
                 for (const [name, ref] of Object.entries(monitor.signals)) {
                   const key = signalKey(ref)
-                  const value = evaluator.valueOf(monitor, ref)
+                  const value = pick(
+                    evaluator.sourceValue(familiar, ref),
+                    ref.path,
+                  )
                   const signal = signals.get(key) ?? {
                     key,
                     names: [],

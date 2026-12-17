@@ -9,6 +9,8 @@ import {
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { expect, test } from 'vitest'
 import { createWebhookApi } from '../http/index.ts'
+import { fauxAssistantMessage, fauxToolCall } from '../models/faux.ts'
+import { keepNothing, scriptedModels } from '../models/scripted.ts'
 import { fakeClock, testHost } from '../testing.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import { harnessOptions } from '../workspace/harness.ts'
@@ -208,12 +210,13 @@ test('monitors on one polled tool share a poller, and a failed read holds their 
   const states = async () =>
     (await familiar.monitors.list()).map((monitor) => monitor.state?.status)
 
-  // One poller for both: one read a minute, beyond the dry runs'.
-  await expect.poll(() => status.reads).toBe(3)
+  // One poller for both: one read a minute, beyond the dry runs' (the
+  // refused action's monitor was read too, to find every problem).
+  await expect.poll(() => status.reads).toBe(4)
   status.state = 'error'
   clock.advanceTo(start + MINUTE)
   await expect.poll(states).toEqual(['firing', 'firing'])
-  expect(status.reads).toBe(4)
+  expect(status.reads).toBe(5)
 
   // Unknown resolves nothing, and the source shows it's failing.
   status.broken = true
@@ -227,7 +230,7 @@ test('monitors on one polled tool share a poller, and a failed read holds their 
   status.broken = false
   clock.advanceTo(start + 3 * MINUTE)
   await expect.poll(states).toEqual([undefined, undefined])
-  expect(status.reads).toBe(6)
+  expect(status.reads).toBe(7)
 })
 
 /**
@@ -666,8 +669,11 @@ test("a monitor can't poll a tool from a connection its Familiar doesn't use, ch
             proactivity: 'notify',
           },
           0,
-          async (_tx, _familiar, connection) =>
-            uses && connection === 'printer',
+          {
+            uses: async (_tx, _familiar, connection) =>
+              uses && connection === 'printer',
+            read: () => undefined,
+          },
         ),
       BACKGROUND_CONTEXT,
     )
@@ -777,4 +783,94 @@ test('a monitor never used retires after 30 days, and one that fired stays', asy
       return titles()
     })
     .toEqual(['Fired'])
+})
+
+test('a monitor is refused with every problem at once, each with its field', async () => {
+  const host = await testHost()
+  const source = await host.workspace().monitors.sources.add({
+    name: 'Home',
+    familiars: [host.familiar().id],
+  })
+  const refused = await host
+    .familiar()
+    .monitors.create({
+      ...tankFull(source.id, host.dm().id),
+      signals: {
+        tank: { source: source.id, path: 'tank' },
+        Fan: { source: source.id, path: 'fan' },
+      },
+      when: {
+        all: [
+          { signal: 'tank', is: 'full' },
+          { signal: 'fan', above: 'x' as never },
+        ],
+      },
+      notice: { title: '', text: 'The dehumidifier tank is full.' },
+      proactivity: 'loud' as never,
+    })
+    .catch((error: unknown) => error)
+  expect(refused).toBeInstanceOf(MonitorError)
+  expect((refused as MonitorError).problems).toEqual([
+    expect.objectContaining({ code: 'name', path: 'signals.Fan' }),
+    expect.objectContaining({
+      code: 'unknown_signal',
+      path: 'when.all[1].signal',
+    }),
+    expect.objectContaining({ code: 'shape', path: 'when.all[1].above' }),
+    expect.objectContaining({ code: 'shape', path: 'notice.title' }),
+    expect.objectContaining({ code: 'shape', path: 'proactivity' }),
+  ])
+})
+
+test('a path that picks nothing in a value is refused with what is there, and nothing is announced', async () => {
+  let source = ''
+  const results: string[] = []
+  const host = await testHost({
+    models: scriptedModels((request) => {
+      if (request.type === 'memory') {
+        return keepNothing(request.call)
+      }
+      if (request.type === 'message') {
+        const watch = {
+          title: 'Tank full',
+          text: 'The dehumidifier tank is full.',
+          announce: "I'll watch the tank.",
+          signals: { tank: { source, path: 'state.tank' } },
+          when: { signal: 'tank', is: 'full' },
+          proactivity: 'notify',
+        }
+        return fauxAssistantMessage(
+          [
+            fauxToolCall('codemode', {
+              code: `await tools.monitors__watch(${JSON.stringify(watch)})`,
+            }),
+          ],
+          { stopReason: 'toolUse' },
+        )
+      }
+      if (request.type === 'tool-result') {
+        results.push(request.output)
+      }
+      return fauxAssistantMessage('Done.')
+    }),
+  })
+  const workspace = host.workspace()
+  const added = await workspace.monitors.sources.add({
+    name: 'Home',
+    familiars: [host.familiar().id],
+  })
+  source = added.id
+  await workspace.monitors.push(added.token, {
+    state: { level: 80, full: false, updated: '09:00' },
+  })
+
+  await host.say('Tell me when the tank is full.')
+  expect(results.join('\n')).toContain(
+    'signals.tank.path: `state.tank` not found; `state` has `level`, `full`, `updated`.',
+  )
+  expect(await host.familiar().monitors.list()).toEqual([])
+  const notices = (
+    await host.dm().history({ order: 'ascending' }, 100)
+  ).items.filter((entry) => entry.kind === 'familiar.notice')
+  expect(notices).toEqual([])
 })
