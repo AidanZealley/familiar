@@ -231,24 +231,48 @@ test('monitors on one polled tool share a poller, and a failed read holds their 
 })
 
 /**
- * A printer whose status is a resource clients subscribe to, served in the
- * 2025 era (connected directly) or the 2026 one (through `serveStdio`).
+ * A printer whose status and camera are resources clients subscribe to,
+ * served in the 2025 era (connected directly) or the 2026 one (through
+ * `serveStdio`). `honor: false` acknowledges a 2026 subscription without
+ * its URI, as a server that won't tell of it does.
  */
-function subscribablePrinter(era: 'legacy' | 'modern') {
-  const uri = 'printer://status'
-  const printer = { state: 'printing' }
+function subscribablePrinter(era: 'legacy' | 'modern', honor = true) {
+  const values: Record<string, { state: string }> = {
+    'printer://status': { state: 'printing' },
+    'printer://camera': { state: 'idle' },
+  }
+  /** Reads of a URI wait on its gate while one is set. */
+  const gates = new Map<string, Promise<void>>()
   /** Legacy subscriptions, by URI, as the server holds them. */
   const subscribed = new Set<string>()
+  /** Listing tools fails, so the client's status fails with its transport up. */
+  let toolsBroken = false
   const servers = new Set<McpServer>()
   const transports: Transport[] = []
   const make = () => {
     const server = new McpServer(
       { name: 'printer', version: '1.0.0' },
-      { capabilities: { resources: { subscribe: true } } },
+      {
+        capabilities: {
+          tools: { listChanged: true },
+          resources: { subscribe: true },
+        },
+      },
     )
-    server.registerResource('status', uri, {}, (href) => ({
-      contents: [{ uri: href.href, text: JSON.stringify(printer) }],
-    }))
+    server.server.setRequestHandler('tools/list', () => {
+      if (toolsBroken) {
+        throw new Error('Tools are broken.')
+      }
+      return { tools: [] }
+    })
+    for (const uri of Object.keys(values)) {
+      server.registerResource(uri, uri, {}, async (href) => {
+        await gates.get(uri)
+        return {
+          contents: [{ uri: href.href, text: JSON.stringify(values[uri]) }],
+        }
+      })
+    }
     server.server.setRequestHandler('resources/subscribe', ({ params }) => {
       subscribed.add(params.uri)
       return {}
@@ -262,15 +286,34 @@ function subscribablePrinter(era: 'legacy' | 'modern') {
     return server
   }
   return {
-    printer,
     subscribed,
-    /** Changes the state and tells subscribers, as the server's own events would. */
-    change: async (state: string) => {
-      printer.state = state
+    /** Sets a URI's state without telling anyone. */
+    set: (uri: string, state: string) => {
+      values[uri] = { state }
+    },
+    /** Changes a URI's state and tells subscribers, as the server's events would. */
+    change: async (uri: string, state: string) => {
+      values[uri] = { state }
       for (const server of servers) {
         if (era === 'modern' || subscribed.has(uri)) {
           await server.server.sendResourceUpdated({ uri })
         }
+      }
+    },
+    /** Holds reads of `uri` until the returned function is called. */
+    hold: (uri: string) => {
+      let release!: () => void
+      gates.set(uri, new Promise((resolve) => (release = resolve)))
+      return () => {
+        gates.delete(uri)
+        release()
+      }
+    },
+    /** Fails the client's status, as a 401 would, leaving its transport up. */
+    breakTools: async () => {
+      toolsBroken = true
+      for (const server of servers) {
+        await server.server.sendToolListChanged()
       }
     },
     /** Drops the connection from the server's side. */
@@ -278,6 +321,17 @@ function subscribablePrinter(era: 'legacy' | 'modern') {
     transport: () => {
       const [client, end] = InMemoryTransport.createLinkedPair()
       transports.push(end)
+      if (!honor) {
+        const send = end.send.bind(end)
+        end.send = (message, options) =>
+          send(
+            'method' in message &&
+              message.method === 'notifications/subscriptions/acknowledged'
+              ? { ...message, params: { ...message.params, notifications: {} } }
+              : message,
+            options,
+          )
+      }
       if (era === 'modern') {
         serveStdio(make, { transport: end })
       } else {
@@ -288,68 +342,123 @@ function subscribablePrinter(era: 'legacy' | 'modern') {
   }
 }
 
+/** A host connected to `printer`, and a Familiar that uses it. */
+async function withPrinter(printer: ReturnType<typeof subscribablePrinter>) {
+  const host = await testHost({ mcpStdio: printer.transport })
+  const workspace = host.workspace()
+  await workspace.mcp.add({
+    name: 'printer',
+    transport: { type: 'stdio', command: 'printer', args: [] },
+  })
+  await expect
+    .poll(async () => {
+      const [connection] = await workspace.connections.list()
+      return connection?.kind === 'mcp' && connection.status.type
+    })
+    .toBe('connected')
+  const familiar = host.familiar()
+  await familiar.setCapabilities({ mcp: ['printer'] })
+  /** Watches `uri`'s state for `error`. */
+  const watch = (uri: string) =>
+    familiar.monitors.create({
+      room: host.dm().id,
+      people: ['aidan'],
+      signals: {
+        state: { connection: 'printer', resource: uri, path: 'state' },
+      },
+      when: { signal: 'state', is: 'error' },
+      notice: { title: `${uri} failed`, text: 'It stopped.' },
+      proactivity: 'notify',
+    })
+  const health = (uri: string) =>
+    workspace.monitors.health()[`resource printer ${uri}`]?.status
+  const state = async (id: string) =>
+    (await familiar.monitors.list()).find((monitor) => monitor.id === id)?.state
+      ?.status
+  return { workspace, familiar, watch, health, state }
+}
+
+const STATUS = 'printer://status'
+const CAMERA = 'printer://camera'
+
 test.each(['legacy', 'modern'] as const)(
   'a monitor on a subscribed resource fires on its notification, holds while the connection is lost, and unsubscribes once removed (%s)',
   async (era) => {
     const printer = subscribablePrinter(era)
-    const host = await testHost({ mcpStdio: printer.transport })
-    const workspace = host.workspace()
-    await workspace.mcp.add({
-      name: 'printer',
-      transport: { type: 'stdio', command: 'printer', args: [] },
-    })
-    await expect
-      .poll(async () => {
-        const [connection] = await workspace.connections.list()
-        return connection?.kind === 'mcp' && connection.status.type
-      })
-      .toBe('connected')
-    const familiar = host.familiar()
-    await familiar.setCapabilities({ mcp: ['printer'] })
+    const { workspace, familiar, watch, health, state } =
+      await withPrinter(printer)
 
-    const { monitor, dryRun } = await familiar.monitors.create({
-      room: host.dm().id,
-      people: ['aidan'],
-      signals: {
-        state: {
-          connection: 'printer',
-          resource: 'printer://status',
-          path: 'state',
-        },
-      },
-      when: { signal: 'state', is: 'error' },
-      notice: { title: 'Print failed', text: 'The print stopped.' },
-      proactivity: 'notify',
-    })
+    const { monitor, dryRun } = await watch(STATUS)
     expect(dryRun).toEqual({ values: { state: 'printing' }, when: false })
-    const key = 'resource printer printer://status'
-    const health = () => workspace.monitors.health()[key]?.status
-    const state = async () => (await familiar.monitors.list())[0]?.state?.status
-    await expect.poll(health).toBe('ok')
+    await expect.poll(() => health(STATUS)).toBe('ok')
 
     // Values arrive as they change: no clock, no poll.
-    await printer.change('error')
-    await expect.poll(state).toBe('firing')
+    await printer.change(STATUS, 'error')
+    await expect.poll(() => state(monitor.id)).toBe('firing')
 
     // Lost, it's unknown: the monitor holds, whatever changes meanwhile.
     await printer.drop()
-    await expect.poll(health).toBe('failing')
-    printer.printer.state = 'printing'
-    expect(await state()).toBe('firing')
+    await expect.poll(() => health(STATUS)).toBe('failing')
+    printer.set(STATUS, 'printing')
+    expect(await state(monitor.id)).toBe('firing')
 
     // A new connection subscribes again and reads what it missed.
     await workspace.mcp.reconnect('printer')
-    await expect.poll(state).toBeUndefined()
-    expect(health()).toBe('ok')
+    await expect.poll(() => state(monitor.id)).toBeUndefined()
+    expect(health(STATUS)).toBe('ok')
 
     // No monitor reads it: nothing is subscribed, and it has no health.
     await familiar.monitors.remove(monitor.id)
-    expect(health()).toBeUndefined()
+    expect(health(STATUS)).toBeUndefined()
     if (era === 'legacy') {
       await expect.poll(() => printer.subscribed.size).toBe(0)
     }
   },
 )
+
+test.each(['lost', 'failed'] as const)(
+  'a read under way when the connection is %s brings no value back',
+  async (how) => {
+    const printer = subscribablePrinter('modern')
+    const { workspace, watch, health, state } = await withPrinter(printer)
+    const { monitor } = await watch(STATUS)
+    await expect.poll(() => health(STATUS)).toBe('ok')
+
+    const release = printer.hold(STATUS)
+    await printer.change(STATUS, 'error')
+    await (how === 'lost' ? printer.drop() : printer.breakTools())
+    await expect.poll(() => health(STATUS)).toBe('failing')
+    // The held read answers, but its connected period has ended.
+    release()
+    await workspace.monitors.settled()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(health(STATUS)).toBe('failing')
+    expect(await state(monitor.id)).toBeUndefined()
+  },
+)
+
+test('a resource watched again is read again, while another is slow to answer', async () => {
+  const printer = subscribablePrinter('modern')
+  const { familiar, watch, health, state } = await withPrinter(printer)
+  await watch(CAMERA)
+  const { monitor } = await watch(STATUS)
+  await expect.poll(() => health(STATUS)).toBe('ok')
+
+  // The camera's read hangs; the status is stopped and watched again.
+  printer.hold(CAMERA)
+  await printer.change(CAMERA, 'error')
+  await familiar.monitors.remove(monitor.id)
+  printer.set(STATUS, 'error')
+  const again = await watch(STATUS)
+  await expect.poll(() => state(again.monitor.id)).toBe('firing')
+})
+
+test("a 2026 server that won't tell of a resource leaves it failing", async () => {
+  const printer = subscribablePrinter('modern', false)
+  const { watch, health } = await withPrinter(printer)
+  await watch(STATUS)
+  await expect.poll(() => health(STATUS)).toBe('failing')
+})
 
 test('one Familiar watches a signal for a person, checked in the commit that adds the monitor', async () => {
   const host = await testHost()

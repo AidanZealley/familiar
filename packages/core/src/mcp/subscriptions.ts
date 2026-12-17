@@ -19,6 +19,10 @@ export type ServerResources = {
 }
 
 const TIMEOUT_MS = 15_000
+/** The first wait before subscribing again after the server ended one. */
+const RESUBSCRIBE_MS = 1_000
+/** The longest wait between attempts to subscribe again. */
+const RESUBSCRIBE_MAX_MS = 60_000
 
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
@@ -29,44 +33,57 @@ const textOf = (contents: readonly ResourceContents[]) =>
     .flatMap((content) => ('text' in content ? [content.text] : []))
     .join('\n')
 
-/**
- * One connection's resource subscriptions, kept in step with what's wanted
- * of its server, through the SDK's own interface for the era the
- * connection negotiated: `resources/subscribe` on a 2025 connection, one
- * `subscriptions/listen` per URI on a 2026 one. Both deliver
- * `notifications/resources/updated` to the same handler.
- *
- * Everything that subscribes or reads runs in one serial queue, so reads
- * land in the order they were made, and a URI is never read twice at once:
- * a notification only queues a read when none is queued, so a chatty
- * server costs one read at a time. Nothing is delivered once `signal`
- * aborts, the connection's close.
- */
-export function resourceSubscriptions(
-  client: Client,
-  resources: ServerResources,
-  signal: AbortSignal,
-) {
-  /**
-   * The URIs subscribed to on the wire, with how to stop each. Written in
-   * the queue, and emptied by `lose`, which can't wait for it.
-   */
-  const live = new Map<string, () => Promise<unknown>>()
-  /** URIs with a read queued. */
-  const queued = new Set<string>()
-  let queue = Promise.resolve()
-  const enqueue = (work: () => Promise<void>) => {
-    queue = queue.then(work).catch(() => {})
-  }
-  const deliver = (uri: string, read: ResourceRead) => {
-    if (!signal.aborted) {
-      resources.deliver(uri, read)
+/** Resolves after `ms`, or as soon as `signal` aborts. */
+const pause = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal.aborted) {
+      resolve()
+      return
     }
-  }
+    const timer = setTimeout(resolve, ms)
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer)
+        resolve()
+      },
+      { once: true },
+    )
+  })
+
+/** One URI's subscription within a period: started by reconcile, ended by abort. */
+type Lifetime = {
+  /** Its server says it changed: read it again. */
+  changed(): void
+  abort(): void
+  /** Once it has unsubscribed, or given up. */
+  ended: Promise<void>
+}
+
+/**
+ * One connected period of a connection: from its status becoming
+ * connected to its leaving that status or closing. It holds one lifetime
+ * per wanted URI, and `reconcile`, which runs at once, is the only writer
+ * of which: a URI no longer wanted is aborted, a newly wanted one starts.
+ * Nothing is delivered once the period or a lifetime has ended, as every
+ * call they make takes their signal.
+ */
+export function openPeriod(client: Client, resources: ServerResources) {
+  const period = new AbortController()
+  const lifetimes = new Map<string, Lifetime>()
+  /**
+   * When each URI's latest lifetime ended: the next one for it subscribes
+   * only after, as a 2025 subscription belongs to the session, so a late
+   * unsubscribe would undo it.
+   */
+  const ends = new Map<string, Promise<void>>()
   const subscribable = () =>
     client.getServerCapabilities()?.resources?.subscribe === true
 
-  const read = async (uri: string): Promise<ResourceRead> => {
+  const read = async (
+    uri: string,
+    signal: AbortSignal,
+  ): Promise<ResourceRead> => {
     try {
       const { contents } = await client.readResource(
         { uri },
@@ -78,108 +95,158 @@ export function resourceSubscriptions(
     }
   }
 
-  const subscribe = async (uri: string) => {
-    const options = { timeout: TIMEOUT_MS, signal }
-    if (client.getProtocolEra() !== 'modern') {
-      await client.subscribeResource({ uri }, options)
-      return () => client.unsubscribeResource({ uri })
+  /**
+   * Subscribes to `uri`, reads it, and reads it again on each change: at
+   * most one read under way, and one more if it changed meanwhile. If the
+   * server ends the subscription, it's unknown until subscribed again,
+   * after a backoff. Unsubscribes as it ends.
+   */
+  const start = (uri: string, after: Promise<void>): Lifetime => {
+    const own = new AbortController()
+    const signal = AbortSignal.any([period.signal, own.signal])
+    const deliver = (result: ResourceRead) => {
+      if (!signal.aborted) {
+        resources.deliver(uri, result)
+      }
     }
-    const subscription = await client.listen(
-      { resourceSubscriptions: [uri] },
-      options,
-    )
-    const stop = () => subscription.close()
-    // The server ended it: unknown until the next reconcile subscribes
-    // again. Only if it's still the live one: its end is its own lifetime,
-    // which can outlast its place in `live` while a reconcile replaces it.
-    void subscription.closed.then((how) => {
-      if (how !== 'local') {
-        enqueue(async () => {
-          if (live.get(uri) === stop) {
-            live.delete(uri)
-            deliver(uri, {
+    // Owned by this lifetime: set by a change, the server ending it, or an
+    // abort; `wake` resumes its loop when it waits for one.
+    let dirty = false
+    let remoteEnded = false
+    let wake: (() => void) | undefined
+    signal.addEventListener('abort', () => wake?.(), { once: true })
+
+    const subscribe = async () => {
+      const options = { timeout: TIMEOUT_MS, signal }
+      if (client.getProtocolEra() !== 'modern') {
+        // Not abortable: once sent, the server may hold it, so it's always
+        // followed by an unsubscribe.
+        await client.subscribeResource({ uri }, { timeout: TIMEOUT_MS })
+        return {
+          honored: true,
+          stop: () => client.unsubscribeResource({ uri }),
+        }
+      }
+      const subscription = await client.listen(
+        { resourceSubscriptions: [uri] },
+        options,
+      )
+      void subscription.closed.then((how) => {
+        if (how !== 'local') {
+          remoteEnded = true
+          wake?.()
+        }
+      })
+      return {
+        honored:
+          subscription.honoredFilter.resourceSubscriptions?.includes(uri) ===
+          true,
+        stop: () => subscription.close(),
+      }
+    }
+
+    const ended = (async () => {
+      await after
+      if (!subscribable()) {
+        deliver({
+          outcome: 'failed',
+          message: "Its server doesn't let clients subscribe to resources.",
+        })
+        return
+      }
+      for (let attempt = 0; !signal.aborted; attempt++) {
+        let stop: (() => Promise<unknown>) | undefined
+        // Before subscribing: the server may end it as soon as it's made.
+        remoteEnded = false
+        try {
+          const subscribed = await subscribe()
+          stop = subscribed.stop
+          if (!subscribed.honored) {
+            deliver({
+              outcome: 'failed',
+              message: "Its server won't tell of changes to it.",
+            })
+            return
+          }
+          attempt = 0
+          dirty = true
+          while (!signal.aborted && !remoteEnded) {
+            if (dirty) {
+              dirty = false
+              deliver(await read(uri, signal))
+              continue
+            }
+            await new Promise<void>((resolve) => {
+              wake = resolve
+            })
+            wake = undefined
+          }
+          if (remoteEnded) {
+            deliver({
               outcome: 'failed',
               message: 'The server ended the subscription.',
             })
           }
-        })
+        } catch (error) {
+          deliver({ outcome: 'failed', message: messageOf(error) })
+        } finally {
+          await stop?.().catch(() => {})
+        }
+        await pause(
+          Math.min(RESUBSCRIBE_MS * 2 ** attempt, RESUBSCRIBE_MAX_MS),
+          signal,
+        )
       }
-    })
-    return stop
+    })()
+
+    return {
+      changed: () => {
+        dirty = true
+        wake?.()
+      },
+      abort: () => own.abort(),
+      ended,
+    }
   }
 
-  client.setNotificationHandler(
-    'notifications/resources/updated',
-    ({ params: { uri } }) => {
-      if (!live.has(uri) || queued.has(uri)) {
+  return {
+    /** Starts a lifetime for each wanted URI without one, and aborts the rest. */
+    reconcile: () => {
+      if (period.signal.aborted) {
         return
       }
-      queued.add(uri)
-      enqueue(async () => {
-        queued.delete(uri)
-        if (live.has(uri)) {
-          deliver(uri, await read(uri))
+      const wanted = resources.wanted()
+      for (const [uri, lifetime] of lifetimes) {
+        if (!wanted.has(uri)) {
+          lifetime.abort()
+          lifetimes.delete(uri)
         }
-      })
-    },
-  )
-
-  return {
-    /**
-     * Subscribes to every wanted URI not yet subscribed to, reading each
-     * once, and stops the rest: on connecting, and whenever what's wanted
-     * changes. One the server can't subscribe to is failed, not retried.
-     */
-    reconcile: () =>
-      enqueue(async () => {
-        const wanted = resources.wanted()
-        for (const [uri, stop] of live) {
-          if (!wanted.has(uri)) {
-            live.delete(uri)
-            await stop().catch(() => {})
-          }
-        }
-        for (const uri of wanted) {
-          if (live.has(uri) || signal.aborted) {
-            continue
-          }
-          if (!subscribable()) {
-            deliver(uri, {
-              outcome: 'failed',
-              message: "Its server doesn't let clients subscribe to resources.",
-            })
-            continue
-          }
-          try {
-            live.set(uri, await subscribe(uri))
-          } catch (error) {
-            deliver(uri, { outcome: 'failed', message: messageOf(error) })
-            continue
-          }
-          deliver(uri, await read(uri))
-        }
-      }),
-    /**
-     * The connection was lost, closed or failed: every wanted URI is
-     * unknown now, with `message` for why. Delivered at once, ahead of
-     * anything queued.
-     */
-    lose: (message: string) => {
-      // A failed status can leave the client up: stop what's on the wire,
-      // so connecting again subscribes and reads afresh.
-      for (const stop of live.values()) {
-        void stop().catch(() => {})
       }
-      live.clear()
+      for (const uri of wanted) {
+        if (!lifetimes.has(uri)) {
+          const lifetime = start(uri, ends.get(uri) ?? Promise.resolve())
+          lifetimes.set(uri, lifetime)
+          ends.set(uri, lifetime.ended)
+        }
+      }
+    },
+    /** The server says `uri` changed. */
+    changed: (uri: string) => lifetimes.get(uri)?.changed(),
+    /**
+     * Ends the period: every lifetime stops, and every wanted URI is
+     * unknown, with `message` for why.
+     */
+    end: (message: string) => {
+      period.abort()
       for (const uri of resources.wanted()) {
-        deliver(uri, { outcome: 'failed', message })
+        resources.deliver(uri, { outcome: 'failed', message })
       }
     },
     /** Reads `uri` once, if it can be subscribed to: a dry run's value. */
     read: async (
       uri: string,
     ): Promise<ResourceRead | { outcome: 'unavailable' }> =>
-      subscribable() ? read(uri) : { outcome: 'unavailable' },
+      subscribable() ? read(uri, period.signal) : { outcome: 'unavailable' },
     /** The resources that can be subscribed to, as the server lists them now. */
     list: async (): Promise<SubscribableResource[]> => {
       if (!subscribable()) {
@@ -187,7 +254,7 @@ export function resourceSubscriptions(
       }
       const { resources: listed } = await client.listResources(undefined, {
         timeout: TIMEOUT_MS,
-        signal,
+        signal: period.signal,
       })
       return listed.map(({ uri, name, title, description }) => ({
         uri,
@@ -197,3 +264,5 @@ export function resourceSubscriptions(
     },
   }
 }
+
+export type Period = ReturnType<typeof openPeriod>

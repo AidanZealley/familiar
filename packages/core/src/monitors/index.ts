@@ -349,11 +349,31 @@ export function createMonitors(
   }
 
   /**
+   * Reads a resource once for `familiar`, as `tools.read` reads a tool:
+   * only through a connection it uses, checked before anything is sent.
+   * `addMonitor` checks it again in the commit that adds the monitor.
+   */
+  const readResource = async (
+    familiar: FamiliarId,
+    { connection, resource }: { connection: string; resource: string },
+  ) => {
+    const allowed = await harness.commit(
+      (tx) => options.uses(tx, familiar, connection),
+      context,
+    )
+    if (!allowed) {
+      throw new MonitorError(
+        `${resource} isn't from a connection this Familiar uses.`,
+      )
+    }
+    return options.resources.read({ connection, uri: resource })
+  }
+
+  /**
    * Reads each polled source and resource `monitor` names once, by source
    * key, and its picture, refusing any its Familiar can't read: the dry
    * run's values, and the proof that pollers and pictures only call
    * read-only tools and subscriptions are to resources that allow them.
-   * Whether its Familiar uses their connections is checked as it's added.
    */
   const readOnce = async (familiar: FamiliarId, monitor: NewMonitor) => {
     const read = new Map<string, JsonValue | undefined>()
@@ -369,10 +389,7 @@ export function createMonitors(
       const result =
         'tool' in ref
           ? await tools.read({ familiar, tool: ref.tool, args: ref.args })
-          : await options.resources.read({
-              connection: ref.connection,
-              uri: ref.resource,
-            })
+          : await readResource(familiar, ref)
       if (result.outcome === 'unavailable') {
         throw new MonitorError(
           'tool' in ref

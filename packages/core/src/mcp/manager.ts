@@ -59,8 +59,9 @@ export type ResourceRef = { connection: string; uri: string }
 export type McpResources = {
   /**
    * Hears `resource`'s reads, and why it's unknown when it is, until the
-   * returned function is called: the server is subscribed to while anyone
-   * listens, through each connection to it.
+   * returned function is called: the server is subscribed to while it
+   * listens, through each connection to it. One listener per resource:
+   * a second throws until the first unsubscribes.
    */
   subscribe(
     resource: ResourceRef,
@@ -96,13 +97,10 @@ export async function createMcp(
 ) {
   const entries = new Map<string, ReturnType<typeof openConnection>>()
   /**
-   * What's wanted of each server's resources: listeners by server and URI.
-   * Written only by `resources.subscribe` and what it returns.
+   * What's wanted of each server's resources: the listener by server and
+   * URI. Written only by `resources.subscribe` and what it returns.
    */
-  const wanted = new Map<
-    string,
-    Map<string, Set<(read: ResourceRead) => void>>
-  >()
+  const wanted = new Map<string, Map<string, (read: ResourceRead) => void>>()
   const lifetime = new AbortController()
   // Only owner edits serialize. Servers connect independently in the background.
   let edits = Promise.resolve()
@@ -129,11 +127,7 @@ export async function createMcp(
       ...options,
       resources: {
         wanted: () => new Set(wanted.get(server.name)?.keys()),
-        deliver: (uri, read) => {
-          for (const listener of wanted.get(server.name)?.get(uri) ?? []) {
-            listener(read)
-          }
-        },
+        deliver: (uri, read) => wanted.get(server.name)?.get(uri)?.(read),
       },
       expired: () => {
         void edit(async () => {
@@ -291,21 +285,22 @@ export async function createMcp(
   const resources: McpResources = {
     subscribe: ({ connection, uri }, listener) => {
       const uris = wanted.get(connection) ?? new Map()
+      if (uris.has(uri)) {
+        throw new Error(`${uri} on ${connection} already has a listener.`)
+      }
       wanted.set(connection, uris)
-      const listeners = uris.get(uri) ?? new Set()
-      uris.set(uri, listeners)
-      listeners.add(listener)
+      uris.set(uri, listener)
       entries.get(connection)?.resubscribe()
+      let listening = true
       return () => {
-        // Once only: a second call must not touch a later subscriber's set.
-        if (!listeners.delete(listener)) {
+        // Once only: a second call must not remove a later listener.
+        if (!listening) {
           return
         }
-        if (listeners.size === 0) {
-          uris.delete(uri)
-          if (uris.size === 0) {
-            wanted.delete(connection)
-          }
+        listening = false
+        uris.delete(uri)
+        if (uris.size === 0) {
+          wanted.delete(connection)
         }
         entries.get(connection)?.resubscribe()
       }

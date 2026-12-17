@@ -35,7 +35,11 @@ import {
   type McpStatus,
 } from './servers.ts'
 import { declarationTokens, defineTool } from '../tools.ts'
-import { resourceSubscriptions, type ServerResources } from './subscriptions.ts'
+import {
+  openPeriod,
+  type Period,
+  type ServerResources,
+} from './subscriptions.ts'
 import { toolResult } from './tool-result.ts'
 
 /** One call of a server tool, by a model or a person's run. */
@@ -207,16 +211,31 @@ export function openConnection(
   let instructions: string | undefined
   // The turned-on tools' weight, as last installed.
   let weight = 0
-  // Resource subscriptions follow the status: kept in step while
-  // connected, unknown with the reason otherwise.
+  // The connected period resource subscriptions live in, written only
+  // here: it starts as the status becomes connected and ends, its values
+  // unknown with the reason, as it becomes anything else.
+  let period: Period | undefined
+  const endPeriod = (message: string) => {
+    period?.end(message)
+    period = undefined
+  }
   const update = (next: McpStatus, listed = tools) => {
     if (!signal.aborted) {
       status = next
       tools = listed
       if (next.type === 'connected') {
-        subscriptions.reconcile()
+        period ??= openPeriod(client, options.resources)
+        period.reconcile()
+      } else if (period) {
+        endPeriod(describeStatus(server.name, next))
       } else {
-        subscriptions.lose(describeStatus(server.name, next))
+        // Never connected: its values say why.
+        for (const uri of options.resources.wanted()) {
+          options.resources.deliver(uri, {
+            outcome: 'failed',
+            message: describeStatus(server.name, next),
+          })
+        }
       }
     }
   }
@@ -259,7 +278,10 @@ export function openConnection(
     },
   )
 
-  const subscriptions = resourceSubscriptions(client, options.resources, signal)
+  client.setNotificationHandler(
+    'notifications/resources/updated',
+    ({ params: { uri } }) => period?.changed(uri),
+  )
 
   // Calls in progress, newest last. MCP doesn't say which call a server's
   // question belongs to, so it's shown with the newest, and every call's
@@ -472,13 +494,11 @@ export function openConnection(
     /** Calls a tool once, as a model's call does, outside any task. */
     call: invoke,
     /** What's wanted of its resources changed: subscribe to match, once connected. */
-    resubscribe: () => {
-      if (status.type === 'connected') {
-        subscriptions.reconcile()
-      }
-    },
-    readResource: subscriptions.read,
-    listResources: subscriptions.list,
+    resubscribe: () => period?.reconcile(),
+    /** Reads a resource once; `unavailable` unless connected and it can be subscribed to. */
+    readResource: async (uri: string) =>
+      period ? period.read(uri) : { outcome: 'unavailable' as const },
+    listResources: async () => (period ? period.list() : []),
     /** The owner changed this server's mode or tool settings. */
     configure: (next: McpChoices) => {
       choices = next
@@ -488,7 +508,7 @@ export function openConnection(
     },
     close: async () => {
       // Its values are unknown before the next connection reads them.
-      subscriptions.lose(`${server.name} was closed.`)
+      endPeriod(`${server.name} was closed.`)
       closing.abort()
       registry.uninstall({ name: extensionName })
       await ready
