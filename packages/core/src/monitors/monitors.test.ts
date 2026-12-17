@@ -15,7 +15,12 @@ import { fakeClock, testHost } from '../testing.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import { harnessOptions } from '../workspace/harness.ts'
 import { SILENT_AFTER_MS, step } from './evaluator.ts'
-import { addMonitor, MonitorError, type MadeBy } from './monitors.ts'
+import {
+  addMonitor,
+  MonitorError,
+  monitorProblems,
+  type MadeBy,
+} from './monitors.ts'
 import type { Monitor, NewMonitor } from './index.ts'
 import type { NoticeData } from '../rooms/log.ts'
 
@@ -887,4 +892,20 @@ test('a monitor that ends goes without a stop: after its first notice, or at its
   const watch = await host.familiar().monitors.watch()
   await watch.stop()
   expect(watch.value?.removed).toEqual([])
+})
+
+test('a condition keyed by its signal is refused with the test it meant, written out', () => {
+  const messages = monitorProblems({
+    room: 1 as never,
+    people: ['aidan'],
+    signals: { washing: { source: 'home', path: 'state' } },
+    when: { washing: 'finished' } as never,
+    resolved: { washing: { signal: 'washing', is: 'idle' } } as never,
+    notice: { title: 'Washing', text: 'The washing is done.' },
+    proactivity: 'notify',
+  }).map(({ path, message }) => [path, message.split(': ').at(-1)])
+  expect(messages).toEqual([
+    ['when', '{"signal":"washing","is":"finished"}.'],
+    ['resolved', '{"signal":"washing","is":"idle"}.'],
+  ])
 })

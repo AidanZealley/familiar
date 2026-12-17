@@ -105,8 +105,7 @@ export function conditionProblems(
       problems.push({
         code: 'shape',
         path,
-        message:
-          'A condition is {all:[…]}, {any:[…]}, {not:…} or a test { signal, is | above | below | changed }.',
+        message: `A condition is {all:[…]}, {any:[…]}, {not:…} or a test { signal, is | above | below | changed }.${keyedBySignal(node, names)}`,
       })
       return
     }
@@ -144,6 +143,27 @@ export function conditionProblems(
   }
   check(value, at)
   return problems
+}
+
+/**
+ * For a condition keyed by a signal's name, such as `{ washing: "finished" }`,
+ * the test it meant, written out: "" for any other shape.
+ */
+function keyedBySignal(
+  node: Record<string, unknown>,
+  names: ReadonlySet<string>,
+) {
+  const keys = Object.keys(node)
+  const [name] = keys
+  if (keys.length !== 1 || !names.has(name!)) {
+    return ''
+  }
+  const inner = node[name!]
+  // A test inside it already, or a value it should equal.
+  const meant = isObject(inner)
+    ? { ...inner, signal: name! }
+    : { signal: name!, is: inner }
+  return ` Name the signal inside the test, not as its key: ${JSON.stringify(meant)}.`
 }
 
 /**
