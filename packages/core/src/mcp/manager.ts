@@ -67,7 +67,10 @@ export type McpResources = {
     resource: ResourceRef,
     listener: (read: ResourceRead) => void,
   ): () => void
-  /** Reads it once; `unavailable` if its server isn't connected or can't subscribe. */
+  /**
+   * Reads it once: failed while its server isn't connected; `unavailable`
+   * if there's no such server, or it's connected but can't subscribe.
+   */
   read(
     resource: ResourceRef,
   ): Promise<ResourceRead | { outcome: 'unavailable' }>

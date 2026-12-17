@@ -222,7 +222,7 @@ export function monitorTools(api: MonitorToolsApi) {
       const holds =
         dryRun.when === null ? 'unknown yet' : dryRun.when ? 'yes' : 'no'
       return text(
-        `Watching as ${monitor.id}. Values now: ${JSON.stringify(dryRun.values)}. Does when hold now: ${holds}. A null value is unknown: its source has no value yet or failed to read, so check the source, and stop it (monitors__stop) if it's wrong.`,
+        `Watching as ${monitor.id}. Values now: ${JSON.stringify(dryRun.values)}. Does when hold now: ${holds}. A null value is null or not available yet (no value from its source, its connection down, or a failed read): if the source is wrong, stop it (monitors__stop).`,
       )
     },
   })

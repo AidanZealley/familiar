@@ -389,8 +389,10 @@ export function monitorProblems(monitor: NewMonitor): MonitorProblem[] {
   return problems
 }
 
-/** The most keys a path problem names. */
+/** The most keys a path problem names, each cut to `KEY_LENGTH`, in `HINT_LENGTH` characters. */
 const KEYS_SHOWN = 12
+const KEY_LENGTH = 40
+const HINT_LENGTH = 300
 
 /**
  * Why `path` picks nothing in `value`, naming what is there at the deepest
@@ -423,7 +425,18 @@ function whatIs(value: JsonValue) {
   if (keys.length === 0) {
     return 'is an empty object'
   }
-  const shown = keys.slice(0, KEYS_SHOWN).map((key) => `\`${key}\``)
+  const shown: string[] = []
+  let length = 0
+  for (const key of keys.slice(0, KEYS_SHOWN)) {
+    const json = JSON.stringify(
+      key.length > KEY_LENGTH ? `${key.slice(0, KEY_LENGTH)}…` : key,
+    )
+    if (length + json.length > HINT_LENGTH) {
+      break
+    }
+    shown.push(json)
+    length += json.length + 2
+  }
   const more = keys.length - shown.length
   return `has ${shown.join(', ')}${more ? ` and ${more} more` : ''}`
 }
@@ -521,11 +534,18 @@ export async function addMonitor(
     })
     return false
   }
+  // Only what the Familiar can read goes further, so a refusal never tells
+  // of a source it can't read, nor of another Familiar's monitor on one.
+  const readableNames = new Set<string>()
   for (const [name, ref] of Object.entries(monitor.signals)) {
     const at = `signals.${name}`
-    if (!(await readable(ref, at))) {
+    if (
+      found.some(({ path }) => path.startsWith(`${at}.`)) ||
+      !(await readable(ref, at))
+    ) {
       continue
     }
+    readableNames.add(name)
     const value = read(ref)
     const problem =
       value === undefined ? undefined : pathProblem(value, ref.path)
@@ -572,28 +592,33 @@ export async function addMonitor(
     created: now,
   }
 
-  const held = new Set(heldSignals(added))
+  // Every clash, each at the `when` signal it's on: what the
+  // one-Familiar-per-signal-per-person rule holds.
+  const held = new Map(
+    [...new Set(signalsIn(added.when))]
+      .filter((name) => readableNames.has(name))
+      .map((name) => [signalKey(added.signals[name]!), name]),
+  )
   const { familiars } = await tx.doc(Familiars)
   for (const [id, other] of Object.entries(familiars)) {
     if (Number(id) === familiar) {
       continue
     }
     const theirs = await familiarDoc(tx, Monitors, Number(id) as FamiliarId)
-    const clash = Object.values(theirs.monitors).find(
-      (monitor) =>
-        monitor.people.some((person) => added.people.includes(person)) &&
-        heldSignals(monitor).some((key) => held.has(key)),
-    )
-    if (clash) {
-      const keys = new Set(heldSignals(clash))
-      const name = Object.keys(added.signals).find((name) =>
-        keys.has(signalKey(added.signals[name]!)),
-      )
-      add({
-        code: 'taken',
-        path: name ? `signals.${name}` : 'when',
-        message: `${other.name} already keeps an eye on that for them ("${clash.notice.title}"), so don't add another.`,
-      })
+    for (const clash of Object.values(theirs.monitors)) {
+      if (!clash.people.some((person) => added.people.includes(person))) {
+        continue
+      }
+      for (const key of new Set(heldSignals(clash))) {
+        const name = held.get(key)
+        if (name !== undefined) {
+          problems.push({
+            code: 'taken',
+            path: `signals.${name}`,
+            message: `${other.name} already keeps an eye on that for them ("${clash.notice.title}"), so don't add another.`,
+          })
+        }
+      }
     }
   }
   if (problems.length) {

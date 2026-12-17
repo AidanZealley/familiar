@@ -9,6 +9,7 @@ import {
 } from '@earendil-works/pi-durable'
 import type { ModelChoice } from '../conversation/models.ts'
 import type { ImagesApi } from '../images/index.ts'
+import { mcpServerOfTool } from '../mcp/connection.ts'
 import type { McpResources } from '../mcp/manager.ts'
 import type { SubscribableResource } from '../mcp/subscriptions.ts'
 import type { Notify } from '../notify.ts'
@@ -105,8 +106,9 @@ export type MonitorView = Monitor & { state?: MonitorState }
 
 /**
  * A new monitor's signals against their current values, so a broken one
- * shows when it's written. Null is unknown: no value yet or a failed read;
- * a path that picks nothing in a value is refused.
+ * shows when it's written. Null is a null value or an unknown one: no value
+ * yet, a connection down or a failed read; a path that picks nothing in a
+ * value is refused.
  */
 export type DryRun = {
   values: Record<string, JsonValue>
@@ -362,11 +364,13 @@ export function createMonitors(
   /**
    * Reads each polled source and resource `monitor` names once, by source
    * key, and its picture: the values its paths are checked against and its
-   * dry run shows, and the proof that pollers and pictures only call
-   * read-only tools and subscriptions are to resources that allow them.
-   * One it can't read at all is a problem; one that fails is unknown. A
-   * resource is read only through a connection its Familiar uses, checked
-   * before anything is sent and again in the commit that adds the monitor.
+   * dry run shows. A connection that is down is unknown, as a failed read
+   * is, and still makes a monitor: whether the Familiar may use it is
+   * checked in the commit, and the evaluator only ever reads read-only
+   * tools. A tool or resource refused while its connection is up (not
+   * read-only, set to ask first, args that don't fit, a resource that
+   * can't be subscribed to) is a problem. A resource is read only through
+   * a connection its Familiar uses, checked before anything is sent.
    */
   const readOnce = async (familiar: FamiliarId, monitor: NewMonitor) => {
     const read = new Map<string, JsonValue | undefined>()
@@ -379,31 +383,58 @@ export function createMonitors(
         ? [['picture', { ...monitor.picture, path: '' }] as [string, SignalRef]]
         : []),
     ]
+    // Whether any of the Familiar's tools come from `server` now: none
+    // means its connection is down, or not one it uses.
+    let available: string[] | undefined
+    const offers = async (server: string | undefined) => {
+      available ??= (await tools.list(familiar)).map(({ name }) => name)
+      return available.some((name) => mcpServerOfTool(name) === server)
+    }
     for (const [at, ref] of refs) {
       const key = sourceKey(ref)
       if ('source' in ref || read.has(key)) {
         continue
       }
-      const result =
-        'tool' in ref
-          ? await tools.read({ familiar, tool: ref.tool, args: ref.args })
-          : (await harness.commit(
-                (tx) => options.uses(tx, familiar, ref.connection),
-                context,
-              ))
-            ? await options.resources.read({
-                connection: ref.connection,
-                uri: ref.resource,
-              })
-            : ({ outcome: 'unavailable' } as const)
+      if ('tool' in ref) {
+        const result = await tools.read({
+          familiar,
+          tool: ref.tool,
+          args: ref.args,
+        })
+        if (
+          result.outcome === 'unavailable' &&
+          (await offers(mcpServerOfTool(ref.tool)))
+        ) {
+          problems.push({
+            code: 'access',
+            path: `${at}.tool`,
+            message: `${ref.tool} can't be read: it must be one of this Familiar's read-only tools, not set to ask first, and its args must fit.`,
+          })
+        }
+        read.set(
+          key,
+          result.outcome === 'read' ? readValue(result.text) : undefined,
+        )
+        continue
+      }
+      // Not a connection it uses: the commit says so, and nothing is sent.
+      if (
+        !(await harness.commit(
+          (tx) => options.uses(tx, familiar, ref.connection),
+          context,
+        ))
+      ) {
+        continue
+      }
+      const result = await options.resources.read({
+        connection: ref.connection,
+        uri: ref.resource,
+      })
       if (result.outcome === 'unavailable') {
         problems.push({
           code: 'access',
-          path: `${at}.${'tool' in ref ? 'tool' : 'resource'}`,
-          message:
-            'tool' in ref
-              ? `${ref.tool} can't be read: it must be one of this Familiar's read-only tools, not set to ask first, and its args must fit.`
-              : `${ref.resource} can't be subscribed to: ${ref.connection} must be one this Familiar uses, connected, and let clients subscribe to its resources.`,
+          path: `${at}.resource`,
+          message: `${ref.resource} can't be subscribed to: ${ref.connection} must let clients subscribe to its resources.`,
         })
       }
       read.set(

@@ -866,7 +866,7 @@ test('a path that picks nothing in a value is refused with what is there, and no
 
   await host.say('Tell me when the tank is full.')
   expect(results.join('\n')).toContain(
-    'signals.tank.path: `state.tank` not found; `state` has `level`, `full`, `updated`.',
+    'signals.tank.path: `state.tank` not found; `state` has "level", "full", "updated".',
   )
   expect(await host.familiar().monitors.list()).toEqual([])
   const notices = (

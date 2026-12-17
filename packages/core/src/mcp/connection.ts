@@ -505,9 +505,15 @@ export function openConnection(
     call: invoke,
     /** What's wanted of its resources changed: subscribe to match, once connected. */
     resubscribe: reconcile,
-    /** Reads a resource once; `unavailable` unless connected and it can be subscribed to. */
+    /**
+     * Reads a resource once: failed while not connected, as any read that
+     * may work later; `unavailable` when connected but it can't be
+     * subscribed to.
+     */
     readResource: async (uri: string) =>
-      period ? period.read(uri) : { outcome: 'unavailable' as const },
+      period
+        ? period.read(uri)
+        : { outcome: 'failed' as const, message: 'Not connected.' },
     listResources: async () => (period ? period.list() : []),
     /** The owner changed this server's mode or tool settings. */
     configure: (next: McpChoices) => {
