@@ -6,7 +6,9 @@ import {
   HANDOFF_KIND,
   MESSAGE_KIND,
   NOTE_KIND,
+  NOTICE_KIND,
   REPLY_KIND,
+  TOOL_RUN_KIND,
   toRoomTranscript,
 } from './transcript.ts'
 
@@ -428,4 +430,25 @@ test("a script's tool calls show while it runs and from its result once done", (
   expect(reply?.type === 'reply' && reply.toolCalls[0]!.calls).toEqual([
     { id: '1', name: 'mcp__linear__list_issues', status: 'done' },
   ])
+})
+
+test('a notice carries how its actions ran, a run that worked over any later one', () => {
+  const ran = (id: number, action: number, outcome: string) =>
+    entry(id, TOOL_RUN_KIND, { outcome, from: { notice: 1, action } })
+
+  const [notice] = toRoomTranscript(
+    viewOf(
+      entry(1, NOTICE_KIND, { familiar: 3, actions: [], at: 1000 }),
+      ran(2, 0, 'failed'),
+      ran(3, 0, 'done'),
+      ran(4, 0, 'failed'),
+      ran(5, 1, 'failed'),
+    ),
+  ).items
+
+  expect(notice).toMatchObject({
+    type: 'notice',
+    entry: 1,
+    runs: { 0: { outcome: 'done' }, 1: { outcome: 'failed' } },
+  })
 })

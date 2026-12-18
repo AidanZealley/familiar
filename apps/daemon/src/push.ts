@@ -1,4 +1,4 @@
-import type { Notification } from '@familiar-ai/core'
+import type { Notification, NotificationContext } from '@familiar-ai/core'
 import type { PushHost, PushSubscriptionJson } from '@familiar-ai/core/http'
 import webpush from 'web-push'
 import { jsonFile } from '@familiar-ai/core/node'
@@ -30,6 +30,28 @@ type Stored = PushSubscriptionJson & { subscriber: string }
 
 /** Push services answer these for a subscription that no longer exists. */
 const GONE = [404, 410]
+
+/**
+ * How the daemon delivers a monitor's notification, by its proactivity:
+ * each replaces the monitor's last one in the tray (`tag`) and still
+ * alerts (`renotify`), so a follow-up's repeat or a no-data notice never
+ * stacks; follow-up goes at high urgency and stays until dismissed. Other
+ * notifications go as they are.
+ */
+export function deliveryOf(context: NotificationContext | undefined) {
+  if (!context || !('monitorId' in context)) {
+    return { urgency: 'normal' as const, show: {} }
+  }
+  const followUp = context.proactivity === 'follow-up'
+  return {
+    urgency: followUp ? ('high' as const) : ('normal' as const),
+    show: {
+      tag: `monitor:${context.monitorId}`,
+      renotify: true,
+      ...(followUp && { requireInteraction: true }),
+    },
+  }
+}
 
 /**
  * Web Push for Familiar's notifications: the routes' host, and `notify`,
@@ -73,8 +95,13 @@ export function openPush(options: PushOptions) {
     },
   }
 
-  const notify = async (notification: Notification) => {
-    const payload = JSON.stringify(notification)
+  const notify = async (
+    notification: Notification,
+    context?: NotificationContext,
+  ) => {
+    const { urgency, show } = deliveryOf(context)
+    // What the service worker shows: the notification, and how.
+    const payload = JSON.stringify({ ...notification, ...show })
     const gone: string[] = []
     const failures: unknown[] = []
     await Promise.all(
@@ -86,6 +113,7 @@ export function openPush(options: PushOptions) {
             privateKey: vapid.privateKey,
           },
           timeout: options.timeout ?? PUSH_TIMEOUT_MS,
+          urgency,
         }).catch((error: unknown) => {
           if (
             error instanceof webpush.WebPushError &&

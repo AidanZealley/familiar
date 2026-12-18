@@ -9,6 +9,7 @@ import { streamEvents } from '../http/events.ts'
 import { found } from '../http/found.ts'
 import { memoryRoutes } from '../memory/http.ts'
 import { scheduleRoutes } from '../schedules/http.ts'
+import { monitorRoutes, webhookUseRoutes } from '../monitors/http.ts'
 import { QuestionError, QuestionGone, type Answer } from '../questions/index.ts'
 import type { FamiliarId } from './familiars.ts'
 import type { Workspace, WorkspaceFamiliar } from './index.ts'
@@ -406,6 +407,11 @@ export function familiarRoutes(workspace: Workspace) {
         '/:familiar/schedules',
         scheduleRoutes((c) => familiarOf(c).schedules),
       )
+      .route(
+        '/:familiar/monitors',
+        monitorRoutes((c) => familiarOf(c).monitors),
+      )
+      .route('/:familiar/webhooks', webhookUseRoutes(workspace.monitors, idOf))
       .route('/:familiar/model', modelRoutes(familiarOf))
       .get('/:familiar/events', (c) => {
         // Found only once the stream is allowed, and before it starts: the
@@ -428,6 +434,11 @@ export function familiarRoutes(workspace: Workspace) {
               operation: 'events.schedules',
               open: (stream) =>
                 stream.document('schedules', () => familiar.schedules.watch()),
+            },
+            {
+              operation: 'events.monitors',
+              open: (stream) =>
+                stream.document('monitors', () => familiar.monitors.watch()),
             },
           ],
           { familiar: idOf(c) },

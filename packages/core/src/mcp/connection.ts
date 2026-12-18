@@ -35,6 +35,11 @@ import {
   type McpStatus,
 } from './servers.ts'
 import { declarationTokens, defineTool } from '../tools.ts'
+import {
+  openPeriod,
+  type Period,
+  type ServerResources,
+} from './subscriptions.ts'
 import { toolResult } from './tool-result.ts'
 
 /** One call of a server tool, by a model or a person's run. */
@@ -73,6 +78,10 @@ export const mcpServerOf = (extension: string) =>
 /** What the model calls a server's tool. */
 export const mcpToolName = (server: string, tool: string) =>
   `mcp__${server}__${tool}`
+
+/** The server an MCP tool's name says it's from, or undefined for another tool. */
+export const mcpServerOfTool = (name: string) =>
+  /^mcp__([a-z][a-z0-9-]*)__/.exec(name)?.[1]
 
 /** The owner's choices for a server, from the documents that keep them. */
 export type McpChoices = {
@@ -184,6 +193,8 @@ export function openConnection(
     stdio?: McpStdioFactory
     /** Where a server's questions for the person go; without it, it can't ask. */
     questions?: Pick<QuestionsApi, 'ask'>
+    /** What's wanted of this server's resources: the connection subscribes to it. */
+    resources: ServerResources
     /** The server forgot its session; the owner of connections replaces this one. */
     expired(): void
   },
@@ -200,10 +211,42 @@ export function openConnection(
   let instructions: string | undefined
   // The turned-on tools' weight, as last installed.
   let weight = 0
+  // The connected period resource subscriptions live in. Written only by
+  // `reconcile`: it starts as the status becomes connected and ends as it
+  // becomes anything else.
+  let period: Period | undefined
+  /**
+   * Brings resource subscriptions in step with the status and what's
+   * wanted: while connected, the period's lifetimes; otherwise every
+   * wanted URI is unknown, with the status's reason (again, for one wanted
+   * since, which is harmless). On every status change and every change to
+   * what's wanted.
+   */
+  const reconcile = () => {
+    if (signal.aborted) {
+      return
+    }
+    if (status.type === 'connected') {
+      period ??= openPeriod(client, options.resources)
+      period.reconcile()
+      return
+    }
+    period?.end()
+    period = undefined
+    // Still connecting: unknown, with nothing to say yet.
+    if (status.type === 'connecting') {
+      return
+    }
+    const message = describeStatus(server.name, status)
+    for (const uri of options.resources.wanted()) {
+      options.resources.deliver(uri, { outcome: 'failed', message })
+    }
+  }
   const update = (next: McpStatus, listed = tools) => {
     if (!signal.aborted) {
       status = next
       tools = listed
+      reconcile()
     }
   }
   const failed = (error: unknown) =>
@@ -243,6 +286,11 @@ export function openConnection(
         },
       },
     },
+  )
+
+  client.setNotificationHandler(
+    'notifications/resources/updated',
+    ({ params: { uri } }) => period?.changed(uri),
   )
 
   // Calls in progress, newest last. MCP doesn't say which call a server's
@@ -450,11 +498,24 @@ export function openConnection(
         })),
         ...(choices.mode && { mode: choices.mode }),
         effectiveMode: effectiveModeOf(choices.mode, weight),
+        pushesUpdates: period?.subscribable() ?? false,
         weight,
       })
     },
     /** Calls a tool once, as a model's call does, outside any task. */
     call: invoke,
+    /** What's wanted of its resources changed: subscribe to match, once connected. */
+    resubscribe: reconcile,
+    /**
+     * Reads a resource once: failed while not connected, as any read that
+     * may work later; `unavailable` when connected but it can't be
+     * subscribed to.
+     */
+    readResource: async (uri: string) =>
+      period
+        ? period.read(uri)
+        : { outcome: 'failed' as const, message: 'Not connected.' },
+    listResources: async () => (period ? period.list() : []),
     /** The owner changed this server's mode or tool settings. */
     configure: (next: McpChoices) => {
       choices = next
@@ -463,6 +524,8 @@ export function openConnection(
       }
     },
     close: async () => {
+      // Its values are unknown before the next connection reads them.
+      update({ type: 'disconnected' })
       closing.abort()
       registry.uninstall({ name: extensionName })
       await ready
@@ -477,6 +540,18 @@ export function openConnection(
       status = { type: 'disconnected' }
       tools = []
     },
+  }
+}
+
+/** Why a server's resources are unknown, in a status that isn't connected. */
+function describeStatus(server: string, status: McpStatus) {
+  switch (status.type) {
+    case 'failed':
+      return `${server} failed: ${status.error}`
+    case 'needs-auth':
+      return `${server} needs signing in.`
+    default:
+      return `${server} is ${status.type}.`
   }
 }
 

@@ -1,6 +1,6 @@
 // Scripted model, in-memory storage and a pretend login, so nothing here
 // reads the installation's config or data.
-import { MemoryStorage } from '@earendil-works/pi-durable'
+import { MemoryStorage, type Storage } from '@earendil-works/pi-durable'
 import {
   definePlugin,
   memorySecrets,
@@ -31,16 +31,28 @@ const demoPlugin = definePlugin({
   tools: [fillContext, seedMemory, checkDemoKey, demoForecast],
 })
 
+export type DemoOptions = {
+  notify?: Notify
+  /** Joining the demo's own, such as ones that reach this machine. */
+  plugins?: FamiliarPlugin[]
+  files?: FileStore
+  /** Where the workspace is kept; in memory by default. */
+  storage?: Storage
+  /** Whether each room's `live` message is sent; see `seedHousehold`. */
+  live?: boolean
+}
+
 /**
  * The demo's workspace: Rowan's household, a few days in. The clock starts
  * back when its story does, and catches up to real time as the seed plays it.
- * `plugins` join the demo's own, such as ones that reach this machine.
  */
-export async function openDemo(
-  notify?: Notify,
-  plugins: FamiliarPlugin[] = [],
-  files?: FileStore,
-) {
+export async function openDemo({
+  notify,
+  plugins = [],
+  files,
+  storage = new MemoryStorage(),
+  live,
+}: DemoOptions = {}) {
   const story = household(Date.now())
   const clock = demoClock(startOf(story))
   const models = createDemoModels(scriptOf(story), clock)
@@ -51,7 +63,7 @@ export async function openDemo(
   })
   const { workspace, familiar } = await openDaemonWorkspace(
     {
-      storage: new MemoryStorage(),
+      storage,
       models,
       chatModel: demoModelChoices[0].model,
       modelChoices: demoModelChoices,
@@ -72,6 +84,6 @@ export async function openDemo(
     },
     story.familiars[0].name,
   )
-  await seedHousehold(workspace, familiar, story, clock)
+  await seedHousehold(workspace, familiar, story, clock, { live })
   return workspace
 }

@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "node --watch src/demo/main.ts",
     "dev:live": "node --watch src/cli.ts serve",
+    "sandbox": "node --watch src/sandbox/main.ts",
+    "sandbox:reset": "node src/sandbox/reset.ts",
     "start": "node src/cli.ts serve",
     "sign-in": "node src/cli.ts sign-in",
     "eval:recall": "node src/memory-eval/recall-main.ts",
@@ -12,6 +14,12 @@
     "eval:longmem": "node src/memory-eval/longmem-main.ts",
     "eval:longmem-retrieval": "node src/memory-eval/longmem-retrieval-main.ts",
     "eval:memory-scenarios": "node src/memory-eval/scenarios-main.ts",
+    "eval:monitors": "node src/monitors-eval/monitors-main.ts",
+    "eval:triage": "node src/monitors-eval/triage-main.ts",
+    "eval:suggest": "node src/monitors-eval/suggest-main.ts",
+    "eval:events": "node src/monitors-eval/events-main.ts",
+    "eval:setup": "node src/monitors-eval/setup-main.ts",
+    "eval:automatic": "node src/monitors-eval/automatic-main.ts",
     "typecheck": "tsc",
     "bundle": "pnpm --filter @familiar-ai/web build && node scripts/bundle.ts",
     "test:release": "node scripts/verify-release.ts"

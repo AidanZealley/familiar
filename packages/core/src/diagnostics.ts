@@ -50,3 +50,18 @@ export {
   withoutRecall,
 } from './memory/recall.ts'
 export { replyTo } from './rooms/reply.ts'
+export {
+  judgementPrompt,
+  TRIAGE_TIMEOUT_MS,
+  triageOf,
+  triageQuestion,
+} from './monitors/proactive.ts'
+export {
+  candidateOf,
+  messageLine,
+  QUIET_MS,
+  SETUP_EXTENSION,
+  SUGGEST_TASK,
+  suggestionContext,
+  watchingText,
+} from './monitors/setup.ts'

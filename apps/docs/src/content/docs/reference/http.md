@@ -117,6 +117,37 @@ Asked with `{ familiar }`, under `/familiars/:familiar`.
 
 Each answers 404 for no such subject, note or schedule. A month is `YYYY-MM`. A paused schedule keeps its `next` time; a one-off that falls due meanwhile runs, late, once resumed.
 
+## Monitors and webhooks
+
+| Route                               | Operation                 | Body              | Answers             |
+| ----------------------------------- | ------------------------- | ----------------- | ------------------- |
+| `GET …/monitors`                    | `monitors.list`           |                   | 200 `MonitorView[]` |
+| `DELETE …/monitors/:id`             | `monitors.remove`         |                   | 204                 |
+| `POST …/monitors/:id/see-less`      | `monitors.seeLess`        |                   | 200 `SeeLess`       |
+| `PUT …/monitors/:id/proactivity`    | `monitors.setProactivity` | `{ proactivity }` | 204                 |
+| `PUT …/webhooks/:id`                | `webhooks.use`            | `{ on }`          | 204                 |
+| `GET /monitors/webhooks`            | `webhooks.list`           |                   | 200 `WebhookView[]` |
+| `POST /monitors/webhooks`           | `webhooks.add`            | `{ name }`        | 200 `Webhook`       |
+| `GET /monitors/webhooks/:id/values` | `webhooks.values`         |                   | 200 `LatestValue[]` |
+| `DELETE /monitors/webhooks/:id`     | `webhooks.remove`         |                   | 204                 |
+
+Routes written with … are under `/familiars/:familiar`, asked with `{ familiar }`. Switching a webhook off for a Familiar, or removing it, ends the monitors that read it.
+
+See less steps a monitor's proactivity down one level and answers the level it was, for undo; at `quiet` it changes nothing and answers `{ outcome: 'ask' }`.
+
+### Sending to a webhook
+
+`createWebhookApi(workspace)` takes the messages. A webhook's `token` is its only check, so mount it outside `createHttpApi`. The daemon mounts it at `/api/webhooks`.
+
+| Route          | Meaning                                                                   |
+| -------------- | ------------------------------------------------------------------------- |
+| `POST /:token` | Something happened: becomes the latest value, and can fire events         |
+| `PUT /:token`  | This is the value now: becomes the latest value, and never fires an event |
+
+- The body is JSON up to 64 KiB, or a CloudEvent (`application/cloudevents+json`), of which `data` is the value.
+- A CloudEvent's `subject` says which thing it's about, and each subject has its own latest value.
+- It answers 204 once stored and evaluated, 400 for a body it can't read, 404 for no such webhook, and 422 for a new subject past the 500 a webhook keeps.
+
 ## The person asking
 
 | Route       | Operation   | Body       | Answers            |
@@ -174,7 +205,7 @@ Every route answers 404 when the host passes no `push`. Familiar validates the s
 - Secret values must be visible ASCII. No route returns one.
 - Tool settings are `{ enabled, askBeforeRunning }`; send either.
 - `POST /mcp` answers 400 for a malformed server and 404 for a name already taken. Any other server is saved; one that can't connect shows as `failed` in `GET /connections`.
-- `mode` is `eager` (tools offered on every request), `code` (called from code mode scripts) or `null`, which chooses code mode above `AUTO_CODE_TOKENS` (3,000) of tool declarations. `GET /connections` shows each server's `mode`, `effectiveMode` and `weight`.
+- `mode` is `eager` (tools offered on every request), `code` (called from code mode scripts) or `null`, which chooses code mode above `AUTO_CODE_TOKENS` (3,000) of tool declarations. `GET /connections` shows each server's `mode`, `effectiveMode` and `weight`, and in `pushesUpdates` whether monitors can watch its resources.
 
 ```ts
 type McpServer = {
@@ -195,7 +226,7 @@ A plugin's own routes are under `/plugins/<name>/familiars/:familiar`, asked as 
 Three server-sent event streams. Each source is its own `allow` operation:
 
 - `GET /events`: `events.familiars`, `events.rooms`, `events.me` and `events.account`, each sending the document of that name (`account` as its own event).
-- `GET /familiars/:familiar/events`: `events.model`, `events.memory` and `events.schedules`.
+- `GET /familiars/:familiar/events`: `events.model`, `events.memory`, `events.schedules` and `events.monitors`.
 - `GET /rooms/:room/events`: `events.room`, sending the log's `view` and `ops`, then the `turns` document.
 
 `allow` is asked once per source when a stream connects, so revoking access applies from the next connection. A stream every source refuses answers 403.

@@ -27,6 +27,12 @@ import type {
   Mention,
   NOTE_KIND as CoreNoteKind,
   NoteData,
+  NOTICE_KIND as CoreNoticeKind,
+  NoticeData,
+  REPEATS_KIND as CoreRepeatsKind,
+  RepeatsData,
+  WATCHING_KIND as CoreWatchingKind,
+  WatchingData,
   Question,
   REPLY_KIND as CoreReplyKind,
   ReplyData,
@@ -42,7 +48,10 @@ export const REPLY_KIND: typeof CoreReplyKind = 'familiar.reply'
 const SCHEDULED_KIND: typeof CoreScheduledKind = 'familiar.scheduled'
 export const HANDOFF_KIND: typeof CoreHandoffKind = 'familiar.handoff'
 export const NOTE_KIND: typeof CoreNoteKind = 'familiar.note'
-const TOOL_RUN_KIND: typeof CoreToolRunKind = 'familiar.tool-run'
+export const TOOL_RUN_KIND: typeof CoreToolRunKind = 'familiar.tool-run'
+export const NOTICE_KIND: typeof CoreNoticeKind = 'familiar.notice'
+const REPEATS_KIND: typeof CoreRepeatsKind = 'familiar.repeats'
+const WATCHING_KIND: typeof CoreWatchingKind = 'familiar.watching'
 
 // Pi's code mode tool, typed against it without loading its runtime.
 const CODEMODE_TOOL_NAME: typeof PiCodemodeToolName = 'codemode'
@@ -152,6 +161,19 @@ export type TranscriptItem =
     }
   /** A tool a person ran for a Familiar, with no model. */
   | ({ type: 'tool-run'; id: string } & Omit<ToolRunData, 'requestId'>)
+  /** What a Familiar's monitor tells people, which no one replies to. */
+  | ({
+      type: 'notice'
+      id: string
+      /** Its entry ID, which a run of one of its actions names in `from`. */
+      entry: number
+      /** How its actions' runs came out, by the action's index. */
+      runs: NoticeRuns
+      /** How many times it happened in quick succession, when more than once. */
+      count?: number
+    } & NoticeData)
+  /** That a Familiar set up a monitor nobody asked for. */
+  | ({ type: 'watching'; id: string } & WatchingData)
   /**
    * A schedule's prompt that came due, once a reply follows it: one whose
    * run stayed quiet, or is still under way, isn't shown.
@@ -166,6 +188,14 @@ export type TranscriptItem =
       /** The time it was scheduled for, in ms since the epoch. */
       due: number
     }
+
+/**
+ * A notice's actions that have been run, by index: a run that worked if
+ * there is one, else the newest.
+ */
+export type NoticeRuns = Partial<
+  Record<number, Pick<ToolRunData, 'outcome' | 'message'>>
+>
 
 /** A model request that failed and is tried again `at`, in ms since the epoch. */
 export type Retrying = { at: number; error: string }
@@ -208,6 +238,15 @@ export function toRoomTranscript(
       .filter((entry) => entry.kind === REPLY_KIND)
       .map((entry) => (entry.data as unknown as ReplyData).cause),
   )
+  const runs = noticeRuns(entries)
+  const counts = new Map(
+    entries
+      .filter((entry) => entry.kind === REPEATS_KIND)
+      .map((entry) => {
+        const { occurrence, count } = entry.data as unknown as RepeatsData
+        return [occurrence, count]
+      }),
+  )
   const replying: ReplyingFamiliar[] = []
   for (const turn of Object.values(turns)) {
     if (turn.status !== 'running') {
@@ -236,7 +275,14 @@ export function toRoomTranscript(
       if (row.entry.kind === SCHEDULED_KIND && !answered.has(row.entry.id)) {
         continue
       }
-      items.push(...toItems(row.entry, retryable.has(row.entry.id)))
+      items.push(
+        ...toItems(
+          row.entry,
+          retryable.has(row.entry.id),
+          runs.get(row.entry.id) ?? {},
+          counts,
+        ),
+      )
     } else if (row.kind === 'gap') {
       items.push({
         type: 'gap',
@@ -277,7 +323,32 @@ function retryableIn(entries: readonly EntryRecord[], turns: RoomActivity) {
   )
 }
 
-function toItems(entry: EntryRecord, retryable: boolean): TranscriptItem[] {
+/** Each notice's runs, by its entry ID, from the room's tool-run entries. */
+function noticeRuns(entries: readonly EntryRecord[]) {
+  const notices = new Map<number, NoticeRuns>()
+  for (const entry of entries) {
+    if (entry.kind !== TOOL_RUN_KIND) {
+      continue
+    }
+    const { from, outcome, message } = entry.data as unknown as ToolRunData
+    if (!from) {
+      continue
+    }
+    const runs = notices.get(from.notice) ?? {}
+    notices.set(from.notice, runs)
+    if (runs[from.action]?.outcome !== 'done') {
+      runs[from.action] = { outcome, ...(message && { message }) }
+    }
+  }
+  return notices
+}
+
+function toItems(
+  entry: EntryRecord,
+  retryable: boolean,
+  runs: NoticeRuns,
+  counts: ReadonlyMap<string | undefined, number>,
+): TranscriptItem[] {
   const id = `entry:${entry.id}`
   switch (entry.kind) {
     case MESSAGE_KIND: {
@@ -325,6 +396,24 @@ function toItems(entry: EntryRecord, retryable: boolean): TranscriptItem[] {
     case TOOL_RUN_KIND: {
       const { requestId: _, ...run } = entry.data as unknown as ToolRunData
       return [{ type: 'tool-run', id, ...run }]
+    }
+    case NOTICE_KIND: {
+      const notice = entry.data as unknown as NoticeData
+      const count = counts.get(notice.occurrence)
+      return [
+        {
+          ...notice,
+          type: 'notice',
+          id,
+          entry: entry.id,
+          runs,
+          ...(count && { count }),
+        },
+      ]
+    }
+    case WATCHING_KIND: {
+      const watching = entry.data as unknown as WatchingData
+      return [{ type: 'watching', id, ...watching }]
     }
     case REPLY_KIND: {
       const items = toReplies(id, entry.data as unknown as ReplyData)

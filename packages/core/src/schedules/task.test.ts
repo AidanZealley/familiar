@@ -424,7 +424,7 @@ test('a reminder still notifies once through a restart, a failed run and a busy 
       'Call Mum.',
     ]),
   )
-  expect(f.contexts[1]?.scheduleId).toBe(seven)
+  expect(f.contexts[1]).toMatchObject({ scheduleId: seven })
 
   // 20:00 is cancelled while its delivery waits for the reply: the resumed
   // delivery stops without notifying.

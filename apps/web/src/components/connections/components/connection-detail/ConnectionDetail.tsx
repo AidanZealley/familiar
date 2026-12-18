@@ -1,5 +1,9 @@
 import { useMutation } from '@tanstack/react-query'
-import { KeyIcon, ArrowClockwiseIcon } from '@phosphor-icons/react'
+import {
+  ArrowClockwiseIcon,
+  BroadcastIcon,
+  KeyIcon,
+} from '@phosphor-icons/react'
 import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
 import { StatusDot } from '@/components/status-dot'
@@ -90,6 +94,13 @@ export const ConnectionDetail = ({
           </p>
         )}
       </div>
+
+      {connection.kind === 'mcp' && connection.pushesUpdates && (
+        <p className="flex items-center gap-2 border bg-card px-3 py-2 text-sm">
+          <BroadcastIcon className="size-4 shrink-0" />
+          Provides push updates, so Familiars can watch it with monitors.
+        </p>
+      )}
 
       {connection.secrets.length > 0 && (
         <section className="flex flex-col gap-3">

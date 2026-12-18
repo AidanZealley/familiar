@@ -66,6 +66,11 @@ export type McpConnectionInfo = Omit<PluginConnectionInfo, 'kind'> & {
   mode?: McpMode
   /** The mode in effect: `mode`, or code above `AUTO_CODE_TOKENS`. */
   effectiveMode: McpMode
+  /**
+   * Connected, and lets clients subscribe to its resources, so monitors
+   * can watch them.
+   */
+  pushesUpdates: boolean
   /** Estimated tokens its turned-on tools' declarations cost each request when eager. */
   weight: number
 }

@@ -135,6 +135,14 @@ export function argsProblem(
   }
 }
 
+/** A result's images, as the tool sent them. */
+export const imagesOf = (result: ToolExecutionResult) =>
+  (result.output ?? []).flatMap((block) =>
+    block.type === 'image'
+      ? [{ data: block.data, mimeType: block.mimeType }]
+      : [],
+  )
+
 /** A result's text, its text blocks joined: what a read hands back. */
 export const textOf = (result: ToolExecutionResult) =>
   (result.output ?? [])

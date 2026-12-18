@@ -20,9 +20,13 @@ import {
   type FamiliarsState,
 } from '../workspace/familiars.ts'
 import {
+  NOTICE_KIND,
+  WATCHING_KIND,
   REPLY_KIND,
   replyText,
   TOOL_RUN_KIND,
+  type NoticeData,
+  type WatchingData,
   type ToolRunData,
   type HandoffData,
   type NoteData,
@@ -83,6 +87,10 @@ function line(
 ) {
   const said = (name: string, text: string) =>
     text ? `[${name}]: ${text.replace(/\n/g, '\n  ')}` : undefined
+  const whoseMonitor = (familiar: FamiliarId) =>
+    familiar === own
+      ? 'Your'
+      : `${familiars[familiar]?.name ?? 'A removed assistant'}'s`
   if (entry.kind === MESSAGE_KIND) {
     // Only the turn that answers a message shows its images.
     const data = entry.data as RoomMessageData
@@ -114,9 +122,25 @@ function line(
     const result =
       run.outcome === 'done' ? 'done' : `failed: ${run.message ?? ''}`
     return said(
-      `${run.author.name} ran ${whose} tool`,
+      `${run.author.name} ran ${whose} tool${run.from ? ' from a notice' : ''}`,
       `${run.tool} ${JSON.stringify(run.args)} → ${result}`,
     )
+  }
+  if (entry.kind === NOTICE_KIND) {
+    // A monitor's notice, posted as written, with no turn.
+    const notice = entry.data as unknown as NoticeData
+    const whose = whoseMonitor(notice.familiar)
+    if (notice.silent !== undefined) {
+      return said(
+        `${whose} monitor has no data`,
+        `${notice.title}: nothing has been heard since ${new Date(notice.silent).toISOString()}`,
+      )
+    }
+    return said(`${whose} notice`, `${notice.title}: ${notice.text}`)
+  }
+  if (entry.kind === WATCHING_KIND) {
+    const { familiar, about } = entry.data as unknown as WatchingData
+    return said(`${whoseMonitor(familiar)} new monitor`, about)
   }
   return undefined
 }

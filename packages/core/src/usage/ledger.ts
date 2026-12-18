@@ -5,6 +5,7 @@ import type {
 } from '@earendil-works/pi-ai'
 import {
   AssistantEntry,
+  ResetEntry,
   type ConversationId,
   type Cursor,
   type EntryId,
@@ -19,7 +20,7 @@ import {
   type InRoom,
 } from '../conversation/message.ts'
 import type { RoomId } from '../rooms/rooms.ts'
-import { DecisionEntry } from '../workspace/decisions.ts'
+import { DecisionEntry, ProactiveEntry } from '../workspace/decisions.ts'
 import type { FamiliarId, FamiliarsState } from '../workspace/familiars.ts'
 
 /**
@@ -35,8 +36,11 @@ import type { FamiliarId, FamiliarsState } from '../workspace/familiars.ts'
  * them the largest conversations.
  */
 
-/** What a call was for: a chat, memory's filing and tidying, or a decision. */
-export type RequestKind = 'chat' | 'memory' | 'decision'
+/**
+ * What a call was for: a chat, memory's filing and tidying, a decision, or
+ * a proactive call (a monitor's triage or judgement turn).
+ */
+export type RequestKind = 'chat' | 'memory' | 'decision' | 'proactive'
 
 /** A call's tokens and their cost at the model catalogue's price. */
 export type Tokens = {
@@ -65,24 +69,38 @@ export type UsageRequest = Tokens & {
    */
   room?: RoomId
   cause?: EntryId
+  /**
+   * The reset that began the call this request is part of, for a call that
+   * makes several (an automatic monitor's set-up): the cap counts calls.
+   */
+  call?: EntryId
+  /**
+   * Recorded by core itself (a decision, a triage or judgement turn), so
+   * Pi's totals don't count it. A set-up step's requests are Pi's: they
+   * run in the `watching` conversation, though their kind is proactive.
+   */
+  recorded?: true
 }
 
 /** A Familiar conversation whose calls are read. */
 export type Source = {
   conversation: ConversationId
   familiar: FamiliarId
-  /** Its chat, whose calls are `chat`; else its upkeep. */
-  chat: boolean
+  /** What its calls are: its chat, its upkeep (memory), or its set-up (proactive). */
+  kind: 'chat' | 'memory' | 'proactive'
 }
 
-/** Every current Familiar's chat and upkeep: never a room log. */
+/** Every current Familiar's chat, upkeep and set-up: never a room log. */
 export const sourcesOf = (registry: Readonly<FamiliarsState> | undefined) =>
   Object.entries(registry?.familiars ?? {}).flatMap(
-    ([id, { upkeep }]): Source[] => {
+    ([id, { upkeep, watching }]): Source[] => {
       const familiar = Number(id) as FamiliarId
       return [
-        { conversation: familiar, familiar, chat: true },
-        { conversation: upkeep, familiar, chat: false },
+        { conversation: familiar, familiar, kind: 'chat' },
+        { conversation: upkeep, familiar, kind: 'memory' },
+        ...(watching === undefined
+          ? []
+          : [{ conversation: watching, familiar, kind: 'proactive' as const }]),
       ]
     },
   )
@@ -94,6 +112,8 @@ export type Projection = {
   readonly requests: readonly UsageRequest[]
   /** Where the newest input to a chat came from, for the calls answering it. */
   readonly input: Pick<UsageRequest, 'room' | 'cause'>
+  /** The newest reset of a set-up conversation: the call its requests belong to. */
+  readonly call?: EntryId
 }
 
 export const EMPTY: Projection = { upTo: undefined, requests: [], input: {} }
@@ -126,8 +146,12 @@ export function fold(
   }
   const requests = [...projection.requests]
   let input = projection.input
+  let call = projection.call
+  const chat = source.kind === 'chat'
   for (const entry of entries) {
-    if (INPUTS.has(entry.kind)) {
+    if (ResetEntry.is(entry)) {
+      call = entry.id
+    } else if (INPUTS.has(entry.kind)) {
       const { room, entry: cause } = (entry.data ?? {}) as InRoom
       input = {
         ...(room !== undefined && { room }),
@@ -139,27 +163,34 @@ export function fold(
         entry: entry.id,
         at: message.timestamp,
         familiar: source.familiar,
-        kind: source.chat ? 'chat' : 'memory',
+        kind: source.kind,
         provider: message.provider,
         model: message.model,
         ...(message.thinkingLevel && { thinkingLevel: message.thinkingLevel }),
         ...tokensOf(message.usage),
-        ...(source.chat && input),
+        ...(chat && input),
+        ...(source.kind === 'proactive' && call !== undefined && { call }),
       })
-    } else if (DecisionEntry.is(entry)) {
+    } else if (DecisionEntry.is(entry) || ProactiveEntry.is(entry)) {
       const { provider, model, at, usage } = entry.data
       requests.push({
         entry: entry.id,
         at,
         familiar: source.familiar,
-        kind: 'decision',
+        kind: DecisionEntry.is(entry) ? 'decision' : 'proactive',
         provider,
         model,
         ...tokensOf(usage),
+        recorded: true,
       })
     }
   }
-  return { upTo: entries.at(-1)!.id, requests, input }
+  return {
+    upTo: entries.at(-1)!.id,
+    requests,
+    input,
+    ...(call !== undefined && { call }),
+  }
 }
 
 /**

@@ -1,6 +1,7 @@
 import type { Context } from '@earendil-works/chord/context'
 import type {
   Harness,
+  Tx,
   JsonObject,
   SessionDocFamilyToken,
 } from '@earendil-works/pi-durable'
@@ -12,6 +13,9 @@ import { RoomCursors } from '../rooms/catch-up.ts'
 import type { TurnInput } from '../rooms/log.ts'
 import { leaveRooms } from '../rooms/rooms.ts'
 import { TURN_TASK } from '../rooms/turn.ts'
+import { Monitors } from '../monitors/monitors.ts'
+import { Acted, Suggestions } from '../monitors/setup.ts'
+import { revokeFamiliar, Webhooks } from '../monitors/webhooks.ts'
 import { Schedules } from '../schedules/schedules.ts'
 import { familiarRecord, Familiars, type FamiliarId } from './familiars.ts'
 
@@ -25,32 +29,40 @@ const FAMILIAR_DOCS: SessionDocFamilyToken<JsonObject, null>[] = [
   Memory,
   Filing,
   Schedules,
+  Monitors,
+  Acted,
+  Suggestions,
   ThinkingLevels,
   RoomCursors,
 ]
 
 /**
  * Removes a Familiar, then stops its work. One commit takes it out of the
- * registry and every named room, retires its documents and lists its saved
+ * registry, every named room and every webhook source's grants, retires
+ * its documents and lists its saved
  * logins for `deleteRemovedSecrets`, so nothing new can start for it: rooms
  * route nothing to it, its DMs refuse new messages, and `familiarOf` finds
  * no owner for its conversations, which stay in storage with the rooms'
  * history. Then Pi's aborts stop what it was doing:
  * its turns in every room, its chat's run and queue, its schedules and
- * memory upkeep (its chat's background tasks), and upkeep's run. Throws for
+ * memory upkeep and monitor suggestions (its chat's background tasks),
+ * and the runs of upkeep and of its `watching` conversation. Throws for
  * a Familiar that doesn't exist.
  */
 export async function removeFamiliar(
   harness: Harness,
   familiar: FamiliarId,
   context: Context,
+  /** Runs the removing commit: monitors' `change`, as it changes what they watch. */
+  commit: <T>(run: (tx: Tx) => Promise<T>) => Promise<T>,
 ) {
-  const upkeep = await harness.commit(async (tx) => {
-    const { upkeep } = await familiarRecord(tx, familiar)
+  const { upkeep, watching } = await commit(async (tx) => {
+    const { upkeep, watching } = await familiarRecord(tx, familiar)
     const registry = await tx.doc(Familiars)
     delete registry.familiars[familiar]
     registry.secretsToDelete = [...(registry.secretsToDelete ?? []), familiar]
     await leaveRooms(tx, familiar)
+    revokeFamiliar(await tx.doc(Webhooks), familiar)
     const memory = await tx.doc(Memory, String(familiar), null)
     for (const subject of memory.subjects) {
       await tx.retireDoc(Pages, keyOf(familiar, subject.id))
@@ -61,8 +73,8 @@ export async function removeFamiliar(
     for (const family of FAMILIAR_DOCS) {
       await tx.retireDoc(family, String(familiar))
     }
-    return upkeep
-  }, context)
+    return { upkeep, watching }
+  })
 
   // Turns first: one being delivered could otherwise queue an input in the
   // chat after its abort. Each files what it said before it was stopped.
@@ -77,7 +89,7 @@ export async function removeFamiliar(
   await Promise.all(turns.map((task) => harness.abortTask(task.id, context)))
   await Promise.all(turns.map((task) => harness.waitForTask(task.id, context)))
 
-  for (const conversation of [familiar, upkeep]) {
+  for (const conversation of [familiar, upkeep, watching]) {
     await (
       await harness.conversation(conversation, context)
     )?.abort(context, {

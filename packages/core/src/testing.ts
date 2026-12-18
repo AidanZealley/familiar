@@ -1,3 +1,4 @@
+import type { JsonValue } from '@earendil-works/chord/json'
 import type { TranscriptContext } from '@earendil-works/pi-ai'
 import { createModels } from '@earendil-works/pi-ai/models'
 import {
@@ -14,8 +15,10 @@ import {
   type WorkspaceOptions,
 } from './index.ts'
 import { withoutRecall } from './memory/recall.ts'
+import type { WebhookMessage } from './monitors/index.ts'
 import { replyTo } from './rooms/reply.ts'
 import { parseMinute } from './time.ts'
+import type { FamiliarId } from './workspace/familiars.ts'
 
 /** Test helpers; not part of Familiar. */
 
@@ -234,4 +237,23 @@ export const offeredTools = (context: TranscriptContext) => {
     }
   }
   return [...tools]
+}
+
+/**
+ * A webhook named Home, switched on for `familiars`, and `send` to send it
+ * messages: that something happened, unless `message` says otherwise.
+ */
+export async function homeWebhook(host: TestHost, ...familiars: FamiliarId[]) {
+  const { webhooks } = host.workspace().monitors
+  const webhook = await webhooks.add({ name: 'Home' })
+  for (const familiar of familiars) {
+    await webhooks.use(webhook.id, familiar, true)
+  }
+  return {
+    ...webhook,
+    send: (value: JsonValue, message: Partial<WebhookMessage> = {}) =>
+      host
+        .workspace()
+        .monitors.receive(webhook.token, { kind: 'event', value, ...message }),
+  }
 }
