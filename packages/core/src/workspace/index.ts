@@ -49,7 +49,7 @@ import {
 } from './harness.ts'
 import { createUsage, type UsageApi } from '../usage/index.ts'
 import { createMcp } from '../mcp/manager.ts'
-import { McpServers, runsLocally } from '../mcp/servers.ts'
+import { McpServers } from '../mcp/servers.ts'
 import type { McpApi, McpStdioFactory } from '../mcp/servers.ts'
 import { createMemory, type MemoryApi } from '../memory/index.ts'
 import type { Notify } from '../notify.ts'
@@ -609,11 +609,10 @@ export async function openWorkspace(
       triage: proactive.notice,
       memoryOf: settings.memoryOf,
       models: options.models,
-      connections: connectionsOf,
       admit: proactive.admit,
       timeZone: options.timeZone,
       images,
-      post: rooms.postNotice,
+      post: rooms.postMonitor,
       notify: options.notify,
       // A host that can be evicted can't keep an evaluator running.
       live: !options.onWake,
@@ -621,12 +620,6 @@ export async function openWorkspace(
       // connection, or a Familiar's use of one, also commits through.
       uses: async (tx, familiar, connection) =>
         (await connectionsOf(tx, familiar)).includes(connection),
-      local: async (tx, connection) => {
-        const server = (await tx.doc(McpServers)).servers.find(
-          ({ name }) => name === connection,
-        )
-        return !!server && runsLocally(server)
-      },
       // Through the connections, which exist further down, once monitors run.
       resources: {
         subscribe: (resource, listener) =>
@@ -703,7 +696,7 @@ export async function openWorkspace(
       stdio: options.mcpStdio,
       secrets: options.secrets,
       questions,
-      // Losing a connection removes the monitors that read its tools.
+      // Losing a connection removes the monitors that read through it.
       commitRemoval: (name, remove) =>
         monitors.change(async (tx) => {
           const everyone = Object.keys((await tx.doc(Familiars)).familiars)

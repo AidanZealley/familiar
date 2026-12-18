@@ -35,7 +35,6 @@ export type MonitorToolsApi = {
   create(
     familiar: FamiliarId,
     monitor: NewMonitor,
-    announce: string,
     by: 'chat' | 'asked',
   ): Promise<{ monitor: Monitor; dryRun: DryRun }>
   list(familiar: FamiliarId): Promise<MonitorView[]>
@@ -118,8 +117,6 @@ const object = schema.unsafe<JsonObject>({ type: 'object' })
 
 const signal = schema.obj({
   source: schema.opt(schema.str({ description: 'Webhook source ID' })),
-  tool: schema.opt(schema.str({ description: 'Or a read-only tool' })),
-  args: schema.opt(object),
   resource: schema.opt(
     schema.str({ description: 'Or a resource URI, with its connection' }),
   ),
@@ -133,19 +130,15 @@ const condition = schema.unsafe<Condition>({ type: 'object' })
 export const MONITORS_NAMESPACE = {
   name: 'monitors',
   description:
-    'Post a notice here when a condition over live values holds: tools.monitors__watch (describeTool() first), tools.monitors__list, tools.monitors__context (current values), tools.monitors__see_less, tools.monitors__stop.',
+    'Post a notice here when a value that a webhook or resource sends you meets a condition. Only those can be watched: if neither tells what they ask about, make no monitor, say nothing tells you about it yet, and offer a webhook its app could call or a scheduled check. tools.monitors__watch (describeTool() first), tools.monitors__list, tools.monitors__context (current values), tools.monitors__see_less, tools.monitors__stop.',
 }
 
-/** monitors__watch's description, for every caller that offers it. */
-export const WATCH_DESCRIPTION = `Tell the person when something happens (a tank full, a print failing): when the condition holds, your notice is posted here. Values come from a webhook source or a resource (both in monitors__list; a resource's changes arrive as they happen, so prefer one), or a read-only tool, polled each minute; check what they return first, and read one thing by its ID: a path can't pick a place in a list. Conditions: {all:[…]}, {any:[…]}, {not:…}, or {signal, is|above|below: value} or {signal, changed: true}, signal being a name in signals. announce is posted as a card now: don't repeat it. One Familiar watches a signal per person: if another does, tell them.`
+const WATCH_DESCRIPTION = `Tell the person when something happens (a tank full, a print failing): when the condition holds, your notice is posted here. Values come from a webhook source or a resource, both in monitors__list; a path their value doesn't have is refused with what it has, and one can't pick a place in a list. Conditions: {all:[…]}, {any:[…]}, {not:…}, or {signal, is|above|below: value} or {signal, changed: true}, signal being a name in signals. Nothing is posted until it fires, so say in your reply that you'll let them know. One Familiar watches a signal per person: if another does, tell them.`
 
 /** A watch's fields, for every caller that offers one. */
 const watchFields = {
   title: schema.str({ description: 'A few words: Dehumidifier tank' }),
   text: schema.str({ description: 'The notice, short, for when it fires' }),
-  announce: schema.str({
-    description: "One line now: I'll keep an eye on the tank.",
-  }),
   signals: schema.map(signal, { description: 'By lower-case name' }),
   when: condition,
   for_seconds: schema.opt(
@@ -216,42 +209,30 @@ export type WatchArgs = schema.Static<typeof chatWatchParameters>
 export async function watchFor(
   create: (
     monitor: NewMonitor,
-    announce: string,
   ) => Promise<{ monitor: Monitor; dryRun: DryRun }>,
   args: WatchArgs,
   room: RoomId,
   creator: Author,
 ) {
-  const {
-    announce,
-    for_seconds,
-    signals,
-    once,
-    until,
-    asked: _,
-    ...rest
-  } = args
+  const { for_seconds, signals, once, until, asked: _, ...rest } = args
   const ends = once ? 'first' : until ? Date.parse(until) : undefined
   const { monitor, dryRun } = await refusedAs(() =>
-    create(
-      {
-        ...rest,
-        signals: signals as Record<string, SignalRef>,
-        ...(for_seconds !== undefined && {
-          for: Math.round(for_seconds * 1000),
-        }),
-        ...(ends !== undefined && { ends: Number.isNaN(ends) ? -1 : ends }),
-        notice: { title: args.title, text: args.text },
-        room,
-        people: [creator.id],
-        creator,
-      } as NewMonitor,
-      announce,
-    ),
+    create({
+      ...rest,
+      signals: signals as Record<string, SignalRef>,
+      ...(for_seconds !== undefined && {
+        for: Math.round(for_seconds * 1000),
+      }),
+      ...(ends !== undefined && { ends: Number.isNaN(ends) ? -1 : ends }),
+      notice: { title: args.title, text: args.text },
+      room,
+      people: [creator.id],
+      creator,
+    } as NewMonitor),
   )
   const holds =
     dryRun.when === null ? 'unknown yet' : dryRun.when ? 'yes' : 'no'
-  return `Watching as ${monitor.id}. Values now: ${JSON.stringify(dryRun.values)}. Does when hold now: ${holds}. A null value is null or not available yet (no value from its source, its connection down, or a failed read): if the source is wrong, stop it (monitors__stop).`
+  return `Watching as ${monitor.id}. Values now: ${JSON.stringify(dryRun.values)}. Does when hold now: ${holds}. A null value is null or not available yet (no message from its source, its connection down, or a failed read): if the source is wrong, stop it (monitors__stop).`
 }
 
 /**
@@ -264,7 +245,7 @@ export function monitorTools(api: MonitorToolsApi) {
     callers: ['tools'],
     description: WATCH_DESCRIPTION,
     parameters: chatWatchParameters,
-    // It posts its announcement as it creates, so a rerun could do both twice.
+    // A rerun would make a second one.
     replay: 'unsafe',
     execute: async (args, tool, context) => {
       const services = familiar(context)
@@ -281,13 +262,8 @@ export function monitorTools(api: MonitorToolsApi) {
       }
       return text(
         await watchFor(
-          (monitor, announce) =>
-            api.create(
-              owner,
-              monitor,
-              announce,
-              args.asked === true ? 'asked' : 'chat',
-            ),
+          (monitor) =>
+            api.create(owner, monitor, args.asked === true ? 'asked' : 'chat'),
           args,
           room as RoomId,
           creator,

@@ -22,9 +22,9 @@ export const HOME_PAGE = `<!doctype html>
 </head>
 <body>
 <h1>Sandbox home</h1>
-<label><input type="checkbox" id="online"> Online (off: every poll fails)</label>
+<label><input type="checkbox" id="online"> Online (off: its tools fail and it sends no changes)</label>
 <p id="status"></p>
-<h2>Webhook sources</h2>
+<h2>Other webhook sources</h2>
 <div id="sources"></div>
 <h2>Entities</h2>
 <input type="search" id="filter" placeholder="Filter by ID, area or state">
@@ -89,7 +89,7 @@ async function load() {
 }
 $('online').onchange = async () => {
   await post('/online', { online: $('online').checked })
-  say($('online').checked ? 'Online.' : 'Offline: polls fail until it is back.')
+  say($('online').checked ? 'Online.' : 'Offline: tools fail and nothing is sent until it is back.')
 }
 $('filter').oninput = showEntities
 load()

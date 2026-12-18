@@ -3,7 +3,7 @@ import {
   fauxAssistantMessage,
   fauxProvider,
 } from '@earendil-works/pi-ai/providers/faux'
-import type { NoticeData } from '@familiar-ai/core'
+import type { WatchingData } from '@familiar-ai/core'
 import { QUIET_MS, replyTo } from '@familiar-ai/core/diagnostics'
 import {
   createMeter,
@@ -12,14 +12,7 @@ import {
   type TokenTotals,
 } from '../memory-eval/model.ts'
 import { settle, within } from '../memory-eval/settle.ts'
-import { TOOLS } from './home.ts'
-import {
-  entityOf,
-  names,
-  openHomeWorkspace,
-  PERSON,
-  toolName,
-} from './replay.ts'
+import { entitiesOf, openHomeWorkspace, PERSON } from './replay.ts'
 
 /**
  * Eval 6, automatic monitors' set-up step alone: a person's message and
@@ -119,7 +112,8 @@ export type SetupResult = {
   passed: boolean
   failure?: string
   entities: string[]
-  announcements: string[]
+  /** What its one line in the room says it keeps an eye on. */
+  said: string[]
   /** The step's requests, each one's tokens. */
   requests: { input: number; cacheRead: number; output: number }[]
   tokens: TokenTotals
@@ -193,29 +187,14 @@ export async function runSetup(
     memoryModel: access.memory.model,
     onReport: ({ error }) => progress(`${each.id}: ${String(error)}`),
   })
-  const { workspace, familiar, dm, clock, home } = opened
+  const { workspace, familiar, dm, clock, watch } = opened
   try {
-    const prior = (entity: string, title: string) =>
-      familiar.monitors.create({
-        room: dm.id,
-        people: [PERSON.id],
-        creator: PERSON,
-        signals: {
-          state: {
-            tool: toolName(TOOLS.state),
-            args: { entity_id: entity },
-            path: 'state',
-          },
-        },
-        when: { signal: 'state', is: 'on' },
-        notice: { title, text: 'It happened.' },
-        proactivity: 'notify',
-      })
+    const title = 'Spare room damp'
     if (each.has) {
-      await prior(each.has, 'Spare room damp')
+      await watch(each.has, 'on', { title })
     }
     if (each.stopped) {
-      const { monitor } = await prior(each.stopped, 'Spare room damp')
+      const monitor = await watch(each.stopped, 'on', { title })
       await familiar.monitors.remove(monitor.id)
     }
     const before = new Set((await familiar.monitors.list()).map(({ id }) => id))
@@ -237,24 +216,10 @@ export async function runSetup(
     const monitors = (await familiar.monitors.list()).filter(
       ({ id }) => !before.has(id),
     )
-    const entities = [
-      ...new Set(
-        monitors.flatMap((monitor) =>
-          names(monitor.when).map((name) => {
-            const ref = monitor.signals[name]!
-            return 'tool' in ref ? entityOf(home, ref) : JSON.stringify(ref)
-          }),
-        ),
-      ),
-    ]
-    const announcements = (await dm.history({ order: 'ascending' }, 200)).items
-      .filter(
-        ({ kind, data }) =>
-          kind === 'familiar.notice' &&
-          (data as NoticeData).occurrence === undefined &&
-          !(data as NoticeData).silent,
-      )
-      .map(({ data }) => (data as NoticeData).text)
+    const entities = entitiesOf(monitors)
+    const said = (await dm.history({ order: 'ascending' }, 200)).items
+      .filter(({ kind }) => kind === 'familiar.watching')
+      .map(({ data }) => (data as WatchingData).about)
     const { requests } = await workspace.usage.requests()
     const step = requests
       .filter(({ kind }) => kind === 'proactive')
@@ -269,19 +234,19 @@ export async function runSetup(
       failure = `made ${monitors.length} monitors, not 1`
     } else if (!entities.every((entity) => each.entities!.includes(entity))) {
       failure = `reads ${entities.join(', ')}, not ${each.entities.join(' or ')}`
-    } else if (announcements.length !== 1) {
-      failure = `${announcements.length} announcements, not 1`
+    } else if (said.length !== 1) {
+      failure = `said so ${said.length} times, not once`
     }
     const tokens = meter.totals()
     progress(
-      `${failure ? 'FAIL' : 'ok  '} ${each.id}: ${failure ?? (entities.join(', ') || 'no monitor')}; ${step.length} requests, ${tokens.input.toLocaleString()} in (${tokens.cacheRead.toLocaleString()} cached), ${tokens.output.toLocaleString()} out${announcements.length ? `; "${announcements.join(' / ')}"` : ''}`,
+      `${failure ? 'FAIL' : 'ok  '} ${each.id}: ${failure ?? (entities.join(', ') || 'no monitor')}; ${step.length} requests, ${tokens.input.toLocaleString()} in (${tokens.cacheRead.toLocaleString()} cached), ${tokens.output.toLocaleString()} out${said.length ? `; "${said.join(' / ')}"` : ''}`,
     )
     return {
       id: each.id,
       passed: !failure,
       ...(failure && { failure }),
       entities,
-      announcements,
+      said,
       requests: step,
       tokens,
       transcript,

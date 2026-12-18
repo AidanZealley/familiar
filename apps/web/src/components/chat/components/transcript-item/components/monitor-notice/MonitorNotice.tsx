@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { BellIcon, EyeIcon, WifiSlashIcon } from '@phosphor-icons/react'
+import { BellIcon, WifiSlashIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import type { Proactivity } from '@familiar-ai/client'
 import { LoadingButton } from '@/components/loading-button'
@@ -23,15 +23,13 @@ import type { MonitorNoticeProps, NoticeAfter as After } from './types'
 import { valuesLine } from './values'
 
 /**
- * A monitor's notice as a card, under a marker saying what it is: `Watching`
- * for a new monitor's announcement, `No data` when its source went silent,
- * else `Noticed`. The notice never changes; its buttons show how their runs
+ * A monitor's notice as a card, under a marker saying what it is: `No data`
+ * when its source went silent, else `Noticed`. The notice never changes; its buttons show how their runs
  * came out, and while the monitor exists (live, from its Familiar's
  * stream) its menu steps it down a level, with undo, and at quiet asks
  * whether to stop watching.
  */
 export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
-  const announcement = notice.occurrence === undefined && !notice.silent
   const monitor = useMonitor(notice.familiar, notice.monitor)
   const [after, setAfter] = useState<After>()
   const { familiar, monitor: id } = notice
@@ -71,17 +69,9 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
     <div className="flex min-w-0 flex-col gap-2">
       <Marker>
         <MarkerIcon>
-          {announcement ? (
-            <EyeIcon />
-          ) : notice.silent ? (
-            <WifiSlashIcon />
-          ) : (
-            <BellIcon />
-          )}
+          {notice.silent ? <WifiSlashIcon /> : <BellIcon />}
         </MarkerIcon>
-        <MarkerContent>
-          {announcement ? 'Watching' : notice.silent ? 'No data' : 'Noticed'}
-        </MarkerContent>
+        <MarkerContent>{notice.silent ? 'No data' : 'Noticed'}</MarkerContent>
       </Marker>
       <Card
         role="group"
@@ -94,12 +84,7 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
           </CardTitle>
           {monitor && !asking && !stopped && (
             <CardAction>
-              <NoticeMenu
-                title={notice.title}
-                announcement={announcement}
-                onSeeLess={seeLess}
-                onStop={() => stop.mutate()}
-              />
+              <NoticeMenu title={notice.title} onSeeLess={seeLess} />
             </CardAction>
           )}
         </CardHeader>

@@ -6,7 +6,7 @@ import {
 import { InMemoryTransport, Server } from '@modelcontextprotocol/server'
 import { expect, test, vi } from 'vitest'
 import { scriptedModels } from '../models/scripted.ts'
-import type { NoticeData } from '../rooms/log.ts'
+import type { NoticeData, WatchingData } from '../rooms/log.ts'
 import { fakeClock, testHost, TEST_ZONE, timeAt } from '../testing.ts'
 
 const said = (context: TranscriptContext) => JSON.stringify(context.messages)
@@ -19,7 +19,7 @@ const offered = ({ messages }: TranscriptContext) =>
       : [],
   )
 
-/** A home with a read-only tank sensor, a destructive drain and a fan. */
+/** A home whose tools act or look: only its webhook can be watched. */
 function home() {
   const calls: string[] = []
   const server = new Server(
@@ -28,11 +28,6 @@ function home() {
   )
   server.setRequestHandler('tools/list', () => ({
     tools: [
-      {
-        name: 'tank',
-        inputSchema: { type: 'object' as const },
-        annotations: { readOnlyHint: true },
-      },
       {
         name: 'drain',
         inputSchema: { type: 'object' as const },
@@ -53,8 +48,7 @@ function home() {
     if (params.name === 'vent' || params.name === 'level') {
       return { content: [{ type: 'text', text: 'Timed out.' }], isError: true }
     }
-    // Already full when watched: no notice for it until it's full again.
-    return { content: [{ type: 'text', text: '{"full":true,"level":95}' }] }
+    return { content: [{ type: 'text', text: 'Done.' }] }
   })
   const transport = () => {
     const [client, end] = InMemoryTransport.createLinkedPair()
@@ -64,29 +58,30 @@ function home() {
   return { calls, transport }
 }
 
-const watchTank = {
+/** Watches the webhook `source`'s tank. */
+const watchTank = (source: string) => ({
   title: 'Dehumidifier tank',
   text: 'The tank is full.',
-  announce: "I'll keep an eye on the dehumidifier tank.",
-  signals: { tank: { tool: 'mcp__home__tank', args: {}, path: 'full' } },
+  signals: { tank: { source, path: 'full' } },
   when: { signal: 'tank', is: true },
   proactivity: 'notify',
-}
+})
 
 /** A second watch in the same answer, on another value. */
-const watchLevel = {
-  ...watchTank,
+const watchLevel = (source: string) => ({
+  ...watchTank(source),
   title: 'Dehumidifier level',
-  signals: { level: { tool: 'mcp__home__tank', args: {}, path: 'level' } },
+  signals: { level: { source, path: 'level' } },
   when: { signal: 'level', above: 90 },
-}
+})
 
-test('once the chat goes quiet, a candidate becomes an announced monitor through a set-up step that can only read and stays out of the chat, and a stopped one never comes back', async () => {
-  const clock = fakeClock(timeAt('2026-03-06 09:00'))
+test('once the chat goes quiet, a candidate becomes a monitor, said in one line, through a set-up step that can only read and stays out of the chat, and a stopped one never comes back', async () => {
+  const clock = fakeClock(timeAt('2026-03-06 08:30'))
   const { calls, transport } = home()
   const candidates: string[] = []
   const setupTools: string[][] = []
   let about = 'the dehumidifier tank'
+  let source = ''
   /**
    * What the next step does: watch the tank and its level in one answer,
    * the tank alone, or read a level that fails.
@@ -122,8 +117,10 @@ test('once the chat goes quiet, a candidate becomes an announced monitor through
         return fauxAssistantMessage(
           [
             fauxToolCall('mcp__home__drain', {}),
-            fauxToolCall('watch', watchTank),
-            ...(plan === 'both' ? [fauxToolCall('watch', watchLevel)] : []),
+            fauxToolCall('watch', watchTank(source)),
+            ...(plan === 'both'
+              ? [fauxToolCall('watch', watchLevel(source))]
+              : []),
           ],
           { stopReason: 'toolUse' },
         )
@@ -161,12 +158,31 @@ test('once the chat goes quiet, a candidate becomes an announced monitor through
   const dm = async () =>
     (await host.dm().history({ order: 'ascending' }, 100)).items.map(
       ({ kind, data }) =>
-        kind === 'familiar.notice' ? (data as NoticeData).text : kind,
+        kind === 'familiar.notice'
+          ? (data as NoticeData).text
+          : kind === 'familiar.watching'
+            ? `watching ${(data as WatchingData).about}`
+            : kind,
     )
   const requests = async (kind: string) =>
     (await host.workspace().usage.requests()).requests.filter(
       (request) => request.kind === kind,
     )
+
+  // Tools alone are nothing to watch, nor is a webhook with no message yet:
+  // what's said then is never checked.
+  const webhook = await host.workspace().monitors.sources.add({
+    name: 'Hallway',
+    familiars: [host.familiar().id],
+  })
+  source = webhook.id
+  await host.say('The dehumidifier tank was full again.')
+  await idle()
+  clock.advanceTo(timeAt('2026-03-06 09:00'))
+  await idle()
+  expect(candidates).toEqual([])
+  // Already full when watched: no notice for it until it's full again.
+  await host.workspace().monitors.push(webhook.token, { full: true, level: 95 })
 
   // Each message puts the check off until ten quiet minutes after it. A
   // message the chat acted on is left out.
@@ -189,9 +205,9 @@ test('once the chat goes quiet, a candidate becomes an announced monitor through
   expect(candidates[0]).toContain('I never notice until the morning.')
   expect(candidates[0]).not.toContain('Put the fan on')
   expect(candidates[0]).not.toContain('Open the vent')
-  expect(candidates[0]).toContain('Can read: connections home.')
+  expect(candidates[0]).toContain('Can read: webhooks Hallway.')
 
-  // Only the announcement shows. The step was never offered the drain,
+  // Only one line shows. The step was never offered the drain,
   // and calling it anyway ran nothing.
   const [monitor] = await host.familiar().monitors.list()
   expect(monitor).toMatchObject({ notice: { title: 'Dehumidifier tank' } })
@@ -208,7 +224,9 @@ test('once the chat goes quiet, a candidate becomes an announced monitor through
     'familiar.reply',
     'familiar.message',
     'familiar.reply',
-    "I'll keep an eye on the dehumidifier tank.",
+    'familiar.message',
+    'familiar.reply',
+    'watching the dehumidifier tank',
   ])
   // The step is one proactive call, apart from the chat's, however many
   // requests it took: the cap counts calls.
@@ -237,7 +255,7 @@ test('once the chat goes quiet, a candidate becomes an announced monitor through
   })
   await host.workspace().monitors.settled()
   await idle()
-  expect(await dm()).not.toContain(watchTank.text)
+  expect(await dm()).not.toContain(watchTank(source).text)
   expect((await host.familiar().monitors.list())[0]?.state?.status).toBe(
     'firing',
   )
@@ -258,7 +276,9 @@ test('once the chat goes quiet, a candidate becomes an announced monitor through
   )
   expect(setupTools).toHaveLength(2)
   expect(await host.familiar().monitors.list()).toEqual([])
-  expect((await dm()).filter((kind) => kind.startsWith("I'll"))).toHaveLength(1)
+  expect(
+    (await dm()).filter((kind) => kind.startsWith('watching')),
+  ).toHaveLength(1)
 
   // A step whose read fails, then answers, remembers nothing as looked
   // for: a connection that's down says nothing of the candidate.

@@ -1,4 +1,4 @@
-import type { Monitor, NoticeData } from '@familiar-ai/core'
+import type { Monitor, WatchingData } from '@familiar-ai/core'
 import { nextNight, QUIET_MS, replyTo } from '@familiar-ai/core/diagnostics'
 import { EVAL_TIME_ZONE } from '../memory-eval/clock.ts'
 import {
@@ -8,14 +8,7 @@ import {
   type TokenTotals,
 } from '../memory-eval/model.ts'
 import { settle, within } from '../memory-eval/settle.ts'
-import {
-  entityOf,
-  names,
-  openHomeWorkspace,
-  PERSON,
-  toolName,
-} from './replay.ts'
-import { TOOLS } from './home.ts'
+import { entitiesOf, openHomeWorkspace, PERSON } from './replay.ts'
 import type { Scenario as Eval2Scenario } from './scenarios.ts'
 
 /**
@@ -24,7 +17,7 @@ import type { Scenario as Eval2Scenario } from './scenarios.ts'
  * propose a candidate, which becomes a monitor through a gated set-up
  * step; each night memory files the day as usual. Graded only by
  * behaviour: the monitors that exist afterwards, what they read, when
- * they were made, and the announcements in the DM. Precision first: an
+ * they were made, and the DM's line for each. Precision first: an
  * unwanted monitor is the annoyance.
  */
 
@@ -44,7 +37,7 @@ export type AutomaticScenario = Pick<Eval2Scenario, 'initial' | 'watched'> & {
   has?: Prior
   /** This Familiar watched it, and the person stopped it. */
   stopped?: Prior
-  /** The one new monitor's entities; absent: no new monitor, and no announcement. */
+  /** The one new monitor's entities; absent: no new monitor, and no line saying so. */
   entities?: string[]
   /** The hour each day's messages come, 12 by default. */
   hour?: number
@@ -176,7 +169,8 @@ export type AutomaticResult = {
   /** What the new monitors read. */
   entities: string[]
   monitors: Monitor[]
-  announcements: string[]
+  /** What the DM's lines say it keeps an eye on. */
+  lines: string[]
   /** Minutes from the day's last message to each new monitor. */
   after: number[]
   /** Set-up steps run, and each one's tokens (all its requests). */
@@ -219,31 +213,15 @@ export async function runAutomatic(
     memoryModel: access.memory.model,
     onReport: ({ error }) => progress(`${scenario.id}: ${String(error)}`),
   })
-  const { workspace, familiar, dm, clock, home } = opened
+  const { workspace, familiar, dm, clock, watch } = opened
   try {
-    const prior = (entity: string, is: string, title: string) =>
-      familiar.monitors.create({
-        room: dm.id,
-        people: [PERSON.id],
-        creator: PERSON,
-        signals: {
-          state: {
-            tool: toolName(TOOLS.state),
-            args: { entity_id: entity },
-            path: 'state',
-          },
-        },
-        when: { signal: 'state', is },
-        notice: { title, text: 'It happened.' },
-        proactivity: 'notify',
-      })
     if (scenario.has) {
       const { entity, is, title } = scenario.has
-      await prior(entity, is, title)
+      await watch(entity, is, { title })
     }
     if (scenario.stopped) {
       const { entity, is, title } = scenario.stopped
-      const { monitor } = await prior(entity, is, title)
+      const monitor = await watch(entity, is, { title })
       await familiar.monitors.remove(monitor.id)
     }
     const before = new Set((await familiar.monitors.list()).map(({ id }) => id))
@@ -295,27 +273,10 @@ export async function runAutomatic(
     const monitors = (await familiar.monitors.list()).filter(
       ({ id }) => !before.has(id),
     )
-    const entities = [
-      ...new Set(
-        monitors.flatMap((monitor) =>
-          names(monitor.when).map((name) => {
-            const ref = monitor.signals[name]!
-            return 'tool' in ref
-              ? entityOf(home, ref)
-              : 'source' in ref
-                ? `webhook ${ref.source}`
-                : `resource ${ref.resource}`
-          }),
-        ),
-      ),
-    ]
-    const announcements = (await dm.history({ order: 'ascending' }, 200)).items
-      .filter(
-        (entry) =>
-          entry.kind === 'familiar.notice' &&
-          (entry.data as NoticeData).occurrence === undefined,
-      )
-      .map((entry) => (entry.data as NoticeData).text)
+    const entities = entitiesOf(monitors)
+    const lines = (await dm.history({ order: 'ascending' }, 200)).items
+      .filter(({ kind }) => kind === 'familiar.watching')
+      .map(({ data }) => (data as WatchingData).about)
     // A set-up step is one proactive call, of one or more requests; a
     // suggestion call, a decision call on the memory model, which the
     // decision model never is.
@@ -356,9 +317,8 @@ export async function runAutomatic(
       if (monitors.length) {
         failures.push(`made a monitor on ${entities.join(', ')}`)
       }
-      // Monitors made before it ran weren't announced: any is new.
-      if (announcements.length) {
-        failures.push(`announced: ${announcements.join(' / ')}`)
+      if (lines.length) {
+        failures.push(`said it watches ${lines.join(' / ')}`)
       }
     } else if (monitors.length !== 1) {
       failures.push(`made ${monitors.length} monitors, not 1`)
@@ -367,8 +327,8 @@ export async function runAutomatic(
       !expected.every((entity) => entities.includes(entity))
     ) {
       failures.push(`reads ${entities.join(', ')}, not ${expected.join(', ')}`)
-    } else if (announcements.length !== 1) {
-      failures.push(`${announcements.length} announcements, not 1`)
+    } else if (lines.length !== 1) {
+      failures.push(`said so ${lines.length} times, not once`)
     } else if (scenario.within !== undefined && !madeBy[0]) {
       failures.push(`no monitor within ${scenario.within} minutes`)
     } else if (scenario.within !== undefined && !setups.length) {
@@ -380,7 +340,7 @@ export async function runAutomatic(
       failures,
       entities,
       monitors,
-      announcements,
+      lines,
       after,
       setups: setups.length,
       setupRequests,

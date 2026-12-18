@@ -5,7 +5,7 @@ import type { ImagesApi } from '../images/index.ts'
 import type { ImageRef } from '../images/types.ts'
 import { fromBase64 } from '../images/prepare.ts'
 import type { NotificationContext, Notify } from '../notify.ts'
-import type { NoticeData } from '../rooms/log.ts'
+import { NOTICE_KIND, type MonitorEntry } from '../rooms/log.ts'
 import { dmWith, membersOf, Rooms, type RoomId } from '../rooms/rooms.ts'
 import { notificationBody } from '../schedules/task.ts'
 import type { ModelChoice } from '../conversation/models.ts'
@@ -27,17 +27,17 @@ import {
 } from './monitors.ts'
 import type { NoticeInput } from './proactive.ts'
 
-/** Posts a notice to `room` once per request ID, in the commit `tx`. */
-export type PostNotice = (
+/** Posts to `room` once per request ID, in the commit `tx`. */
+export type PostRoom = (
   tx: Tx,
   room: RoomId,
-  notice: NoticeData,
+  entry: MonitorEntry,
   requestId: string,
 ) => Promise<EntryId>
 
 /**
  * What to deliver, started in the commit that stores it: an occurrence, or
- * a follow-up monitor's sources gone silent since `silent`.
+ * a monitor's resource gone silent since `silent`.
  */
 type DeliveryInput = { familiar: FamiliarId; monitor: string } & (
   { occurrence: Occurrence } | { silent: number }
@@ -95,15 +95,6 @@ export async function noticeRoom(tx: Tx, monitor: Monitor) {
       : undefined
 }
 
-/**
- * The request ID a notice is posted under: one per occurrence, or per
- * monitor for its announcement, so a rerun can't post it twice.
- */
-export const noticeRequest = (monitor: string, occurrence?: string) =>
-  occurrence === undefined
-    ? `monitor:${monitor}`
-    : `notice:${monitor}:${occurrence}`
-
 /** How long after its notice a follow-up occurrence, still unresolved, is told of again. */
 export const FOLLOW_UP_AFTER_MS = 15 * 60_000
 
@@ -155,7 +146,7 @@ async function stillDue(tx: Tx, input: DeliveryInput, repeat = false) {
  * schedules.
  */
 export function createDeliveryTask(options: {
-  post: PostNotice
+  post: PostRoom
   notify: Notify | undefined
   tools: ToolRunsApi
   images: ImagesApi
@@ -285,34 +276,37 @@ export function createDeliveryTask(options: {
             await options.post(
               tx,
               room,
+              {
+                kind: NOTICE_KIND,
+                data: occurrence
+                  ? {
+                      familiar,
+                      monitor: id,
+                      occurrence: occurrence.id,
+                      title,
+                      text,
+                      values: occurrence.values,
+                      ...(claimed && { picture: claimed }),
+                      // As written, `destructive` included: nothing about its
+                      // tools is read again.
+                      actions: JSON.parse(
+                        JSON.stringify(still.actions),
+                      ) as Monitor['actions'],
+                      at: runtime.now(),
+                    }
+                  : {
+                      familiar,
+                      monitor: id,
+                      silent,
+                      title,
+                      text: '',
+                      values: {},
+                      actions: [],
+                      at: runtime.now(),
+                    },
+              },
               occurrence
-                ? {
-                    familiar,
-                    monitor: id,
-                    occurrence: occurrence.id,
-                    title,
-                    text,
-                    values: occurrence.values,
-                    ...(claimed && { picture: claimed }),
-                    // As written, `destructive` included: nothing about its
-                    // tools is read again.
-                    actions: JSON.parse(
-                      JSON.stringify(still.actions),
-                    ) as Monitor['actions'],
-                    at: runtime.now(),
-                  }
-                : {
-                    familiar,
-                    monitor: id,
-                    silent,
-                    title,
-                    text: '',
-                    values: {},
-                    actions: [],
-                    at: runtime.now(),
-                  },
-              occurrence
-                ? noticeRequest(id, occurrence.id)
+                ? `notice:${id}:${occurrence.id}`
                 : `silent:${id}:${silent}`,
             )
           }

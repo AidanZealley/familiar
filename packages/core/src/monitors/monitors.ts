@@ -5,7 +5,7 @@ import {
   type Tx,
 } from '@earendil-works/pi-durable'
 import type { Author } from '../conversation/message.ts'
-import { mcpServerOfTool, mcpToolName } from '../mcp/connection.ts'
+import { mcpServerOfTool } from '../mcp/connection.ts'
 import { membersOf, Rooms, type RoomId } from '../rooms/rooms.ts'
 import {
   familiarDoc,
@@ -214,23 +214,20 @@ function refProblems(name: string, ref: unknown): MonitorProblem[] {
       code: 'list_index',
       path: `${at}.path`,
       message:
-        'It picks a place in a list, which can come to mean something else. Read the one thing directly instead, such as with a tool that takes its ID.',
+        'It picks a place in a list, which can come to mean something else. Read a value that names the one thing instead.',
     })
   }
-  const kinds = ['source', 'tool', 'resource'].filter((key) => key in ref)
-  const webhook = kinds[0] === 'source' && typeof ref.source === 'string'
-  const polled =
-    kinds[0] === 'tool' && typeof ref.tool === 'string' && isObject(ref.args)
+  const webhook = typeof ref.source === 'string' && !('resource' in ref)
   const subscribed =
-    kinds[0] === 'resource' &&
     typeof ref.resource === 'string' &&
-    typeof ref.connection === 'string'
-  if (kinds.length !== 1 || !(webhook || polled || subscribed)) {
+    typeof ref.connection === 'string' &&
+    !('source' in ref)
+  if (!webhook && !subscribed) {
     problems.push({
       code: 'shape',
       path: at,
       message:
-        'A signal is { source, path }, { tool, args, path } or { connection, resource, path }.',
+        'A signal is { source, path } or { connection, resource, path }.',
     })
   }
   return problems
@@ -420,7 +417,7 @@ export function pathProblem(value: JsonValue, path: string) {
 /** What a value is, for saying where a path stopped. */
 function whatIs(value: JsonValue) {
   if (Array.isArray(value)) {
-    return 'is a list: read one thing by its ID instead'
+    return 'is a list: read a value that names the one thing instead'
   }
   if (!isObject(value)) {
     return `is ${value === null ? 'null' : typeof value === 'string' ? 'text' : `a ${typeof value}`}`
@@ -462,12 +459,10 @@ export type Uses = (
   connection: string,
 ) => Promise<boolean>
 
-/** What `addMonitor` learns outside its commit, from reads it can't make in one. */
 /**
  * How a monitor came to be made:
  * - `step`: by a set-up step, never asked for. It may not watch what this
- *   Familiar already watches for its people, may have no actions, and may
- *   poll only a `local` connection's tools.
+ *   Familiar already watches for its people, and may have no actions.
  * - `chat`: by the Familiar in chat, not asked for just now; a stop of the
  *   same signal refuses it.
  * - `asked`: a person asked for it just now (in chat or through a host),
@@ -475,6 +470,7 @@ export type Uses = (
  */
 export type MadeBy = 'step' | 'chat' | 'asked'
 
+/** What `addMonitor` learns outside its commit, from reads it can't make in one. */
 export type MonitorChecks = {
   /** Whether `familiar` uses an MCP connection, as of the commit. */
   uses: Uses
@@ -492,8 +488,6 @@ export type MonitorChecks = {
    * once: refused if a monitor had it already. A new one by default.
    */
   id?: string
-  /** Whether a connection runs on this machine or its network, as of the commit `tx`. */
-  local?: (tx: Tx, connection: string) => Promise<boolean>
 }
 
 /**
@@ -517,7 +511,6 @@ export async function addMonitor(
     found = [],
     by = 'chat',
     id = crypto.randomUUID(),
-    local = async () => false,
   }: MonitorChecks,
 ): Promise<Monitor> {
   const automatic = by === 'step'
@@ -594,17 +587,6 @@ export async function addMonitor(
       continue
     }
     readableNames.add(name)
-    if (automatic && 'tool' in ref) {
-      const connection = mcpServerOfTool(ref.tool)
-      if (!connection || !(await local(tx, connection))) {
-        add({
-          code: 'access',
-          path: `${at}.tool`,
-          message: `Polling ${connection ?? ref.tool} each minute costs it a call a minute: unasked, only read a server on this network that way, or a resource.`,
-        })
-        continue
-      }
-    }
     const value = read(ref)
     const problem =
       value === undefined ? undefined : pathProblem(value, ref.path)
@@ -807,23 +789,16 @@ export function removeMonitor(state: MonitorsState, id: string, now: number) {
 /** What a monitor can lose access to: a webhook source, or a connection. */
 export type Reads = { source: string } | { connection: string }
 
-/** Whether `monitor` reads through `reads`: its signals or its picture. */
-const readsThrough = (monitor: Monitor, reads: Reads) => {
-  if ('source' in reads) {
-    return Object.values(monitor.signals).some(
-      (ref) => 'source' in ref && ref.source === reads.source,
-    )
-  }
-  const prefix = mcpToolName(reads.connection, '')
-  return [
-    ...Object.values(monitor.signals),
-    ...(monitor.picture ? [monitor.picture] : []),
-  ].some((ref) =>
-    'tool' in ref
-      ? ref.tool.startsWith(prefix)
-      : 'resource' in ref && ref.connection === reads.connection,
-  )
-}
+/** Whether `monitor` reads through `reads`: a signal, or its picture. */
+const readsThrough = ({ signals, picture }: Monitor, reads: Reads) =>
+  'source' in reads
+    ? Object.values(signals).some(
+        (ref) => 'source' in ref && ref.source === reads.source,
+      )
+    : Object.values(signals).some(
+        (ref) => 'resource' in ref && ref.connection === reads.connection,
+      ) ||
+      (!!picture && mcpServerOfTool(picture.tool) === reads.connection)
 
 /**
  * Ends the monitors of `familiars` that read through `reads`: what losing a

@@ -85,6 +85,7 @@ export type { MemoryApi } from './memory/index.ts'
 export {
   MAX_DEPTH,
   NOTICE_KIND,
+  WATCHING_KIND,
   REPLY_KIND,
   RoomError,
   type HandoffData,
@@ -104,6 +105,7 @@ export {
   type TurnActivity,
   type NoticeAction,
   type NoticeData,
+  type WatchingData,
   type RoomListing,
   type RoomPreview,
   type RoomsState,

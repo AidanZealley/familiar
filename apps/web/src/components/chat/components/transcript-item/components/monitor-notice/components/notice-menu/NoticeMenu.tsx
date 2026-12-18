@@ -1,8 +1,4 @@
-import {
-  BellSlashIcon,
-  DotsThreeIcon,
-  EyeSlashIcon,
-} from '@phosphor-icons/react'
+import { BellSlashIcon, DotsThreeIcon } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -13,12 +9,7 @@ import {
 import type { NoticeMenuProps } from './types'
 
 /** A notice's ⋯ menu. */
-export const NoticeMenu = ({
-  title,
-  announcement,
-  onSeeLess,
-  onStop,
-}: NoticeMenuProps) => (
+export const NoticeMenu = ({ title, onSeeLess }: NoticeMenuProps) => (
   <DropdownMenu>
     <DropdownMenuTrigger
       render={
@@ -33,17 +24,10 @@ export const NoticeMenu = ({
       <DotsThreeIcon />
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" className="w-auto">
-      {announcement ? (
-        <DropdownMenuItem onClick={onStop}>
-          <EyeSlashIcon />
-          Stop watching
-        </DropdownMenuItem>
-      ) : (
-        <DropdownMenuItem onClick={onSeeLess}>
-          <BellSlashIcon />
-          See less
-        </DropdownMenuItem>
-      )}
+      <DropdownMenuItem onClick={onSeeLess}>
+        <BellSlashIcon />
+        See less
+      </DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>
 )

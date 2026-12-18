@@ -20,12 +20,14 @@ if (!existsSync(join(SANDBOX_DIR, DATABASE))) {
   await (await import('./seed.ts')).seed(SANDBOX_DIR)
 }
 const daemon = `http://127.0.0.1:${DAEMON_PORT}`
-;(await import('./home.ts')).serveHome({
+const home = (await import('./home.ts')).serveHome({
   file: join(SANDBOX_DIR, HOME_FILE),
   port: HOME_PORT,
   daemon,
 })
 await (await import('../daemon.ts')).serve()
+// What changed while the daemon was down, and a new seed's first message.
+void home.send()
 
 // Docker's bridges aren't reachable from other devices.
 const addresses = Object.entries(networkInterfaces())

@@ -89,7 +89,7 @@ Familiar stores no permissions; a tool, or the API behind it, checks the author.
 - An `avatar` is a string of up to 64 characters that your UI interprets; core never reads it.
 - Without `capabilities`, a new Familiar uses the defaults. A plugin added to the workspace later is off for every Familiar until turned on.
 - A removed Familiar leaves its named rooms and its webhook sources' grants, its DMs stay readable but refuse new messages, and rooms keep its replies.
-- **Monitors.** A Familiar writes monitors with its tools: a condition over values from webhook sources, its read-only tools or MCP resources, posting a notice in its room when it holds. They need a host that stays up: with `onWake`, Familiars can't create them. `createWebhookApi(workspace)` accepts bodies up to 64 KiB.
+- **Monitors.** A Familiar writes monitors with its tools: a condition over values from webhook sources or MCP resources, posting a notice in its room when it holds. They need a host that stays up: with `onWake`, Familiars can't create them. `createWebhookApi(workspace)` accepts bodies up to 64 KiB.
 
 **Rooms**
 

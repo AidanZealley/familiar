@@ -61,13 +61,7 @@ export async function runScenario(
     }
     const monitors = await opened.familiar.monitors.list()
     const fired = await opened.replay()
-    const result = score(
-      scenario,
-      opened.home,
-      monitors,
-      fired,
-      replies.join('\n'),
-    )
+    const result = score(scenario, monitors, fired, replies.join('\n'))
     progress(
       `${scenario.id}: ${result.passed ? 'pass' : `FAIL ${result.failures.join('; ')}`} (${meter.totals().total.toLocaleString()} tokens)`,
     )
