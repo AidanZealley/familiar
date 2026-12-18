@@ -88,8 +88,8 @@ Familiar stores no permissions; a tool, or the API behind it, checks the author.
 - A Familiar's prompt opens with `You are {name}.`, then its `persona`, or `defaultPersona` without one. Its name also titles its notifications.
 - An `avatar` is a string of up to 64 characters that your UI interprets; core never reads it.
 - Without `capabilities`, a new Familiar uses the defaults. A plugin added to the workspace later is off for every Familiar until turned on.
-- A removed Familiar leaves its named rooms and its webhook sources' grants, its DMs stay readable but refuse new messages, and rooms keep its replies.
-- **Monitors.** A Familiar writes monitors with its tools: a condition over values from webhook sources or MCP resources, posting a notice in its room when it holds. They need a host that stays up: with `onWake`, Familiars can't create them. `createWebhookApi(workspace)` accepts bodies up to 64 KiB.
+- A removed Familiar leaves its named rooms and its webhooks, its DMs stay readable but refuse new messages, and rooms keep its replies.
+- **Monitors.** A Familiar writes monitors with its tools: a state or an event, read from webhooks or MCP resources, that posts a notice in its room. They need a host that stays up: with `onWake`, Familiars can't create them. `createWebhookApi(workspace)` accepts bodies up to 64 KiB.
 
 **Rooms**
 
@@ -161,8 +161,9 @@ Each `RoomApi` has:
 | `images.upload(bytes)`, `images.get(id)`                                                | See [Images](#images)                                                   |
 | `files.upload(name, bytes)`                                                             | See [Files](#files)                                                     |
 | `questions.answer(familiar, id, answer)`                                                | Answer a tool approval, an MCP server's question or a private form      |
-| `monitors.sources.list()`, `add(source)`, `remove(id)`, `grant(id, familiars)`          | Webhook sources, `{ name, familiars }`. Throw `SourceError`             |
-| `monitors.push(token, value)`                                                           | A webhook's JSON for the source with that token; `false` for none       |
+| `monitors.webhooks.list()`, `add({ name })`, `remove(id)`, `values(id)`                 | Webhooks, and the latest value about each subject. Throw `WebhookError` |
+| `monitors.webhooks.use(id, familiar, on)`                                               | Switch one on or off for a Familiar; new ones are off for all           |
+| `monitors.receive(token, { kind, subject?, value })`                                    | A message to a webhook: `'stored'`, `'unknown'` or `'full'`             |
 | `account`                                                                               | The account's API, if `account` was passed                              |
 
 **Lifecycle**

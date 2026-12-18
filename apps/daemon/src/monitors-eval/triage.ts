@@ -202,7 +202,7 @@ export function asFired({
   fired,
   context,
 }: Firing) {
-  const ref = { source: 'home', path: '' }
+  const ref = { webhook: 'home', path: '' }
   const monitor = {
     id: 'eval',
     familiar: 1,
@@ -214,7 +214,10 @@ export function asFired({
         { ...ref, path: name },
       ]),
     ),
-    when: { signal: Object.keys(fired)[0]!, changed: true },
+    trigger: {
+      kind: 'state',
+      when: { signal: Object.keys(fired)[0]!, changed: true },
+    },
     context: Object.keys(context),
     notice: { title, text },
     actions: [],

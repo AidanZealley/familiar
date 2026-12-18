@@ -17,6 +17,7 @@
     "eval:monitors": "node src/monitors-eval/monitors-main.ts",
     "eval:triage": "node src/monitors-eval/triage-main.ts",
     "eval:suggest": "node src/monitors-eval/suggest-main.ts",
+    "eval:events": "node src/monitors-eval/events-main.ts",
     "eval:setup": "node src/monitors-eval/setup-main.ts",
     "eval:automatic": "node src/monitors-eval/automatic-main.ts",
     "typecheck": "tsc",

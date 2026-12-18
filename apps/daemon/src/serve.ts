@@ -204,7 +204,7 @@ export function daemonApp(
       }
     })
   }
-  // Monitors' webhook sources: each source's token is the only check, as
+  // Webhooks' messages: each webhook's token is the only check, as
   // a sender such as Home Assistant has no session.
   app.route('/api/webhooks', createWebhookApi(workspace))
   app.route(

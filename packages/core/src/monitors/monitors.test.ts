@@ -8,27 +8,30 @@ import { expect, test } from 'vitest'
 import { createWebhookApi } from '../http/index.ts'
 import { fauxAssistantMessage, fauxToolCall } from '../models/faux.ts'
 import { keepNothing, scriptedModels } from '../models/scripted.ts'
-import { fakeClock, testHost } from '../testing.ts'
+import { fakeClock, homeWebhook, testHost } from '../testing.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import { SILENT_AFTER_MS, step } from './evaluator.ts'
-import { MonitorError, monitorProblems } from './monitors.ts'
-import type { Monitor, NewMonitor } from './index.ts'
-import type { NoticeData } from '../rooms/log.ts'
+import { MonitorError, monitorProblems, watchedKeys } from './monitors.ts'
+import type { NewMonitor } from './index.ts'
+import type { NoticeData, RepeatsData } from '../rooms/log.ts'
 
 const MINUTE = 60_000
+const isFull = {
+  kind: 'state',
+  when: { signal: 'tank', is: 'full' },
+} as const
 const start = Date.UTC(2026, 11, 16, 9)
 
-/** A monitor on a webhook source's `tank`, for `people`. */
+/** A monitor on a webhook's `tank`, for `people`. */
 const tankFull = (
-  source: string,
+  webhook: string,
   room: number,
   people = ['aidan'],
 ): NewMonitor => ({
   room: room as never,
   people,
-  signals: { tank: { source, path: 'tank' } },
-  when: { signal: 'tank', is: 'full' },
-  for: 5 * MINUTE,
+  signals: { tank: { webhook, path: 'tank' } },
+  trigger: { ...isFull, for: 5 * MINUTE },
   notice: { title: 'Tank full', text: 'The dehumidifier tank is full.' },
   proactivity: 'notify',
   tags: ['appliance'],
@@ -39,13 +42,10 @@ test('a monitor fires once per occurrence, for absorbs flapping, unknown decides
   const host = await testHost({ now: clock.now, setTimer: clock.setTimer })
   const workspace = () => host.workspace()
   const familiar = host.familiar()
-  const source = await workspace().monitors.sources.add({
-    name: 'Home',
-    familiars: [familiar.id],
-  })
+  const webhook = await homeWebhook(host, familiar.id)
   // Through the route, as a CloudEvent, then directly.
   const response = await createWebhookApi(workspace()).request(
-    `/${source.token}`,
+    `/${webhook.token}`,
     {
       method: 'POST',
       headers: { 'content-type': 'application/cloudevents+json' },
@@ -61,14 +61,14 @@ test('a monitor fires once per occurrence, for absorbs flapping, unknown decides
   expect(response.status).toBe(204)
   const push = async (value: Record<string, string>, at: number) => {
     clock.advanceTo(start + at * MINUTE)
-    expect(await workspace().monitors.push(source.token, value)).toBe(true)
+    expect(await webhook.send(value)).toBe('stored')
   }
   const state = async () => (await host.familiar().monitors.list())[0]?.state
 
-  const { dryRun } = await familiar.monitors.create(
-    tankFull(source.id, host.dm().id),
+  const created = await familiar.monitors.create(
+    tankFull(webhook.id, host.dm().id),
   )
-  expect(dryRun).toEqual({ values: { tank: 'ok' }, when: false })
+  expect(created).toMatchObject({ values: { tank: 'ok' }, holds: false })
 
   // Flapping inside `for` never fires; each return starts the window again.
   await push({ tank: 'full' }, 0)
@@ -263,7 +263,7 @@ async function withPrinter(
       signals: {
         state: { connection: 'printer', resource: uri, path: 'state' },
       },
-      when: { signal: 'state', is: 'error' },
+      trigger: { kind: 'state', when: { signal: 'state', is: 'error' } },
       notice: { title: `${uri} failed`, text: 'It stopped.' },
       proactivity,
     })
@@ -285,8 +285,12 @@ test.each(['legacy', 'modern'] as const)(
     const { workspace, familiar, watch, health, state } =
       await withPrinter(printer)
 
-    const { monitor, dryRun } = await watch(STATUS)
-    expect(dryRun).toEqual({ values: { state: 'printing' }, when: false })
+    const created = await watch(STATUS)
+    expect(created).toMatchObject({
+      values: { state: 'printing' },
+      holds: false,
+    })
+    const { monitor } = created
     await expect.poll(() => health(STATUS)).toBe('ok')
 
     // Values arrive as they change.
@@ -362,10 +366,7 @@ test('one Familiar watches a signal for a person, checked in the commit that add
   const workspace = host.workspace()
   const ada = host.familiar()
   const nova = await workspace.familiars.create({ name: 'Nova' })
-  const source = await workspace.monitors.sources.add({
-    name: 'Home',
-    familiars: [ada.id, nova.id],
-  })
+  const webhook = await homeWebhook(host, ada.id, nova.id)
   const dmOf = async (familiar: FamiliarId) =>
     workspace.rooms.dm(familiar, 'aidan')
   const adaRoom = await dmOf(ada.id)
@@ -373,8 +374,8 @@ test('one Familiar watches a signal for a person, checked in the commit that add
 
   // Two at once: the commits run one at a time, so exactly one wins.
   const raced = await Promise.allSettled([
-    ada.monitors.create(tankFull(source.id, adaRoom)),
-    nova.monitors.create(tankFull(source.id, novaRoom)),
+    ada.monitors.create(tankFull(webhook.id, adaRoom)),
+    nova.monitors.create(tankFull(webhook.id, novaRoom)),
   ])
   expect(raced.map(({ status }) => status).sort()).toEqual([
     'fulfilled',
@@ -384,36 +385,39 @@ test('one Familiar watches a signal for a person, checked in the commit that add
     raced[0].status === 'fulfilled' ? [ada, nova] : [nova, ada]
   const loserRoom = loser === ada ? adaRoom : novaRoom
   await expect(
-    loser.monitors.create(tankFull(source.id, loserRoom)),
+    loser.monitors.create(tankFull(webhook.id, loserRoom)),
   ).rejects.toThrow(/already keeps an eye on that/)
 
   // Another person, or the signal only as context, is free.
-  await loser.monitors.create(tankFull(source.id, loserRoom, ['sam']))
+  await loser.monitors.create(tankFull(webhook.id, loserRoom, ['sam']))
   await loser.monitors.create({
-    ...tankFull(source.id, loserRoom),
+    ...tankFull(webhook.id, loserRoom),
     signals: {
-      tank: { source: source.id, path: 'tank' },
-      humidity: { source: source.id, path: 'humidity' },
+      tank: { webhook: webhook.id, path: 'tank' },
+      humidity: { webhook: webhook.id, path: 'humidity' },
     },
-    when: { signal: 'humidity', above: 70 },
+    trigger: { kind: 'state', when: { signal: 'humidity', above: 70 } },
     context: ['tank'],
   })
 
   // Removing the monitor frees the signal, and leaves a record.
   const [held] = await winner.monitors.list()
   await winner.monitors.remove(held!.id)
-  await loser.monitors.create(tankFull(source.id, loserRoom))
+  await loser.monitors.create(tankFull(webhook.id, loserRoom))
 })
 
 test('a firing monitor holds while when is unknown, even if resolved holds', () => {
   const monitor = {
     signals: {
-      tank: { source: 's', path: 'tank' },
-      fan: { source: 's', path: 'fan' },
+      tank: { webhook: 's', path: 'tank' },
+      fan: { webhook: 's', path: 'fan' },
     },
-    when: { signal: 'tank', is: 'full' },
-    resolved: { signal: 'fan', is: 'off' },
-  } as unknown as Monitor
+    trigger: {
+      kind: 'state',
+      when: { signal: 'tank', is: 'full' },
+      resolved: { signal: 'fan', is: 'off' },
+    },
+  } as unknown as Parameters<typeof step>[0]
   const state = {
     status: 'firing' as const,
     occurrence: { id: 'o1', firedAt: 0, values: {} },
@@ -426,10 +430,13 @@ test('a firing monitor holds while when is unknown, even if resolved holds', () 
 
 test("a firing monitor doesn't resolve while when still holds", () => {
   const monitor = {
-    signals: { level: { source: 's', path: 'level' } },
-    when: { signal: 'level', above: 1 },
-    resolved: { signal: 'level', below: 5 },
-  } as unknown as Monitor
+    signals: { level: { webhook: 's', path: 'level' } },
+    trigger: {
+      kind: 'state',
+      when: { signal: 'level', above: 1 },
+      resolved: { signal: 'level', below: 5 },
+    },
+  } as unknown as Parameters<typeof step>[0]
   const valueOf = () => 3
   const first = step(monitor, undefined, valueOf, new Set(['level']), 1)
   expect(first.fired).toBeDefined()
@@ -446,32 +453,29 @@ test("an outside ID never reaches the prototype: __proto__ isn't a monitor", asy
   expect(({} as { proactivity?: unknown }).proactivity).toBeUndefined()
 })
 
-test("losing a webhook source removes the Familiar's monitors on it, and restoring it brings none back", async () => {
+test("switching a webhook off removes the Familiar's monitors on it, and switching it on brings none back", async () => {
   const host = await testHost()
   const workspace = host.workspace()
   const ada = host.familiar()
   const nova = await workspace.familiars.create({ name: 'Nova' })
-  const source = await workspace.monitors.sources.add({
-    name: 'Home',
-    familiars: [ada.id, nova.id],
-  })
+  const webhook = await homeWebhook(host, ada.id, nova.id)
   const now = (familiar: FamiliarId) =>
     workspace.rooms.dm(familiar, 'aidan').then((room) => ({
-      ...tankFull(source.id, room),
-      for: undefined,
+      ...tankFull(webhook.id, room),
+      trigger: isFull,
     }))
 
   await ada.monitors.create(await now(ada.id))
-  await workspace.monitors.sources.grant(source.id, [nova.id])
+  await workspace.monitors.webhooks.use(webhook.id, ada.id, false)
   expect(await ada.monitors.list()).toEqual([])
   await nova.monitors.create(await now(nova.id))
-  await workspace.monitors.sources.grant(source.id, [ada.id, nova.id])
+  await workspace.monitors.webhooks.use(webhook.id, ada.id, true)
   expect(await ada.monitors.list()).toEqual([])
 
-  await workspace.monitors.push(source.token, { tank: 'full' })
+  await webhook.send({ tank: 'full' })
   const [watching] = await nova.monitors.list()
   expect(watching?.state).toMatchObject({ status: 'firing' })
-  await workspace.monitors.push(source.token, { tank: 'full', fan: 'on' })
+  await webhook.send({ tank: 'full', fan: 'on' })
   expect((await nova.monitors.list())[0]?.state).toEqual(watching?.state)
 })
 
@@ -498,12 +502,9 @@ test("a silent resource is told of once per silence, across a restart, and a web
     setTimer: clock.setTimer,
   })
   await watch(STATUS, 'follow-up')
-  const source = await host.workspace().monitors.sources.add({
-    name: 'Home',
-    familiars: [host.familiar().id],
-  })
+  const webhook = await homeWebhook(host, host.familiar().id)
   await host.familiar().monitors.create({
-    ...tankFull(source.id, host.dm().id),
+    ...tankFull(webhook.id, host.dm().id),
     proactivity: 'follow-up',
   })
   await expect.poll(() => health(STATUS)).toBe('ok')
@@ -545,23 +546,23 @@ test("a silent resource is told of once per silence, across a restart, and a web
 
 test('a monitor is refused with every problem at once, each with its field', async () => {
   const host = await testHost()
-  const source = await host.workspace().monitors.sources.add({
-    name: 'Home',
-    familiars: [host.familiar().id],
-  })
+  const webhook = await homeWebhook(host, host.familiar().id)
   const refused = await host
     .familiar()
     .monitors.create({
-      ...tankFull(source.id, host.dm().id),
+      ...tankFull(webhook.id, host.dm().id),
       signals: {
-        tank: { source: source.id, path: 'tank' },
-        Fan: { source: source.id, path: 'fan' },
+        tank: { webhook: webhook.id, path: 'tank' },
+        Fan: { webhook: webhook.id, path: 'fan' },
       },
-      when: {
-        all: [
-          { signal: 'tank', is: 'full' },
-          { signal: 'fan', above: 'x' as never },
-        ],
+      trigger: {
+        kind: 'state',
+        when: {
+          all: [
+            { signal: 'tank', is: 'full' },
+            { signal: 'fan', above: 'x' as never },
+          ],
+        },
       },
       notice: { title: '', text: 'The dehumidifier tank is full.' },
       proactivity: 'loud' as never,
@@ -572,16 +573,19 @@ test('a monitor is refused with every problem at once, each with its field', asy
     expect.objectContaining({ code: 'name', path: 'signals.Fan' }),
     expect.objectContaining({
       code: 'unknown_signal',
-      path: 'when.all[1].signal',
+      path: 'trigger.when.all[1].signal',
     }),
-    expect.objectContaining({ code: 'shape', path: 'when.all[1].above' }),
+    expect.objectContaining({
+      code: 'shape',
+      path: 'trigger.when.all[1].above',
+    }),
     expect.objectContaining({ code: 'shape', path: 'notice.title' }),
     expect.objectContaining({ code: 'shape', path: 'proactivity' }),
   ])
 })
 
 test('a path that picks nothing in a value is refused with what is there, and nothing is posted', async () => {
-  let source = ''
+  let webhook = ''
   const results: string[] = []
   const host = await testHost({
     models: scriptedModels((request) => {
@@ -592,8 +596,8 @@ test('a path that picks nothing in a value is refused with what is there, and no
         const watch = {
           title: 'Tank full',
           text: 'The dehumidifier tank is full.',
-          signals: { tank: { source, path: 'state.tank' } },
-          when: { signal: 'tank', is: 'full' },
+          signals: { tank: { webhook, path: 'state.tank' } },
+          trigger: { kind: 'state', when: { signal: 'tank', is: 'full' } },
           proactivity: 'notify',
         }
         return fauxAssistantMessage(
@@ -611,13 +615,9 @@ test('a path that picks nothing in a value is refused with what is there, and no
       return fauxAssistantMessage('Done.')
     }),
   })
-  const workspace = host.workspace()
-  const added = await workspace.monitors.sources.add({
-    name: 'Home',
-    familiars: [host.familiar().id],
-  })
-  source = added.id
-  await workspace.monitors.push(added.token, {
+  const added = await homeWebhook(host, host.familiar().id)
+  webhook = added.id
+  await added.send({
     state: { level: 80, full: false, updated: '09:00' },
   })
 
@@ -637,25 +637,22 @@ test('a monitor that ends goes without a stop: after its first notice, or at its
   const host = await testHost({ now: clock.now, setTimer: clock.setTimer })
   const workspace = () => host.workspace()
   const familiar = host.familiar()
-  const source = await workspace().monitors.sources.add({
-    name: 'Home',
-    familiars: [familiar.id],
-  })
-  await workspace().monitors.push(source.token, { tank: 'ok' })
+  const webhook = await homeWebhook(host, familiar.id)
+  await webhook.send({ tank: 'ok' })
   const once = await familiar.monitors.create({
-    ...tankFull(source.id, host.dm().id),
-    for: 0,
+    ...tankFull(webhook.id, host.dm().id),
+    trigger: isFull,
     ends: 'first',
   })
   const until = await familiar.monitors.create({
-    ...tankFull(source.id, host.dm().id, ['sam']),
+    ...tankFull(webhook.id, host.dm().id, ['sam']),
     ends: start + 60 * MINUTE,
   })
   const ids = async () =>
     (await familiar.monitors.list()).map(({ id }) => id).sort()
   expect(await ids()).toEqual([once.monitor.id, until.monitor.id].sort())
 
-  await workspace().monitors.push(source.token, { tank: 'full' })
+  await webhook.send({ tank: 'full' })
   await expect.poll(ids).toEqual([until.monitor.id])
   const notices = (await host.dm().history({ order: 'ascending' }, 100)).items
     .filter(({ kind }) => kind === 'familiar.notice')
@@ -675,14 +672,141 @@ test('a condition keyed by its signal is refused with the test it meant, written
   const messages = monitorProblems({
     room: 1 as never,
     people: ['aidan'],
-    signals: { washing: { source: 'home', path: 'state' } },
-    when: { washing: 'finished' } as never,
-    resolved: { washing: { signal: 'washing', is: 'idle' } } as never,
+    signals: { washing: { webhook: 'home', path: 'state' } },
+    trigger: {
+      kind: 'state',
+      when: { washing: 'finished' } as never,
+      resolved: { washing: { signal: 'washing', is: 'idle' } } as never,
+    },
     notice: { title: 'Washing', text: 'The washing is done.' },
     proactivity: 'notify',
   }).map(({ path, message }) => [path, message.split(': ').at(-1)])
   expect(messages).toEqual([
-    ['when', '{"signal":"washing","is":"finished"}.'],
-    ['resolved', '{"signal":"washing","is":"idle"}.'],
+    ['trigger.when', '{"signal":"washing","is":"finished"}.'],
+    ['trigger.resolved', '{"signal":"washing","is":"idle"}.'],
   ])
+})
+
+/** Tells `person` of each message to `webhook` whose project `is` down. */
+const down = (webhook: string, room: number, project?: string): NewMonitor => ({
+  room: room as never,
+  people: ['aidan'],
+  signals: {
+    project: { webhook, path: 'project' },
+    state: { webhook, path: 'state' },
+  },
+  trigger: {
+    kind: 'event',
+    on: { webhook },
+    match: {
+      all: [
+        { signal: 'state', is: 'down' },
+        ...(project ? [{ signal: 'project', is: project }] : []),
+      ],
+    },
+  },
+  notice: { title: `${project ?? 'Something'} is down`, text: 'It went down.' },
+  proactivity: 'notify',
+})
+
+test('an event fires on each POST, a repeat is counted on its notice, and neither PUT nor a restart fires one', async () => {
+  const clock = fakeClock(start)
+  const host = await testHost({ now: clock.now, setTimer: clock.setTimer })
+  const familiar = host.familiar()
+  const webhook = await homeWebhook(host, familiar.id)
+  await familiar.monitors.create(down(webhook.id, host.dm().id))
+  const said = async () =>
+    (await host.dm().history({ order: 'ascending' }, 100)).items.flatMap(
+      ({ kind, data }) =>
+        kind === 'familiar.notice'
+          ? [(data as NoticeData).values.project]
+          : kind === 'familiar.repeats'
+            ? [(data as RepeatsData).count]
+            : [],
+    )
+
+  await webhook.send({ project: 'nas', state: 'down' }, { kind: 'value' })
+  // Another kind of message, with nothing the match reads.
+  await webhook.send({ ping: true })
+  await webhook.send({ project: 'nas', state: 'down' })
+  await webhook.send({ project: 'blog', state: 'down' })
+  clock.advanceTo(start + 0.9 * MINUTE)
+  await webhook.send({ project: 'nas', state: 'down' })
+
+  // The run goes on after a restart, which fires nothing itself.
+  await host.reopen()
+  clock.advanceTo(start + 1.8 * MINUTE)
+  await webhook.send({ project: 'nas', state: 'down' })
+  await expect.poll(said).toEqual(['nas', 'blog'])
+  clock.advanceTo(start + 2.8 * MINUTE)
+  await expect.poll(said).toEqual(['nas', 'blog', 3])
+
+  // Over: the next is told of anew.
+  await webhook.send({ project: 'nas', state: 'down' })
+  await expect.poll(said).toEqual(['nas', 'blog', 3, 'nas'])
+})
+
+test("a subject's value is its own: a state reads one, an event hears one, and context reads another", async () => {
+  const host = await testHost()
+  const familiar = host.familiar()
+  const webhook = await homeWebhook(host, familiar.id)
+  const room = host.dm().id
+  const send = (subject: string, state: string) =>
+    webhook.send({ state }, { subject })
+  await send('person.aidan', 'home')
+  await send('lock.door', 'locked')
+
+  const signal = (subject: string) => ({
+    webhook: webhook.id,
+    subject,
+    path: 'state',
+  })
+  const base = { ...tankFull(webhook.id, room), proactivity: 'quiet' as const }
+  const state = await familiar.monitors.create({
+    ...base,
+    signals: { who: signal('person.aidan') },
+    trigger: { kind: 'state', when: { signal: 'who', is: 'away' } },
+  })
+  const event = await familiar.monitors.create({
+    ...base,
+    signals: { door: signal('lock.door'), who: signal('person.aidan') },
+    trigger: {
+      kind: 'event',
+      on: { webhook: webhook.id, subject: 'lock.door' },
+      match: { signal: 'door', is: 'unlocked' },
+    },
+    context: ['who'],
+  })
+  expect(event).toMatchObject({ values: { door: 'locked', who: 'home' } })
+  // One it has never told of is refused, naming those it has.
+  await expect(
+    familiar.monitors.create({
+      ...base,
+      signals: { tank: signal('sensor.tank') },
+    }),
+  ).rejects.toThrow('it has told of "person.aidan", "lock.door"')
+
+  const status = async (id: string) =>
+    (await familiar.monitors.list()).find((monitor) => monitor.id === id)?.state
+      ?.status
+  await send('lock.door', 'unlocked')
+  expect(await status(state.monitor.id)).toBeUndefined()
+  expect(await status(event.monitor.id)).toBe('repeating')
+  await send('person.aidan', 'away')
+  expect(await status(state.monitor.id)).toBe('firing')
+})
+
+test('two events on one webhook are different things: one watched or stopped leaves the other free', async () => {
+  const host = await testHost()
+  const ada = host.familiar()
+  const nova = await host.workspace().familiars.create({ name: 'Nova' })
+  const webhook = await homeWebhook(host, ada.id, nova.id)
+  const room = await host.workspace().rooms.dm(nova.id, 'aidan')
+  const blog = await ada.monitors.create(down(webhook.id, host.dm().id, 'blog'))
+  await expect(
+    nova.monitors.create(down(webhook.id, room, 'blog')),
+  ).rejects.toThrow(/already keeps an eye on that/)
+  const nas = await nova.monitors.create(down(webhook.id, room, 'nas'))
+  // What a stop of the one records isn't what the other watches.
+  expect(watchedKeys(blog.monitor)).not.toEqual(watchedKeys(nas.monitor))
 })

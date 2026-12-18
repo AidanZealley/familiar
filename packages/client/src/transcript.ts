@@ -29,6 +29,8 @@ import type {
   NoteData,
   NOTICE_KIND as CoreNoticeKind,
   NoticeData,
+  REPEATS_KIND as CoreRepeatsKind,
+  RepeatsData,
   WATCHING_KIND as CoreWatchingKind,
   WatchingData,
   Question,
@@ -48,6 +50,7 @@ export const HANDOFF_KIND: typeof CoreHandoffKind = 'familiar.handoff'
 export const NOTE_KIND: typeof CoreNoteKind = 'familiar.note'
 export const TOOL_RUN_KIND: typeof CoreToolRunKind = 'familiar.tool-run'
 export const NOTICE_KIND: typeof CoreNoticeKind = 'familiar.notice'
+const REPEATS_KIND: typeof CoreRepeatsKind = 'familiar.repeats'
 const WATCHING_KIND: typeof CoreWatchingKind = 'familiar.watching'
 
 // Pi's code mode tool, typed against it without loading its runtime.
@@ -166,6 +169,8 @@ export type TranscriptItem =
       entry: number
       /** How its actions' runs came out, by the action's index. */
       runs: NoticeRuns
+      /** How many times it happened in quick succession, when more than once. */
+      count?: number
     } & NoticeData)
   /** That a Familiar set up a monitor nobody asked for. */
   | ({ type: 'watching'; id: string } & WatchingData)
@@ -234,6 +239,14 @@ export function toRoomTranscript(
       .map((entry) => (entry.data as unknown as ReplyData).cause),
   )
   const runs = noticeRuns(entries)
+  const counts = new Map(
+    entries
+      .filter((entry) => entry.kind === REPEATS_KIND)
+      .map((entry) => {
+        const { occurrence, count } = entry.data as unknown as RepeatsData
+        return [occurrence, count]
+      }),
+  )
   const replying: ReplyingFamiliar[] = []
   for (const turn of Object.values(turns)) {
     if (turn.status !== 'running') {
@@ -266,7 +279,8 @@ export function toRoomTranscript(
         ...toItems(
           row.entry,
           retryable.has(row.entry.id),
-          runs.get(row.entry.id),
+          runs.get(row.entry.id) ?? {},
+          counts,
         ),
       )
     } else if (row.kind === 'gap') {
@@ -332,7 +346,8 @@ function noticeRuns(entries: readonly EntryRecord[]) {
 function toItems(
   entry: EntryRecord,
   retryable: boolean,
-  runs: NoticeRuns = {},
+  runs: NoticeRuns,
+  counts: ReadonlyMap<string | undefined, number>,
 ): TranscriptItem[] {
   const id = `entry:${entry.id}`
   switch (entry.kind) {
@@ -384,7 +399,17 @@ function toItems(
     }
     case NOTICE_KIND: {
       const notice = entry.data as unknown as NoticeData
-      return [{ ...notice, type: 'notice', id, entry: entry.id, runs }]
+      const count = counts.get(notice.occurrence)
+      return [
+        {
+          ...notice,
+          type: 'notice',
+          id,
+          entry: entry.id,
+          runs,
+          ...(count && { count }),
+        },
+      ]
     }
     case WATCHING_KIND: {
       const watching = entry.data as unknown as WatchingData

@@ -26,8 +26,8 @@ const home = (await import('./home.ts')).serveHome({
   daemon,
 })
 await (await import('../daemon.ts')).serve()
-// What changed while the daemon was down, and a new seed's first message.
-void home.send()
+// What changed while the daemon was down, and a new seed's first messages.
+void home.catchUp()
 
 // Docker's bridges aren't reachable from other devices.
 const addresses = Object.entries(networkInterfaces())

@@ -2,16 +2,16 @@ import { cpSync, existsSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { openDemo } from '../demo/demo.ts'
-import { HOME_SOURCE } from '../monitors-eval/home.ts'
+import { HOME_WEBHOOK } from '../monitors-eval/home.ts'
 import { ensureDataDir, resolvePaths } from '../paths.ts'
 import { saveSettings } from '../settings.ts'
 import { webPlugin } from '../web/plugin.ts'
-import { DATABASE, HOME_PORT } from './sandbox.ts'
+import { DATABASE, HOME_PORT, PLAY_WEBHOOKS } from './sandbox.ts'
 
 /**
  * Fills `dir` with the demo's household, played by its scripted models,
  * then fitted to the real daemon: every Familiar on the default model with
- * web tools and the mock home, its webhook source and another. Written under
+ * web tools, the mock home and its webhook, and those the page sends to. Written under
  * another name and renamed when done, so a seed cut short is never served.
  */
 export async function seed(dir: string) {
@@ -50,11 +50,17 @@ export async function seed(dir: string) {
         await workspace.mcp.remove(connection.name)
       }
     }
-    for (const name of [HOME_SOURCE, 'Doorbell']) {
-      await workspace.monitors.sources.add({
-        name,
-        familiars: familiars.map(({ id }) => id),
-      })
+    const { webhooks, receive } = workspace.monitors
+    for (const name of [HOME_WEBHOOK, ...Object.keys(PLAY_WEBHOOKS)]) {
+      const webhook = await webhooks.add({ name })
+      for (const { id } of familiars) {
+        await webhooks.use(webhook.id, id, true)
+      }
+      // One message each, so Familiars know what they send.
+      const [message] = Object.values(PLAY_WEBHOOKS[name] ?? {})
+      if (message) {
+        await receive(webhook.token, { kind: 'value', value: message })
+      }
     }
   } finally {
     await workspace.dismiss()

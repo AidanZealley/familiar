@@ -7,7 +7,13 @@ import { InMemoryTransport, Server } from '@modelcontextprotocol/server'
 import { expect, test, vi } from 'vitest'
 import { scriptedModels } from '../models/scripted.ts'
 import type { NoticeData, WatchingData } from '../rooms/log.ts'
-import { fakeClock, testHost, TEST_ZONE, timeAt } from '../testing.ts'
+import {
+  fakeClock,
+  homeWebhook,
+  testHost,
+  TEST_ZONE,
+  timeAt,
+} from '../testing.ts'
 
 const said = (context: TranscriptContext) => JSON.stringify(context.messages)
 
@@ -58,21 +64,21 @@ function home() {
   return { calls, transport }
 }
 
-/** Watches the webhook `source`'s tank. */
-const watchTank = (source: string) => ({
+/** Watches `webhook`'s tank. */
+const watchTank = (webhook: string) => ({
   title: 'Dehumidifier tank',
   text: 'The tank is full.',
-  signals: { tank: { source, path: 'full' } },
-  when: { signal: 'tank', is: true },
+  signals: { tank: { webhook, path: 'full' } },
+  trigger: { kind: 'state', when: { signal: 'tank', is: true } },
   proactivity: 'notify',
 })
 
 /** A second watch in the same answer, on another value. */
-const watchLevel = (source: string) => ({
-  ...watchTank(source),
+const watchLevel = (webhook: string) => ({
+  ...watchTank(webhook),
   title: 'Dehumidifier level',
-  signals: { level: { source, path: 'level' } },
-  when: { signal: 'level', above: 90 },
+  signals: { level: { webhook, path: 'level' } },
+  trigger: { kind: 'state', when: { signal: 'level', above: 90 } },
 })
 
 test('once the chat goes quiet, a candidate becomes a monitor, said in one line, through a set-up step that can only read and stays out of the chat, and a stopped one never comes back', async () => {
@@ -81,7 +87,7 @@ test('once the chat goes quiet, a candidate becomes a monitor, said in one line,
   const candidates: string[] = []
   const setupTools: string[][] = []
   let about = 'the dehumidifier tank'
-  let source = ''
+  let tankWebhook = ''
   /**
    * What the next step does: watch the tank and its level in one answer,
    * the tank alone, or read a level that fails.
@@ -117,9 +123,9 @@ test('once the chat goes quiet, a candidate becomes a monitor, said in one line,
         return fauxAssistantMessage(
           [
             fauxToolCall('mcp__home__drain', {}),
-            fauxToolCall('watch', watchTank(source)),
+            fauxToolCall('watch', watchTank(tankWebhook)),
             ...(plan === 'both'
-              ? [fauxToolCall('watch', watchLevel(source))]
+              ? [fauxToolCall('watch', watchLevel(tankWebhook))]
               : []),
           ],
           { stopReason: 'toolUse' },
@@ -171,18 +177,15 @@ test('once the chat goes quiet, a candidate becomes a monitor, said in one line,
 
   // Tools alone are nothing to watch, nor is a webhook with no message yet:
   // what's said then is never checked.
-  const webhook = await host.workspace().monitors.sources.add({
-    name: 'Hallway',
-    familiars: [host.familiar().id],
-  })
-  source = webhook.id
+  const webhook = await homeWebhook(host, host.familiar().id)
+  tankWebhook = webhook.id
   await host.say('The dehumidifier tank was full again.')
   await idle()
   clock.advanceTo(timeAt('2026-03-06 09:00'))
   await idle()
   expect(candidates).toEqual([])
   // Already full when watched: no notice for it until it's full again.
-  await host.workspace().monitors.push(webhook.token, { full: true, level: 95 })
+  await webhook.send({ full: true, level: 95 })
 
   // Each message puts the check off until ten quiet minutes after it. A
   // message the chat acted on is left out.
@@ -205,7 +208,7 @@ test('once the chat goes quiet, a candidate becomes a monitor, said in one line,
   expect(candidates[0]).toContain('I never notice until the morning.')
   expect(candidates[0]).not.toContain('Put the fan on')
   expect(candidates[0]).not.toContain('Open the vent')
-  expect(candidates[0]).toContain('Can read: webhooks Hallway.')
+  expect(candidates[0]).toContain('Can read: webhooks Home.')
 
   // Only one line shows. The step was never offered the drain,
   // and calling it anyway ran nothing.
@@ -255,7 +258,7 @@ test('once the chat goes quiet, a candidate becomes a monitor, said in one line,
   })
   await host.workspace().monitors.settled()
   await idle()
-  expect(await dm()).not.toContain(watchTank(source).text)
+  expect(await dm()).not.toContain(watchTank(tankWebhook).text)
   expect((await host.familiar().monitors.list())[0]?.state?.status).toBe(
     'firing',
   )

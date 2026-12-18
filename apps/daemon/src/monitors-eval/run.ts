@@ -1,4 +1,4 @@
-import type { Monitor } from '@familiar-ai/core'
+import type { Monitor, RoomApi } from '@familiar-ai/core'
 import { replyTo } from '@familiar-ai/core/diagnostics'
 import {
   createMeter,
@@ -18,6 +18,24 @@ export type ScenarioResult = Score & {
   /** What it wrote. */
   monitors: Monitor[]
   tokens: TokenTotals
+}
+
+/** Says `text` in `dm` as the person, and returns the Familiar's reply, '' if none. */
+export async function ask(
+  dm: RoomApi,
+  requestId: string,
+  text: string,
+  meter: Meter,
+) {
+  const entry = await dm.post({ author: PERSON, text, requestId })
+  const answer = await within(
+    REPLY_TIMEOUT,
+    `${requestId} got no reply in time.`,
+    replyTo(dm, entry),
+    meter,
+  )
+  meter.check()
+  return answer.outcome === 'answered' ? replyText(answer.messages) : ''
 }
 
 /**
@@ -43,21 +61,7 @@ export async function runScenario(
   try {
     const replies: string[] = []
     for (const [index, text] of scenario.say.entries()) {
-      const entry = await opened.dm.post({
-        author: PERSON,
-        text,
-        requestId: `${scenario.id}:${index}`,
-      })
-      const answer = await within(
-        REPLY_TIMEOUT,
-        `${scenario.id} got no reply in time.`,
-        replyTo(opened.dm, entry),
-        meter,
-      )
-      meter.check()
-      replies.push(
-        answer.outcome === 'answered' ? replyText(answer.messages) : '',
-      )
+      replies.push(await ask(opened.dm, `${scenario.id}:${index}`, text, meter))
     }
     const monitors = await opened.familiar.monitors.list()
     const fired = await opened.replay()

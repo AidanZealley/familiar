@@ -469,7 +469,7 @@ export type Workspace = {
   mcp: McpApi
   /** A Familiar's connection tools, run by a person with no model. */
   tools: ToolRunsApi
-  /** Where monitors' values come from, and the way in for webhooks. */
+  /** The webhooks Familiars can watch, and the way in for their messages. */
   monitors: WorkspaceMonitorsApi
   /** Questions for the person while Familiars work, which the chat shows. */
   questions: Pick<QuestionsApi, 'answer'>

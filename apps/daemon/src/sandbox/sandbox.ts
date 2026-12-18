@@ -1,5 +1,6 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { JsonObject } from '@earendil-works/pi-durable'
 
 /**
  * The sandbox: the real daemon on a real model, over seeded data that
@@ -19,3 +20,15 @@ export const HOME_PORT = 4320
 export const DATABASE = 'familiar.sqlite'
 /** The mock home's entity states, which only the home writes. */
 export const HOME_FILE = 'home.json'
+
+/**
+ * The webhooks the page sends to by hand, by name, each with its messages
+ * by their buttons: the same one each time, as a doorbell's is.
+ */
+export const PLAY_WEBHOOKS: Record<string, Record<string, JsonObject>> = {
+  Doorbell: { Ring: { event: 'ring', door: 'front' } },
+  Builds: {
+    'Build passed': { project: 'website', branch: 'main', status: 'passed' },
+    'Build failed': { project: 'website', branch: 'main', status: 'failed' },
+  },
+}

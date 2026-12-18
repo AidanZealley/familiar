@@ -40,6 +40,8 @@ export type {
   NOTICE_KIND,
   NoticeAction,
   NoticeData,
+  REPEATS_KIND,
+  RepeatsData,
   WATCHING_KIND,
   WatchingData,
   TOOL_RUN_KIND,
@@ -86,9 +88,11 @@ export type {
   RemovedMonitor,
   SeeLess,
   SignalRef,
-  SourceHealth,
   Tag,
-  WebhookSource,
+  LatestValue,
+  Trigger,
+  Webhook,
+  WebhookView,
 } from '../monitors/index.ts'
 export type { PushHost, PushSubscriptionJson } from './push.ts'
 export type {

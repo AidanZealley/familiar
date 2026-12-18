@@ -38,6 +38,24 @@ export function signalsIn(condition: Condition): string[] {
   return [condition.signal]
 }
 
+/** `condition` with each signal's name replaced by `nameOf` it. */
+export function renamed(
+  condition: Condition,
+  nameOf: (name: string) => string,
+): Condition {
+  const rename = (node: Condition) => renamed(node, nameOf)
+  if ('all' in condition) {
+    return { all: condition.all.map(rename) }
+  }
+  if ('any' in condition) {
+    return { any: condition.any.map(rename) }
+  }
+  if ('not' in condition) {
+    return { not: rename(condition.not) }
+  }
+  return { ...condition, signal: nameOf(condition.signal) }
+}
+
 /** Whether `condition` uses `changed` anywhere. */
 export const usesChanged = (condition: Condition): boolean =>
   'all' in condition
@@ -53,7 +71,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 
 /**
  * Every way `value` isn't a condition over `names`, each at its place
- * under `at` (such as `when.all[0].above`); none if it is one.
+ * under `at` (such as `trigger.when.all[0].above`); none if it is one.
  */
 export function conditionProblems(
   value: unknown,

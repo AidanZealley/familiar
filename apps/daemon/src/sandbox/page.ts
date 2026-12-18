@@ -1,4 +1,4 @@
-/** The mock home's page: take it offline, change entities, push webhooks. */
+/** The mock home's page: take it offline, change entities, send to webhooks. */
 export const HOME_PAGE = `<!doctype html>
 <html lang="en">
 <head>
@@ -16,7 +16,9 @@ export const HOME_PAGE = `<!doctype html>
   .row .id { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .row .area { opacity: .6; width: 96px; flex: none; }
   .row input, .row select { width: 128px; flex: none; }
-  .source textarea { width: 100%; box-sizing: border-box; height: 64px; }
+  .webhook { margin-bottom: 16px; }
+  .webhook button { margin: 4px 8px 4px 0; }
+  .webhook textarea { width: 100%; box-sizing: border-box; height: 64px; }
   #status { min-height: 1.4em; opacity: .7; }
 </style>
 </head>
@@ -24,8 +26,8 @@ export const HOME_PAGE = `<!doctype html>
 <h1>Sandbox home</h1>
 <label><input type="checkbox" id="online"> Online (off: its tools fail and it sends no changes)</label>
 <p id="status"></p>
-<h2>Other webhook sources</h2>
-<div id="sources"></div>
+<h2>Other webhooks</h2>
+<div id="webhooks"></div>
 <h2>Entities</h2>
 <input type="search" id="filter" placeholder="Filter by ID, area or state">
 <div id="entities"></div>
@@ -62,20 +64,32 @@ function showEntities() {
     }))
 }
 
-function showSources(sources) {
-  $('sources').replaceChildren(...(sources.length ? sources.map((s) => {
+async function sendTo(webhook, what, text) {
+  try { JSON.parse(text) } catch { return say('That is not JSON.') }
+  const response = await fetch('/send/' + encodeURIComponent(webhook.token), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text,
+  })
+  say(response.ok
+    ? new Date().toLocaleTimeString() + ': ' + webhook.name + ', ' + what + ' sent.'
+    : 'Not sent: ' + response.status)
+}
+
+function button(label, onclick) {
+  return Object.assign(document.createElement('button'), { textContent: label, onclick })
+}
+
+function showWebhooks(webhooks) {
+  $('webhooks').replaceChildren(...(webhooks.length ? webhooks.map((webhook) => {
     const box = document.createElement('div')
-    box.className = 'source'
-    box.innerHTML = '<strong></strong><textarea>{"ringing": true}</textarea><button>Push</button>'
-    box.querySelector('strong').textContent = s.name
-    box.querySelector('button').onclick = async () => {
-      const text = box.querySelector('textarea').value
-      try { JSON.parse(text) } catch { return say('That is not JSON.') }
-      const response = await fetch('/push/' + encodeURIComponent(s.token), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text,
-      })
-      say(response.ok ? 'Pushed to ' + s.name + '.' : 'Push failed: ' + response.status)
-    }
+    box.className = 'webhook'
+    box.innerHTML = '<strong></strong><div></div><textarea></textarea>'
+    box.querySelector('strong').textContent = webhook.name
+    const messages = Object.entries(webhook.messages)
+    box.querySelector('div').append(...messages.map(([label, message]) =>
+      button(label, () => sendTo(webhook, label, JSON.stringify(message)))))
+    const field = box.querySelector('textarea')
+    field.value = JSON.stringify(messages[0]?.[1] ?? { hello: 'there' })
+    box.append(button('Send this', () => sendTo(webhook, 'message', field.value)))
     return box
   }) : [Object.assign(document.createElement('p'), { textContent: 'None, or the daemon is not running.' })]))
 }
@@ -85,7 +99,7 @@ async function load() {
   $('online').checked = state.online
   entities = state.entities
   showEntities()
-  showSources(state.sources)
+  showWebhooks(state.webhooks)
 }
 $('online').onchange = async () => {
   await post('/online', { online: $('online').checked })

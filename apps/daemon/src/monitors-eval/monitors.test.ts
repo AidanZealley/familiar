@@ -57,12 +57,12 @@ test('a scenario runs from the conversation to the score', async () => {
               // through the script's own call, and the webhook in the list.
               fauxToolCall('codemode', {
                 code: `const listed = JSON.stringify(await tools.monitors__list({}))
-const source = /([0-9a-f-]{36}) \\(Home\\)/.exec(listed)[1]
+const webhook = /([0-9a-f-]{36}) \\(Home\\)/.exec(listed)[1]
 await tools.monitors__watch({
   title: 'Tank full',
   text: 'The dehumidifier tank is full.',
-  signals: { tank: { source, path: 'binary_sensor.dehumidifier_tank_full' } },
-  when: { signal: 'tank', is: 'on' },
+  signals: { tank: { webhook, subject: 'binary_sensor.dehumidifier_tank_full', path: 'state' } },
+  trigger: { kind: 'state', when: { signal: 'tank', is: 'on' } },
   proactivity: 'notify',
 })`,
               }),
