@@ -52,18 +52,18 @@ import {
 } from '../workspace/familiars.ts'
 import type { DryRun } from './index.ts'
 import { Monitors, type Monitor, type NewMonitor } from './monitors.ts'
-import { granted, Sources } from './sources.ts'
 import { watchFor, watchParameters, type WatchArgs } from './tools.ts'
 
 /**
- * Automatic monitors, apart from the chat and from memory. When a
- * Familiar's conversation goes quiet, one small call reads what people
- * said since the last check, leaving out every message the chat acted on,
- * and may name one that shows someone cares about the state of something
- * the Familiar can read. A set-up step then looks for a value that tells it,
- * in a conversation of its own with only two tools (`read`, read-only
- * connection tools, and `watch`), and writes the monitor, which announces
- * itself: the only thing either puts in a room.
+ * Automatic monitors, apart from the chat and from memory. When a Familiar's
+ * conversation goes quiet and it has something to watch (a webhook that has
+ * had a message, or a connection offering resources), one small call reads
+ * what people said since the last check, leaving out every message the chat
+ * acted on, and may name one that shows someone cares about the state of
+ * something the Familiar can watch. A set-up step then looks for a value
+ * that tells it, in a conversation of its own with only two tools (`read`,
+ * for looking things up with read-only connection tools, and `watch`), and
+ * writes the monitor. One line saying so is all either puts in a room.
  *
  * State, each with one writer (the whole model is in
  * .plans/monitors-stage5-reset.md):
@@ -97,7 +97,7 @@ const MESSAGES = 4_000
 /** How much of one message it reads. */
 const MESSAGE = 600
 
-/** How much of a tool's text a set-up step reads. */
+/** How much of a tool's text, or a webhook's latest value, a set-up step reads. */
 const READ = 6_000
 
 /** The most tool rounds a set-up step takes. */
@@ -252,9 +252,9 @@ None is worth watching when it:
 Answer with one line: "none", or the number of the one message worth watching and what to keep an eye on in a few words, as "2: the dehumidifier tank". Most of the time, "none".`
 
 /** The set-up step's instructions: fixed, so every step's start is the same. */
-export const SETUP_INSTRUCTIONS = `You set up a monitor for an assistant: a condition on a value it can read, after which it tells a person when the condition holds. Nobody sees this but the monitor's announce line.
+export const SETUP_INSTRUCTIONS = `You set up a monitor for an assistant: a condition on a value that's sent to it, after which it tells a person when the condition holds. Nobody sees what you write here.
 
-You're given what a person said, what to keep an eye on, and what the assistant can read. Find the one value that tells this: read a tool's output first with \`read\` (with \`find\` and a few words to see only what mentions them; if nothing does, try other words or read it whole), then call \`watch\` for it, choosing proactivity as they'd want it (quiet is fine at night). If nothing you can read tells this, or it's already watched, call nothing and answer only "Nothing to watch."`
+You're given what a person said, what to keep an eye on, and what the assistant can watch: webhook sources, with their latest values, and resources. Find the one value in them that tells this and call \`watch\` for it, choosing proactivity as they'd want it (quiet is fine at night). A tool can't be watched, only looked at first with \`read\`, such as for which states a device reports (with \`find\` and a few words to see only what mentions them; if nothing does, try other words or read it whole). If nothing you can watch tells this, or it's already watched, call nothing and answer only "Nothing to watch."`
 
 /** A person's message as a suggestion call shows it, unnumbered. */
 export const messageLine = (
@@ -271,7 +271,7 @@ export const messageLine = (
     message.reads.length ? `\n  (looked at: ${message.reads.join('; ')})` : ''
   }`
 
-/** What a Familiar can read, watches, was stopped from and looked for, as a call reads it. */
+/** What a Familiar can watch, watches, was stopped from and looked for, as a call reads it. */
 export const watchingText = ({
   connections,
   readable,
@@ -405,8 +405,6 @@ const readLine = (tool: string, args: JsonObject) =>
 export type SetupOptions = {
   models: Pick<Models, 'getModel' | 'completeSimple'>
   tools: Pick<ToolRunsApi, 'list' | 'read'>
-  /** The MCP connections `familiar` uses, as of `tx`. */
-  connections: (tx: Tx, familiar: FamiliarId) => Promise<string[]>
   /** What a Familiar's memory, and so these calls, run on. */
   memoryOf: (tx: Tx, record: FamiliarRecord) => Promise<ModelChoice>
   /** Admits one proactive call under the month's cap. */
@@ -419,12 +417,11 @@ export type SetupOptions = {
   resources: (
     familiar: FamiliarId,
   ) => Promise<{ connection: string; uri: string; name?: string }[]>
-  /** Creates an automatic monitor (see `addMonitor`), announcing it. */
+  /** Creates an automatic monitor (see `addMonitor`), saying in its room what it's about. */
   create: (
     familiar: FamiliarId,
     monitor: NewMonitor,
-    announce: string,
-    id: string,
+    step: { id: string; about: string },
   ) => Promise<{ monitor: Monitor; dryRun: DryRun }>
   timeZone: string
   now: () => number
@@ -433,15 +430,33 @@ export type SetupOptions = {
 
 export function createSetup(harness: Harness, options: SetupOptions) {
   /**
-   * What `familiar` can watch, watches, stopped and looked for, in about
-   * `LISTED` characters of titles; undefined when it can read nothing.
+   * What can tell `familiar` of a change now: webhook sources that have had
+   * a message, and resources. Asks its connections, so never in a commit.
    */
-  const summary = async (tx: Tx, familiar: FamiliarId) => {
-    const connections = await options.connections(tx, familiar)
-    const sources = await tx.doc(Sources)
-    const readable = Object.values(sources.sources)
-      .filter(({ id }) => granted(sources, id, familiar))
-      .map(({ name }) => name)
+  const watchable = async (familiar: FamiliarId) => {
+    const [sources, resources] = await Promise.all([
+      options.sources(familiar),
+      options.resources(familiar).catch(() => []),
+    ])
+    return {
+      sources: sources.filter(({ value }) => value !== undefined),
+      resources,
+    }
+  }
+
+  /**
+   * What `familiar` can watch, watches, stopped and looked for, in about
+   * `LISTED` characters of titles; undefined when it can watch nothing.
+   */
+  const summary = async (
+    tx: Tx,
+    familiar: FamiliarId,
+    { sources, resources }: Awaited<ReturnType<typeof watchable>>,
+  ) => {
+    const readable = sources.map(({ name }) => name)
+    const connections = [
+      ...new Set(resources.map(({ connection }) => connection)),
+    ]
     if (!connections.length && !readable.length) {
       return undefined
     }
@@ -490,7 +505,7 @@ export function createSetup(harness: Harness, options: SetupOptions) {
 
   /**
    * The set-up step's input: the candidate, the time, and what the
-   * Familiar can read. Everything that varies is here, after the fixed
+   * Familiar can watch and look at. Everything that varies is here, after the fixed
    * instructions and tools, so each step's start is the same.
    */
   const stepInput = async (
@@ -499,9 +514,8 @@ export function createSetup(harness: Harness, options: SetupOptions) {
     said: Said,
     about: string,
   ) => {
-    const [sources, resources, tools] = await Promise.all([
-      options.sources(familiar),
-      options.resources(familiar).catch(() => []),
+    const [{ sources, resources }, tools] = await Promise.all([
+      watchable(familiar),
       options.tools.list(familiar),
     ])
     const readers = tools.filter(
@@ -529,7 +543,7 @@ export function createSetup(harness: Harness, options: SetupOptions) {
         sources
           .map(
             ({ id, name, value }) =>
-              `${name} (${id}): ${clip(JSON.stringify(value ?? null), 400)}`,
+              `${name} (${id}): ${clip(JSON.stringify(value), READ)}`,
           )
           .join('; ') || 'none'
       }.`,
@@ -584,9 +598,9 @@ export function createSetup(harness: Harness, options: SetupOptions) {
   const watchTool = defineTool({
     name: 'watch',
     description:
-      'Watch one value: when the condition holds, the person is told. Signals: { tool, args, path } (a read-only tool, polled), { source, path } (a webhook source) or { connection, resource, path }. A path is a dot path into the value, never a list position.',
+      'Watch one value: when the condition holds, the person is told. Signals: { source, path } (a webhook source) or { connection, resource, path }. A path is a dot path into the value, never a list position.',
     parameters: watchParameters,
-    // The monitor's ID is the step's, and it's announced in the commit
+    // The monitor's ID is the step's, and its room is told in the commit
     // that makes it: a rerun finds it made and changes nothing.
     replay: 'safe',
     execute: async (args, api, context) => {
@@ -612,8 +626,11 @@ export function createSetup(harness: Harness, options: SetupOptions) {
         }
       }
       const text = await watchFor(
-        (monitor, announce) =>
-          options.create(familiar, monitor, announce, setup.monitor),
+        (monitor) =>
+          options.create(familiar, monitor, {
+            id: setup.monitor,
+            about: setup.about,
+          }),
         args as WatchArgs,
         setup.room,
         setup.creator,
@@ -773,9 +790,10 @@ export function createSetup(harness: Harness, options: SetupOptions) {
     initial: () => ({ phase: 'wait' }),
     phases: {
       // Decided in one commit: finish, sleep until quiet, or check.
-      wait: (task, runtime, context) =>
-        runtime.commit(async (tx) => {
-          const { familiar } = task.input
+      wait: async (task, runtime, context) => {
+        const { familiar } = task.input
+        const found = await watchable(familiar)
+        await runtime.commit(async (tx) => {
           if (!(await tx.doc(Familiars)).familiars[familiar]) {
             return finished
           }
@@ -835,7 +853,7 @@ export function createSetup(harness: Harness, options: SetupOptions) {
           // Only messages whose turns have finished: an open one waits.
           const ready = open ? said.slice(0, -1) : said
           const watching = ready.length
-            ? await summary(tx, familiar)
+            ? await summary(tx, familiar, found)
             : undefined
           if (!watching) {
             if (through !== undefined && !open) {
@@ -887,7 +905,8 @@ export function createSetup(harness: Harness, options: SetupOptions) {
               memory: await options.memoryOf(tx, record),
             }),
           }
-        }, context),
+        }, context)
+      },
 
       suggest: async (task, runtime, context) => {
         const step = task.state.checkpoint

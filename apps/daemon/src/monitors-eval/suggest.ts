@@ -273,8 +273,8 @@ export async function runSuggest(
         `${index + 1}. ${messageLine({ who: 'Aidan', place: 'your DM with Aidan', at: AT + index * 60_000, text, reads }, EVAL_TIME_ZONE)}`,
     )
     const watching = watchingText({
-      connections: ['home'],
-      readable: [],
+      connections: [],
+      readable: ['Home'],
       watched: (each.watched ?? []).join('; '),
       stopped: (each.stopped ?? []).join('; '),
       nothing: (each.looked ?? []).join('; '),

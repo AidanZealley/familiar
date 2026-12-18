@@ -8,6 +8,7 @@ import { Reply } from '../reply'
 import { Handoff } from './components/handoff'
 import { TranscriptGap } from './components/transcript-gap'
 import { MonitorNotice } from './components/monitor-notice'
+import { MonitorWatching } from './components/monitor-watching'
 import { RoomNote } from './components/room-note'
 import { ScheduledPrompt } from './components/scheduled-prompt'
 import { ToolRun } from './components/tool-run'
@@ -63,6 +64,8 @@ export const TranscriptItem = ({
           <MonitorNotice notice={item} />
         </FamiliarTurn>
       )
+    case 'watching':
+      return <MonitorWatching watching={item} className={gutter} />
     case 'reply':
       // Saying nothing is shown once, as a line of its own.
       if (item.quiet) {

@@ -259,15 +259,11 @@ export type NoticeData = {
   familiar: FamiliarId
   /** The monitor, by its ID. */
   monitor: string
-  /**
-   * The occurrence it tells of; absent on a new monitor's announcement,
-   * which says what it will watch and has no actions, and on a no-data
-   * notice.
-   */
+  /** The occurrence it tells of; absent on a no-data notice. */
   occurrence?: string
   /**
-   * Only on a no-data notice: since when the sources its monitor fires on
-   * have had no value. It has no occurrence and no actions.
+   * Only on a no-data notice: since when a resource its monitor fires on
+   * has had no value. It has no occurrence and no actions.
    */
   silent?: number
   title: string
@@ -275,7 +271,7 @@ export type NoticeData = {
   text: string
   /**
    * Each signal's value when it fired, by the monitor's names for them;
-   * null where unknown. An announcement's are the values when written.
+   * null where unknown.
    */
   values: Record<string, JsonValue>
   picture?: ImageRef
@@ -284,6 +280,28 @@ export type NoticeData = {
   /** When it was posted, in ms since the epoch. */
   at: number
 }
+
+/** The entry kind posted when a Familiar sets up a monitor nobody asked for. */
+export const WATCHING_KIND = 'familiar.watching'
+
+/**
+ * Says a Familiar now keeps an eye on something, unasked. Hosts word it and
+ * may offer to stop the monitor, if it's still there.
+ */
+export type WatchingData = {
+  familiar: FamiliarId
+  /** The monitor, by its ID. */
+  monitor: string
+  /** What it keeps an eye on, in a few words, such as "the dehumidifier tank". */
+  about: string
+  /** When it was posted, in ms since the epoch. */
+  at: number
+}
+
+/** What monitors post: a notice, or that a Familiar set one up unasked. */
+export type MonitorEntry =
+  | { kind: typeof NOTICE_KIND; data: NoticeData }
+  | { kind: typeof WATCHING_KIND; data: WatchingData }
 
 /** A room's record of a reminder falling due; a turn answers it like a message. */
 export type RoomScheduledData = {
@@ -304,7 +322,7 @@ export type RoomEntry =
   | { kind: typeof HANDOFF_KIND; data: HandoffData }
   | { kind: typeof NOTE_KIND; data: NoteData }
   | { kind: typeof TOOL_RUN_KIND; data: ToolRunData }
-  | { kind: typeof NOTICE_KIND; data: NoticeData }
+  | MonitorEntry
 
 /** What a reply says, without its tool calls: what a room shows of it. */
 export const replyText = (reply: ReplyData) =>
@@ -431,6 +449,9 @@ function previewOf(
     // Its run's reply or failure is what's worth showing, if it has one.
     case SCHEDULED_KIND:
     case TOOL_RUN_KIND:
+      return undefined
+    // An aside, which doesn't make a room unread.
+    case WATCHING_KIND:
       return undefined
     case NOTE_KIND:
       return {
@@ -641,6 +662,7 @@ function recipients(
     case HANDOFF_KIND:
     case TOOL_RUN_KIND:
     case NOTICE_KIND:
+    case WATCHING_KIND:
       return []
     case SCHEDULED_KIND:
       return [{ familiar: entry.data.familiar, addressed: 'schedule' }]

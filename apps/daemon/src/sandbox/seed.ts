@@ -2,6 +2,7 @@ import { cpSync, existsSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { openDemo } from '../demo/demo.ts'
+import { HOME_SOURCE } from '../monitors-eval/home.ts'
 import { ensureDataDir, resolvePaths } from '../paths.ts'
 import { saveSettings } from '../settings.ts'
 import { webPlugin } from '../web/plugin.ts'
@@ -10,8 +11,8 @@ import { DATABASE, HOME_PORT } from './sandbox.ts'
 /**
  * Fills `dir` with the demo's household, played by its scripted models,
  * then fitted to the real daemon: every Familiar on the default model with
- * web tools and the mock home, and a webhook source. Written under another
- * name and renamed when done, so a seed cut short is never served.
+ * web tools and the mock home, its webhook source and another. Written under
+ * another name and renamed when done, so a seed cut short is never served.
  */
 export async function seed(dir: string) {
   ensureDataDir(dir)
@@ -49,10 +50,12 @@ export async function seed(dir: string) {
         await workspace.mcp.remove(connection.name)
       }
     }
-    await workspace.monitors.sources.add({
-      name: 'Doorbell',
-      familiars: familiars.map(({ id }) => id),
-    })
+    for (const name of [HOME_SOURCE, 'Doorbell']) {
+      await workspace.monitors.sources.add({
+        name,
+        familiars: familiars.map(({ id }) => id),
+      })
+    }
   } finally {
     await workspace.dismiss()
   }

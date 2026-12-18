@@ -40,6 +40,8 @@ export type {
   NOTICE_KIND,
   NoticeAction,
   NoticeData,
+  WATCHING_KIND,
+  WatchingData,
   TOOL_RUN_KIND,
   ToolRunData,
   NoteData,

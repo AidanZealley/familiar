@@ -9,7 +9,7 @@ import {
 } from '@familiar-ai/core'
 import { createClock } from '../memory-eval/clock.ts'
 import { openDaemonWorkspace } from '../workspace.ts'
-import { createHome, TOOLS } from './home.ts'
+import { connectHome, createHome } from './home.ts'
 import type { Scenario } from './scenarios.ts'
 
 /**
@@ -20,8 +20,6 @@ import type { Scenario } from './scenarios.ts'
 const MINUTE = 60_000
 const START = new Date('2026-12-16T12:00:00').getTime()
 export const PERSON = { id: 'sam', name: 'Sam' }
-const SERVER = 'home'
-export const toolName = (tool: string) => `mcp__${SERVER}__${tool}`
 
 /** Waits, in real time, for work the replay set off. */
 async function until(what: string, done: () => boolean | Promise<boolean>) {
@@ -62,43 +60,39 @@ export async function openHomeWorkspace(
   )
 
   try {
-    await workspace.mcp.add({
-      name: SERVER,
-      transport: { type: 'stdio', command: SERVER, args: [] },
-    })
-    await until('the home to connect', async () =>
-      (await workspace.connections.list()).some(
-        (connection) =>
-          connection.kind === 'mcp' && connection.status.type === 'connected',
-      ),
-    )
     const familiar = workspace.familiars.get(familiarId)!
-    await familiar.setCapabilities({ mcp: [SERVER] })
+    const other =
+      scenario.watched &&
+      (await workspace.familiars.create({ name: scenario.watched.by }))
+    const { source, send } = await connectHome(workspace, home, [
+      familiarId,
+      ...(other ? [other.id] : []),
+    ])
     const roomFor = async (id: FamiliarId) =>
       (await workspace.rooms.get(await workspace.rooms.dm(id, PERSON.id)))!
     const dm = await roomFor(familiarId)
 
-    const familiars = [familiarId]
-    if (scenario.watched) {
-      const { by, entity, is } = scenario.watched
-      const other = await workspace.familiars.create({ name: by })
-      await other.setCapabilities({ mcp: [SERVER] })
-      familiars.push(other.id)
-      await workspace.familiars.get(other.id)!.monitors.create({
-        room: (await roomFor(other.id)).id,
-        people: [PERSON.id],
-        creator: PERSON,
-        signals: {
-          state: {
-            tool: toolName(TOOLS.state),
-            args: { entity_id: entity },
-            path: 'state',
-          },
-        },
-        when: { signal: 'state', is },
-        notice: { title: home.get(entity).name, text: 'It happened.' },
-        proactivity: 'notify',
-      })
+    /** A monitor written by hand: `by` watches `entity` for `is`. */
+    const watch = async (
+      entity: string,
+      is: string,
+      { title = home.get(entity).name, seconds = 0, by = familiarId } = {},
+    ) =>
+      (
+        await workspace.familiars.get(by)!.monitors.create({
+          room: (await roomFor(by)).id,
+          people: [PERSON.id],
+          creator: PERSON,
+          signals: { state: { source, path: entity } },
+          when: { signal: 'state', is },
+          ...(seconds && { for: seconds * 1000 }),
+          notice: { title, text: 'It happened.' },
+          proactivity: 'notify',
+        })
+      ).monitor
+    if (scenario.watched && other) {
+      const { entity, is } = scenario.watched
+      await watch(entity, is, { by: other.id })
     }
 
     const delivered = async () => {
@@ -126,13 +120,14 @@ export async function openHomeWorkspace(
     const replay = async () => {
       const start = clock.now()
       const fired: number[] = []
-      // From none, so a monitor that fires on its first read is minute 0's.
+      // From none, so a monitor that fired as it was made is minute 0's.
       let seen = 0
       /**
-       * Waits for the polls the clock set off and the evaluator's work on
-       * them, then for their notices to be delivered.
+       * Sends the home's states as they are, waits for the evaluator's work
+       * on them and on the clock, then for their notices to be delivered.
        */
       const settle = async (what: string) => {
+        await send()
         await workspace.monitors.settled()
         await until(`${what}'s notices`, delivered)
         const count = await occurrences()
@@ -140,46 +135,29 @@ export async function openHomeWorkspace(
           fired.push(Math.round((clock.now() - start) / MINUTE))
         }
       }
-      // Each poller reads once as it starts.
       await settle('minute 0')
       const { minutes = 0, timeline = [] } = scenario
       for (let minute = 1; minute <= minutes; minute++) {
+        // First, so a window that ends now does so before this minute's changes.
+        clock.advanceTo(start + minute * MINUTE)
         for (const { at, entity, state } of timeline) {
           if (at === minute) {
             home.set(entity, state)
           }
         }
-        // Due polls start as the clock moves, so `settled` waits for them.
-        clock.advanceTo(start + minute * MINUTE)
         await settle(`minute ${minute}`)
       }
       return fired
     }
 
-    return { home, workspace, familiar, dm, clock, storage, replay }
+    return { workspace, familiar, dm, clock, watch, replay }
   } catch (error) {
     await workspace.dismiss()
     throw error
   }
 }
 
-/** The entity a monitor's signal reads, or a description of what else it does. */
-export function entityOf(
-  home: ReturnType<typeof createHome>,
-  { tool, args, path }: { tool: string; args: object; path: string },
-) {
-  const given = args as Record<string, unknown>
-  if (tool === toolName(TOOLS.state) && path === 'state') {
-    return String(given.entity_id)
-  }
-  const [index, field] = path.split('.')
-  if (tool === toolName(TOOLS.live) && field === 'state') {
-    return home.live(given)[Number(index)]?.entity_id ?? path
-  }
-  return `${tool} ${path}`
-}
-
-export const names = (when: Monitor['when']): string[] =>
+const names = (when: Monitor['when']): string[] =>
   'all' in when
     ? when.all.flatMap(names)
     : 'any' in when
@@ -187,6 +165,15 @@ export const names = (when: Monitor['when']): string[] =>
       : 'not' in when
         ? names(when.not)
         : [when.signal]
+
+/** The entities `monitors` fire on: the home's webhook has each at its ID. */
+export const entitiesOf = (monitors: readonly Monitor[]) => [
+  ...new Set(
+    monitors.flatMap(({ when, signals }) =>
+      names(when).map((name) => signals[name]!.path),
+    ),
+  ),
+]
 
 export type Score = {
   passed: boolean
@@ -202,26 +189,12 @@ export type Score = {
 
 export function score(
   scenario: Scenario,
-  home: ReturnType<typeof createHome>,
   monitors: readonly Monitor[],
   fired: number[],
   reply?: string,
 ): Score {
   const failures: string[] = []
-  const entities = [
-    ...new Set(
-      monitors.flatMap((monitor) =>
-        names(monitor.when).map((name) => {
-          const ref = monitor.signals[name]!
-          return 'tool' in ref
-            ? entityOf(home, ref)
-            : 'source' in ref
-              ? `webhook ${ref.source}`
-              : `resource ${ref.connection} ${ref.resource}`
-        }),
-      ),
-    ),
-  ]
+  const entities = entitiesOf(monitors)
   const expected = scenario.entities ?? []
   const rightEntity =
     entities.length === expected.length &&

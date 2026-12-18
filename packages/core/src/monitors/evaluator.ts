@@ -3,12 +3,10 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import {
   defineDoc,
   type Harness,
-  type JsonObject,
   type SetTimer,
   type Tx,
 } from '@earendil-works/pi-durable'
-import type { McpResources } from '../mcp/manager.ts'
-import type { ToolRead, ToolRunsApi } from '../tool-runs/index.ts'
+import type { McpResources, ResourceRef } from '../mcp/manager.ts'
 import {
   familiarDoc,
   Familiars,
@@ -26,8 +24,8 @@ import {
 import {
   PushedValues,
   sourceOf,
+  sourceKey,
   Sources,
-  valueKey,
   type SignalRef,
   type SourcesState,
 } from './sources.ts'
@@ -40,10 +38,10 @@ import {
 export const MonitorStates = defineDoc<{
   states: Record<string, MonitorState>
   /**
-   * Monitors whose `when` reads nothing now, by ID: when the silence began
-   * and whether its no-data notice went out. Kept across restarts, so a
-   * long silence isn't timed from each one; dropped once every `when`
-   * signal has a value again, so each silence is told of once.
+   * Monitors whose `when` reads a resource with no value now, by ID: when
+   * the silence began and whether its no-data notice went out. Kept across restarts, so a
+   * long silence isn't timed from each one; dropped once each has a value
+   * again, so each silence is told of once.
    */
   silences?: Record<string, Silence>
 }>({
@@ -54,18 +52,15 @@ export const MonitorStates = defineDoc<{
   checkpointWhen: () => true,
 })
 
-/** How often a polled source is read. */
-export const POLL_EVERY_MS = 60_000
-
 /**
  * The least silence a no-data notice waits for, whatever a monitor's
- * `for`: a few missed polls, so one failed read, or a poller that hasn't
- * read yet, is never news.
+ * `for`: long enough for a server to restart and its connection to come
+ * back, so neither is news.
  */
-export const SILENT_AFTER_MS = 5 * POLL_EVERY_MS
+export const SILENT_AFTER_MS = 5 * 60_000
 
 /**
- * How long a monitor below follow-up must read nothing before it's told
+ * How long a monitor below follow-up must hear nothing before it's told
  * of: long enough that a device that's simply off overnight isn't news.
  */
 export const LONG_SILENCE_MS = 24 * 60 * 60_000
@@ -76,7 +71,7 @@ const LONGEST_TIMER_MS = 2 ** 31 - 1
 /** A monitor's silence: when it began, and whether it was told of. */
 export type Silence = { since: number; told?: true }
 
-/** How long `monitor`'s `when` must read nothing before its no-data notice. */
+/** How long `monitor`'s silence must last before its no-data notice. */
 const silenceWindow = (monitor: Monitor) =>
   Math.max(
     monitor.for ?? 0,
@@ -89,11 +84,14 @@ const endsAt = (monitor: Monitor) =>
 
 /** How a source is doing, kept in memory: a restart starts over. */
 export type SourceHealth = {
-  /** `waiting`: nothing yet since the workspace opened, nor stored. */
+  /**
+   * `waiting`: nothing yet since the workspace opened, nor stored. Only a
+   * resource is ever `failing`: a quiet webhook says nothing of its sender.
+   */
   status: 'ok' | 'failing' | 'waiting'
   /** When it last changed status. */
   since: number
-  /** A failing read's own words. */
+  /** A failing resource's own words. */
   message?: string
 }
 
@@ -167,7 +165,6 @@ export function readValue(text: string): JsonValue {
 }
 
 export type EvaluatorOptions = {
-  read: ToolRunsApi['read']
   /** Subscribes to an MCP resource until the returned function is called. */
   subscribe: McpResources['subscribe']
   now: () => number
@@ -178,20 +175,14 @@ export type EvaluatorOptions = {
    */
   onFire?: (tx: Tx, monitor: Monitor, occurrence: Occurrence) => Promise<void>
   /**
-   * Called in the commit that first finds a monitor's `when` reading
-   * nothing for longer than its window, once per silence: `since` is when
-   * it began.
+   * Called in the commit that first finds a resource a monitor's `when`
+   * reads silent for longer than its window, once per silence: `since` is
+   * when it began.
    */
   onSilent?: (tx: Tx, monitor: Monitor, since: number) => Promise<void>
   /** Hears what failed without stopping the evaluator. */
   report: (error: unknown) => void
 }
-
-/** What a poller reads, through its one Familiar's access. */
-type Poll = { familiar: FamiliarId; tool: string; args: JsonObject }
-
-/** A running poller or subscription: what writes one value key. */
-type Reader = { stop(): void }
 
 /**
  * The one evaluator of a workspace: an actor with a serial mailbox. It is
@@ -201,7 +192,7 @@ type Reader = { stop(): void }
  * changes values or what is watched, evaluates every monitor, commits the
  * transitions in one commit, and only then publishes the new values and
  * states. Restart is a reconcile, not a replay: stored states and values,
- * then polled and subscribed ones as they're read.
+ * then resources' as they're read again.
  */
 export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   const context = BACKGROUND_CONTEXT
@@ -213,16 +204,14 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   let states: Record<string, MonitorState> = {}
   /** As `MonitorStates.silences`. */
   let silences: Record<string, Silence> = {}
-  /** The latest value of each source in use, by value key; absent is unknown. */
+  /** The latest value of each source in use, by source key; absent is unknown. */
   let values = new Map<string, JsonValue>()
   const health = new Map<string, SourceHealth>()
   /**
-   * Running pollers and subscriptions by value key: each key's one writer,
-   * its results handled in this mailbox.
+   * What ends each resource's subscription, by source key: the key's one
+   * writer, its reads handled in this mailbox.
    */
-  const readers = new Map<string, Reader>()
-  /** Each poll under way: its read, then its result's turn in the mailbox. */
-  const polling = new Set<Promise<void>>()
+  const subscriptions = new Map<string, () => void>()
   let cancelTimer: (() => void) | undefined
   let loaded = false
   let stopped = false
@@ -256,20 +245,18 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     }
   }
 
-  /** A monitor's signal in `held`: undefined while unknown. */
-  const valueIn = (
-    held: ReadonlyMap<string, JsonValue>,
-    monitor: Monitor,
-    ref: SignalRef,
-  ) => pick(held.get(valueKey(monitor.familiar, ref)), ref.path)
+  /** A signal's value in `held`: undefined while unknown. */
+  const valueIn = (held: ReadonlyMap<string, JsonValue>, ref: SignalRef) =>
+    pick(held.get(sourceKey(ref)), ref.path)
 
   /**
-   * `monitor`'s silence in `held`: undefined while every signal its `when`
-   * reads has a value there (that alone ends a silence). A source with no
-   * value, or a value its path picks nothing from (a renamed entity), is
-   * silent. `since` is the earliest health `since` of the silent sources,
-   * or `time` for one with no health yet; `waiting` while one hasn't been
-   * read since the workspace opened, which decides nothing yet.
+   * `monitor`'s silence in `held`: undefined while every resource its
+   * `when` reads has a value there (that alone ends a silence). Webhooks
+   * are never silent: hearing nothing is normal for them. A resource with
+   * no value, or a value its path picks nothing from (a renamed entity), is
+   * silent. `since` is the earliest health `since` of the silent ones, or
+   * `time` for one with no health yet; `waiting` while one hasn't been read
+   * since the workspace opened, which decides nothing yet.
    */
   const silenceOf = (
     held: ReadonlyMap<string, JsonValue>,
@@ -278,8 +265,8 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   ) => {
     const keys = [...new Set(signalsIn(monitor.when))].flatMap((name) => {
       const ref = monitor.signals[name]!
-      return valueIn(held, monitor, ref) === undefined
-        ? [valueKey(monitor.familiar, ref)]
+      return 'resource' in ref && valueIn(held, ref) === undefined
+        ? [sourceKey(ref)]
         : []
     })
     if (keys.length === 0) {
@@ -322,14 +309,13 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     const nextSilences: Record<string, Silence> = {}
     const silenced: [Monitor, number][] = []
     for (const monitor of monitors) {
-      const read = (name: string) =>
-        valueIn(nextValues, monitor, monitor.signals[name]!)
+      const read = (name: string) => valueIn(nextValues, monitor.signals[name]!)
       // A change is from one known value to another.
       const changed = new Set(
         Object.entries(monitor.signals)
           .filter(([, ref]) => {
-            const before = valueIn(values, monitor, ref)
-            const after = valueIn(nextValues, monitor, ref)
+            const before = valueIn(values, ref)
+            const after = valueIn(nextValues, ref)
             return (
               before !== undefined &&
               after !== undefined &&
@@ -396,13 +382,13 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     states = next
     silences = nextSilences
     armTimer(time)
-    reconcileReaders()
+    reconcileSubscriptions()
   }
 
   /**
    * One timer, for the earliest deadline after `time`, the evaluation's:
-   * a `for` window's end, a follow-up monitor's silence growing long enough
-   * to tell of, or a retirement (one already due runs at once). Each is
+   * a `for` window's end, a silence growing long enough to tell of, or a
+   * retirement (one already due runs at once). Each is
    * derived from what's stored, so a restart arms them again.
    */
   const armTimer = (time: number) => {
@@ -450,130 +436,65 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   }
 
   /**
-   * A read's result for `key`, in the mailbox: its value or unknown, and
-   * the source's health. Nothing once its reader stopped: its source is no
-   * longer watched, so it has no value to set.
+   * Subscribes to the resource kept under `key`: the connection reads it
+   * once it's subscribed and again on each change, and says when it's lost.
+   * Each read is settled in the mailbox, unless its subscription has ended
+   * by then: no monitor reads it, so it has no value to set.
    */
-  const settle = async (
-    key: string,
-    running: () => boolean,
-    result:
-      | { outcome: 'read'; text: string }
-      | { outcome: 'failed' | 'unavailable'; message?: string },
-  ) => {
-    if (!running()) {
-      return
-    }
-    if (result.outcome === 'read') {
-      setHealth(key, 'ok')
-    } else {
-      setHealth(
-        key,
-        'failing',
-        result.outcome === 'failed'
-          ? result.message
-          : "The tool is not one of the Familiar's read-only tools now.",
-      )
-    }
-    await evaluateAll(
-      new Map([
-        [key, result.outcome === 'read' ? readValue(result.text) : undefined],
-      ]),
-    )
-  }
-
-  /**
-   * Subscribes to a resource: the connection reads it once it's
-   * subscribed and again on each change, and says when it's lost.
-   */
-  const startSubscription = (
-    key: string,
-    resource: { connection: string; uri: string },
-  ): Reader => {
+  const startSubscription = (key: string, resource: ResourceRef) => {
     let running = true
     setHealth(key, 'waiting')
     const unsubscribe = options.subscribe(resource, (read) => {
-      void send(() => settle(key, () => running, read)).catch(() => {})
+      void send(async () => {
+        if (!running) {
+          return
+        }
+        if (read.outcome === 'read') {
+          setHealth(key, 'ok')
+        } else {
+          setHealth(key, 'failing', read.message)
+        }
+        await evaluateAll(
+          new Map([
+            [key, read.outcome === 'read' ? readValue(read.text) : undefined],
+          ]),
+        )
+      }).catch(() => {})
     })
-    return {
-      stop: () => {
-        running = false
-        unsubscribe()
-      },
-    }
-  }
-
-  const startPoller = (key: string, poll: Poll): Reader => {
-    let cancel: (() => void) | undefined
-    let running = true
-    const read = async () => {
-      const result = await options
-        .read(poll)
-        .catch((error: unknown): ToolRead => ({
-          outcome: 'failed',
-          ...(error instanceof Error && { message: error.message }),
-        }))
-      await send(() => settle(key, () => running, result)).catch(() => {})
-      if (running) {
-        cancel = options.setTimer(tick, POLL_EVERY_MS, { background: false })
-      }
-    }
-    const tick = () => {
-      const under = read()
-      polling.add(under)
-      void under.finally(() => polling.delete(under))
-    }
-    setHealth(key, 'waiting')
-    void tick()
-    return {
-      stop: () => {
-        running = false
-        cancel?.()
-      },
+    return () => {
+      running = false
+      unsubscribe()
     }
   }
 
   /**
-   * Readers are derived: one poller per Familiar and polled source its
-   * monitors read, through its own access, so ten of its monitors on one
-   * sensor make one call; and one subscription per resource any monitor
-   * reads. Each starts when first wanted and stops, its value and health
-   * dropped, once no monitor reads it.
+   * Subscriptions are derived: one per resource any monitor reads, however
+   * many read it. Each starts when first wanted and ends, its value and
+   * health dropped, once no monitor reads it.
    */
-  const reconcileReaders = () => {
-    const wanted = new Map<string, () => Reader>()
+  const reconcileSubscriptions = () => {
+    const wanted = new Map<string, ResourceRef>()
     for (const monitor of monitors) {
       for (const ref of Object.values(monitor.signals)) {
-        const key = valueKey(monitor.familiar, ref)
-        if ('tool' in ref) {
-          wanted.set(key, () =>
-            startPoller(key, {
-              familiar: monitor.familiar,
-              tool: ref.tool,
-              args: ref.args,
-            }),
-          )
-        } else if ('resource' in ref) {
-          wanted.set(key, () =>
-            startSubscription(key, {
-              connection: ref.connection,
-              uri: ref.resource,
-            }),
-          )
+        if ('resource' in ref) {
+          wanted.set(sourceKey(ref), {
+            connection: ref.connection,
+            uri: ref.resource,
+          })
         }
       }
     }
-    for (const [key, reader] of readers) {
+    for (const [key, end] of subscriptions) {
       if (!wanted.has(key)) {
-        reader.stop()
-        readers.delete(key)
+        end()
+        subscriptions.delete(key)
         values.delete(key)
         health.delete(key)
       }
     }
-    for (const [key, start] of wanted) {
-      if (!readers.has(key) && !stopped) {
-        readers.set(key, start())
+    for (const [key, resource] of wanted) {
+      if (!subscriptions.has(key) && !stopped) {
+        subscriptions.set(key, startSubscription(key, resource))
       }
     }
   }
@@ -689,36 +610,28 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
           stored.at = now()
         })
       }),
-    /** Resolves once every message sent before it is done. */
     /**
-     * Resolves once no poll is under way and every message sent so far is
-     * done: what a replay waits for after moving its clock.
+     * Resolves once every message sent so far is done: what a replay waits
+     * for after moving its clock. Stopped, nothing more will run.
      */
-    settled: async () => {
-      do {
-        await Promise.all(polling)
-        // Stopped: nothing more will run.
-        await send(async () => {}).catch(() => {})
-      } while (polling.size > 0 && !stopped)
-    },
+    settled: () => send(async () => {}).catch(() => {}),
     /**
-     * The whole value `familiar` reads from `ref`'s source as the evaluator
-     * holds it, before its path picks from it; undefined while unknown.
+     * `ref`'s source's whole value as the evaluator holds it, before its
+     * path picks from it; undefined while unknown.
      */
-    sourceValue: (familiar: FamiliarId, ref: SignalRef) =>
-      values.get(valueKey(familiar, ref)),
-    /** Each source's health, by value key. */
+    sourceValue: (ref: SignalRef) => values.get(sourceKey(ref)),
+    /** Each source's health, by source key. */
     health: () => Object.fromEntries(health),
     /** Monitors' states as last committed. */
     states: () => states,
-    /** Stops for good: no timer, no readers, no more messages. */
+    /** Stops for good: no timer, no subscriptions, no more messages. */
     stop: () => {
       stopped = true
       cancelTimer?.()
-      for (const reader of readers.values()) {
-        reader.stop()
+      for (const end of subscriptions.values()) {
+        end()
       }
-      readers.clear()
+      subscriptions.clear()
     },
   }
 }

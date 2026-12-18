@@ -1,9 +1,6 @@
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
-import { createRegistry, Harness } from '@earendil-works/pi-durable'
 import {
   InMemoryTransport,
   McpServer,
-  Server,
   type Transport,
 } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
@@ -13,14 +10,8 @@ import { fauxAssistantMessage, fauxToolCall } from '../models/faux.ts'
 import { keepNothing, scriptedModels } from '../models/scripted.ts'
 import { fakeClock, testHost } from '../testing.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
-import { harnessOptions } from '../workspace/harness.ts'
 import { SILENT_AFTER_MS, step } from './evaluator.ts'
-import {
-  addMonitor,
-  MonitorError,
-  monitorProblems,
-  type MadeBy,
-} from './monitors.ts'
+import { MonitorError, monitorProblems } from './monitors.ts'
 import type { Monitor, NewMonitor } from './index.ts'
 import type { NoticeData } from '../rooms/log.ts'
 
@@ -122,122 +113,6 @@ test('a monitor fires once per occurrence, for absorbs flapping, unknown decides
   )
 })
 
-/** A printer whose read-only status a test sets, failing when `broken`. */
-function printer() {
-  const printer = { state: 'printing', broken: false, reads: 0 }
-  const server = new Server(
-    { name: 'printer', version: '1.0.0' },
-    { capabilities: { tools: {} } },
-  )
-  server.setRequestHandler('tools/list', () => ({
-    tools: [
-      {
-        name: 'printer_status',
-        inputSchema: { type: 'object' as const },
-        annotations: { readOnlyHint: true },
-      },
-      { name: 'pause_print', inputSchema: { type: 'object' as const } },
-    ],
-  }))
-  server.setRequestHandler('tools/call', ({ params }) => {
-    if (params.name !== 'printer_status') {
-      return { content: [{ type: 'text', text: 'paused' }] }
-    }
-    printer.reads++
-    return printer.broken
-      ? { content: [{ type: 'text', text: 'offline' }], isError: true }
-      : {
-          content: [
-            { type: 'text', text: JSON.stringify({ state: printer.state }) },
-          ],
-        }
-  })
-  const transport = () => {
-    const [client, end] = InMemoryTransport.createLinkedPair()
-    void server.connect(end)
-    return client
-  }
-  return { printer, transport }
-}
-
-test('monitors on one polled tool share a poller, and a failed read holds their state', async () => {
-  const clock = fakeClock(start)
-  const { printer: status, transport } = printer()
-  const host = await testHost({
-    now: clock.now,
-    setTimer: clock.setTimer,
-    mcpStdio: transport,
-  })
-  const workspace = host.workspace()
-  await workspace.mcp.add({
-    name: 'printer',
-    transport: { type: 'stdio', command: 'printer', args: [] },
-  })
-  await expect
-    .poll(async () => {
-      const [connection] = await workspace.connections.list()
-      return connection?.kind === 'mcp' && connection.status.type
-    })
-    .toBe('connected')
-  const familiar = host.familiar()
-  await familiar.setCapabilities({ mcp: ['printer'] })
-
-  const failed = (person: string): NewMonitor => ({
-    room: host.dm().id,
-    people: [person],
-    signals: {
-      state: { tool: 'mcp__printer__printer_status', args: {}, path: 'state' },
-    },
-    when: { signal: 'state', is: 'error' },
-    notice: { title: 'Print failed', text: 'The print stopped.' },
-    actions: [{ label: 'Pause', tool: 'mcp__printer__pause_print', args: {} }],
-    proactivity: 'follow-up',
-  })
-  // Polls only read-only tools, and actions must fit a tool it has.
-  await expect(
-    familiar.monitors.create({
-      ...failed('aidan'),
-      signals: {
-        state: { tool: 'mcp__printer__pause_print', args: {}, path: '' },
-      },
-    }),
-  ).rejects.toThrow(/can't be read/)
-  await expect(
-    familiar.monitors.create({
-      ...failed('aidan'),
-      actions: [{ label: 'Go', tool: 'mcp__printer__nope', args: {} }],
-    }),
-  ).rejects.toThrow(/not one of this Familiar's tools/)
-
-  const { dryRun } = await familiar.monitors.create(failed('aidan'))
-  expect(dryRun).toEqual({ values: { state: 'printing' }, when: false })
-  await familiar.monitors.create(failed('sam'))
-  const states = async () =>
-    (await familiar.monitors.list()).map((monitor) => monitor.state?.status)
-
-  // One poller for both: one read a minute, beyond the dry runs' (the
-  // refused action's monitor was read too, to find every problem).
-  await expect.poll(() => status.reads).toBe(4)
-  status.state = 'error'
-  clock.advanceTo(start + MINUTE)
-  await expect.poll(states).toEqual(['firing', 'firing'])
-  expect(status.reads).toBe(5)
-
-  // Unknown resolves nothing, and the source shows it's failing.
-  status.broken = true
-  status.state = 'printing'
-  clock.advanceTo(start + 2 * MINUTE)
-  await expect
-    .poll(() => Object.values(workspace.monitors.health())[0]?.status)
-    .toBe('failing')
-  expect(await states()).toEqual(['firing', 'firing'])
-
-  status.broken = false
-  clock.advanceTo(start + 3 * MINUTE)
-  await expect.poll(states).toEqual([undefined, undefined])
-  expect(status.reads).toBe(7)
-})
-
 /**
  * A printer whose status and camera are resources clients subscribe to,
  * served in the 2025 era (connected directly) or the 2026 one (through
@@ -253,6 +128,8 @@ function subscribablePrinter(era: 'legacy' | 'modern', honor = true) {
   const gates = new Map<string, Promise<void>>()
   /** Legacy subscriptions, by URI, as the server holds them. */
   const subscribed = new Set<string>()
+  /** Reading a resource fails, as when the printer behind it is off. */
+  let readsBroken = false
   /** Listing tools fails, so the client's status fails with its transport up. */
   let toolsBroken = false
   const servers = new Set<McpServer>()
@@ -276,6 +153,9 @@ function subscribablePrinter(era: 'legacy' | 'modern', honor = true) {
     for (const uri of Object.keys(values)) {
       server.registerResource(uri, uri, {}, async (href) => {
         await gates.get(uri)
+        if (readsBroken) {
+          throw new Error('The printer is off.')
+        }
         return {
           contents: [{ uri: href.href, text: JSON.stringify(values[uri]) }],
         }
@@ -317,6 +197,9 @@ function subscribablePrinter(era: 'legacy' | 'modern', honor = true) {
         release()
       }
     },
+    breakReads: (broken: boolean) => {
+      readsBroken = broken
+    },
     /** Fails the client's status, as a 401 would, leaving its transport up. */
     breakTools: async () => {
       toolsBroken = true
@@ -351,8 +234,11 @@ function subscribablePrinter(era: 'legacy' | 'modern', honor = true) {
 }
 
 /** A host connected to `printer`, and a Familiar that uses it. */
-async function withPrinter(printer: ReturnType<typeof subscribablePrinter>) {
-  const host = await testHost({ mcpStdio: printer.transport })
+async function withPrinter(
+  printer: ReturnType<typeof subscribablePrinter>,
+  options: Parameters<typeof testHost>[0] = {},
+) {
+  const host = await testHost({ ...options, mcpStdio: printer.transport })
   const workspace = host.workspace()
   await workspace.mcp.add({
     name: 'printer',
@@ -367,7 +253,10 @@ async function withPrinter(printer: ReturnType<typeof subscribablePrinter>) {
   const familiar = host.familiar()
   await familiar.setCapabilities({ mcp: ['printer'] })
   /** Watches `uri`'s state for `error`. */
-  const watch = (uri: string) =>
+  const watch = (
+    uri: string,
+    proactivity: NewMonitor['proactivity'] = 'notify',
+  ) =>
     familiar.monitors.create({
       room: host.dm().id,
       people: ['aidan'],
@@ -376,14 +265,14 @@ async function withPrinter(printer: ReturnType<typeof subscribablePrinter>) {
       },
       when: { signal: 'state', is: 'error' },
       notice: { title: `${uri} failed`, text: 'It stopped.' },
-      proactivity: 'notify',
+      proactivity,
     })
   const health = (uri: string) =>
-    workspace.monitors.health()[`resource printer ${uri}`]?.status
+    host.workspace().monitors.health()[`resource printer ${uri}`]?.status
   const state = async (id: string) =>
     (await familiar.monitors.list()).find((monitor) => monitor.id === id)?.state
       ?.status
-  return { workspace, familiar, watch, health, state }
+  return { host, workspace, familiar, watch, health, state }
 }
 
 const STATUS = 'printer://status'
@@ -400,7 +289,7 @@ test.each(['legacy', 'modern'] as const)(
     expect(dryRun).toEqual({ values: { state: 'printing' }, when: false })
     await expect.poll(() => health(STATUS)).toBe('ok')
 
-    // Values arrive as they change: no clock, no poll.
+    // Values arrive as they change.
     await printer.change(STATUS, 'error')
     await expect.poll(() => state(monitor.id)).toBe('firing')
 
@@ -586,182 +475,71 @@ test("losing a webhook source removes the Familiar's monitors on it, and restori
   expect((await nova.monitors.list())[0]?.state).toEqual(watching?.state)
 })
 
-test("a Familiar's monitor reads a polled tool only through its own access, and goes with it", async () => {
-  const clock = fakeClock(start)
-  const { printer: status, transport } = printer()
-  const host = await testHost({
-    now: clock.now,
-    setTimer: clock.setTimer,
-    mcpStdio: transport,
-  })
-  const workspace = host.workspace()
-  await workspace.mcp.add({
-    name: 'printer',
-    transport: { type: 'stdio', command: 'printer', args: [] },
-  })
-  await expect
-    .poll(async () => {
-      const [connection] = await workspace.connections.list()
-      return connection?.kind === 'mcp' && connection.status.type
-    })
-    .toBe('connected')
-  const ada = host.familiar()
-  const nova = await workspace.familiars.create({ name: 'Nova' })
-  const failed = async (familiar: FamiliarId, person: string) => ({
-    room: await workspace.rooms.dm(familiar, person),
-    people: [person],
-    signals: {
-      state: { tool: 'mcp__printer__printer_status', args: {}, path: 'state' },
-    },
-    when: { signal: 'state', is: 'error' },
-    notice: { title: 'Print failed', text: 'The print stopped.' },
-    proactivity: 'notify' as const,
-  })
-  for (const familiar of [ada, nova]) {
-    await familiar.setCapabilities({ mcp: ['printer'] })
-  }
-  await ada.monitors.create(await failed(ada.id, 'aidan'))
-  await nova.monitors.create(await failed(nova.id, 'sam'))
-  // Losing the connection removes its monitor, as losing a source does.
-  await ada.setCapabilities({ mcp: [] })
-  expect(await ada.monitors.list()).toEqual([])
+test('a monitor needs a connection its Familiar uses, and goes with it', async () => {
+  const printer = subscribablePrinter('modern')
+  const { host, familiar, watch } = await withPrinter(printer)
+  await watch(STATUS)
 
-  // A minute per look, so each poller reads whenever its timer is armed.
-  status.state = 'error'
-  await expect
-    .poll(async () => {
-      clock.advanceTo(clock.now() + MINUTE)
-      return (await nova.monitors.list())[0]?.state?.status
-    })
-    .toBe('firing')
-  // And removing the connection removes everyone's.
-  await workspace.mcp.remove('printer')
-  expect(await nova.monitors.list()).toEqual([])
+  await familiar.setCapabilities({ mcp: [] })
+  expect(await familiar.monitors.list()).toEqual([])
+  await expect(watch(STATUS)).rejects.toThrow(/isn't from a connection/)
+
+  await familiar.setCapabilities({ mcp: ['printer'] })
+  await watch(STATUS)
+  await host.workspace().mcp.remove('printer')
+  expect(await familiar.monitors.list()).toEqual([])
 })
 
-test("a monitor can't poll a tool from a connection its Familiar doesn't use, nor an automatic one a connection off this network, checked in the commit that adds it", async () => {
-  const host = await testHost()
-  const { id } = host.familiar()
-  const room = host.dm().id
-  await host.dismiss()
-  const harness = await Harness.open(
-    host.storage,
-    harnessOptions(
-      {
-        models: host.models,
-        chatModel: { provider: 'faux', modelId: 'faux-1' },
-        modelChoices: [],
-      },
-      createRegistry(),
-      64_000,
-    ),
-    BACKGROUND_CONTEXT,
-  )
-  const polling = (uses: boolean, by: MadeBy = 'chat', local = false) =>
-    harness.commit(
-      (tx) =>
-        addMonitor(
-          tx,
-          id,
-          {
-            room,
-            people: ['aidan'],
-            signals: {
-              state: { tool: 'mcp__printer__status', args: {}, path: 'state' },
-            },
-            when: { signal: 'state', is: 'error' },
-            notice: { title: 'Print failed', text: 'The print stopped.' },
-            proactivity: 'notify',
-          },
-          0,
-          {
-            uses: async (_tx, _familiar, connection) =>
-              uses && connection === 'printer',
-            read: () => undefined,
-            local: async () => local,
-            by,
-          },
-        ),
-      BACKGROUND_CONTEXT,
-    )
-  try {
-    await expect(polling(false)).rejects.toThrow(MonitorError)
-    await expect(polling(false)).rejects.toThrow(/isn't from a connection/)
-    // Unasked, a call a minute only goes to this machine or its network.
-    await expect(polling(true, 'step')).rejects.toThrow(MonitorError)
-    await expect(polling(true, 'step', true)).resolves.toMatchObject({
-      familiar: id,
-    })
-    await expect(polling(true)).resolves.toMatchObject({ familiar: id })
-  } finally {
-    await harness.close(BACKGROUND_CONTEXT)
-  }
-})
-
-test("a follow-up monitor's silent source is told of once per silence, across a restart", async () => {
+test("a silent resource is told of once per silence, across a restart, and a webhook's silence never", async () => {
   const clock = fakeClock(start)
-  const { printer: status, transport } = printer()
-  const host = await testHost({
+  const printer = subscribablePrinter('modern')
+  const { host, watch, health } = await withPrinter(printer, {
     now: clock.now,
     setTimer: clock.setTimer,
-    mcpStdio: transport,
   })
-  const workspace = () => host.workspace()
-  await workspace().mcp.add({
-    name: 'printer',
-    transport: { type: 'stdio', command: 'printer', args: [] },
+  await watch(STATUS, 'follow-up')
+  const source = await host.workspace().monitors.sources.add({
+    name: 'Home',
+    familiars: [host.familiar().id],
   })
-  await expect
-    .poll(async () => {
-      const [connection] = await workspace().connections.list()
-      return connection?.kind === 'mcp' && connection.status.type
-    })
-    .toBe('connected')
-  await host.familiar().setCapabilities({ mcp: ['printer'] })
   await host.familiar().monitors.create({
-    room: host.dm().id,
-    people: ['aidan'],
-    signals: {
-      state: { tool: 'mcp__printer__printer_status', args: {}, path: 'state' },
-    },
-    when: { signal: 'state', is: 'error' },
-    notice: { title: 'Print failed', text: 'The print stopped.' },
+    ...tankFull(source.id, host.dm().id),
     proactivity: 'follow-up',
   })
+  await expect.poll(() => health(STATUS)).toBe('ok')
   const silent = async () =>
     (await host.dm().history({ order: 'ascending' }, 100)).items.flatMap(
       ({ kind, data }) =>
-        kind === 'familiar.notice' && (data as NoticeData).silent
-          ? [(data as NoticeData).silent]
-          : [],
+        kind === 'familiar.notice' ? [(data as NoticeData).silent] : [],
     )
-  /** Moves the clock on a minute at a time, each poll read and evaluated. */
   const wait = async (ms: number) => {
-    const end = clock.now() + ms
-    while (clock.now() < end) {
-      clock.advanceTo(Math.min(end, clock.now() + MINUTE))
-      await workspace().monitors.settled()
-    }
+    clock.advanceTo(clock.now() + ms)
+    await host.workspace().monitors.settled()
+  }
+  const fail = async (broken: boolean) => {
+    printer.breakReads(broken)
+    await printer.change(STATUS, 'printing')
+    await expect.poll(() => health(STATUS)).toBe(broken ? 'failing' : 'ok')
   }
 
-  status.broken = true
   await wait(MINUTE)
+  await fail(true)
   const since = clock.now()
-  await wait(SILENT_AFTER_MS - MINUTE)
+  await wait(SILENT_AFTER_MS - 1)
   expect(await silent()).toEqual([])
-  await wait(MINUTE)
+  await wait(1)
   await expect.poll(silent).toEqual([since])
 
   // Still silent after a restart: nothing new.
   await host.reopen()
+  await expect.poll(() => health(STATUS)).toBe('failing')
   await wait(2 * SILENT_AFTER_MS)
   expect(await silent()).toEqual([since])
 
   // Heard from, then silent again: a new silence.
-  status.broken = false
-  await wait(MINUTE)
-  status.broken = true
-  await wait(MINUTE + SILENT_AFTER_MS)
+  await fail(false)
+  await fail(true)
+  await wait(SILENT_AFTER_MS)
   await expect.poll(async () => (await silent()).length).toBe(2)
 })
 
@@ -802,7 +580,7 @@ test('a monitor is refused with every problem at once, each with its field', asy
   ])
 })
 
-test('a path that picks nothing in a value is refused with what is there, and nothing is announced', async () => {
+test('a path that picks nothing in a value is refused with what is there, and nothing is posted', async () => {
   let source = ''
   const results: string[] = []
   const host = await testHost({
@@ -814,7 +592,6 @@ test('a path that picks nothing in a value is refused with what is there, and no
         const watch = {
           title: 'Tank full',
           text: 'The dehumidifier tank is full.',
-          announce: "I'll watch the tank.",
           signals: { tank: { source, path: 'state.tank' } },
           when: { signal: 'tank', is: 'full' },
           proactivity: 'notify',

@@ -1,9 +1,15 @@
+import { setTimeout } from 'node:timers/promises'
+import type { FamiliarId, Workspace } from '@familiar-ai/core'
 import { InMemoryTransport, Server } from '@modelcontextprotocol/server'
 
 /**
  * A mock Home Assistant: about 200 made-up entities, the same on every run,
- * whose states a timeline changes, served as an MCP server in memory.
+ * whose states a timeline changes. An MCP server looks them up and acts on
+ * them; a webhook sends their values, which is what monitors watch.
  */
+
+/** What the home's webhook source is called. */
+export const HOME_SOURCE = 'Home'
 
 export type Entity = {
   entity_id: string
@@ -181,7 +187,7 @@ const byId = {
   required: ['entity_id'],
 }
 
-export const TOOLS = {
+const TOOLS = {
   live: 'GetLiveContext',
   state: 'GetState',
 } as const
@@ -270,7 +276,18 @@ export function createHome() {
   return {
     entities: all,
     get,
-    live,
+    /**
+     * What the home's webhook sends: every state, by domain and then name,
+     * so an entity's ID is its path, such as `switch.kettle`.
+     */
+    states: () => {
+      const states: Record<string, Record<string, string>> = {}
+      for (const { entity_id, state } of all) {
+        const [domain, name] = entity_id.split('.') as [string, string]
+        ;(states[domain] ??= {})[name] = state
+      }
+      return states
+    },
     set: (entityId: string, state: string) => {
       get(entityId).state = state
     },
@@ -286,3 +303,43 @@ export function createHome() {
 }
 
 export type Home = ReturnType<typeof createHome>
+
+/**
+ * Connects `home` to `workspace`, whose `mcpStdio` is its `transport`, for
+ * `familiars`: its MCP server, and its webhook, which has sent its states
+ * once. `send` sends them again as they are now.
+ */
+export async function connectHome(
+  workspace: Workspace,
+  home: Home,
+  familiars: FamiliarId[],
+) {
+  await workspace.mcp.add({
+    name: 'home',
+    transport: { type: 'stdio', command: 'home', args: [] },
+  })
+  const deadline = Date.now() + 30_000
+  while (
+    !(await workspace.connections.list()).some(
+      (connection) =>
+        connection.kind === 'mcp' && connection.status.type === 'connected',
+    )
+  ) {
+    if (Date.now() > deadline) {
+      throw new Error('The mock home never connected.')
+    }
+    await setTimeout(10)
+  }
+  for (const familiar of familiars) {
+    await workspace.familiars.get(familiar)!.setCapabilities({ mcp: ['home'] })
+  }
+  const source = await workspace.monitors.sources.add({
+    name: HOME_SOURCE,
+    familiars,
+  })
+  const send = async () => {
+    await workspace.monitors.push(source.token, home.states())
+  }
+  await send()
+  return { source: source.id, send }
+}

@@ -29,6 +29,8 @@ import type {
   NoteData,
   NOTICE_KIND as CoreNoticeKind,
   NoticeData,
+  WATCHING_KIND as CoreWatchingKind,
+  WatchingData,
   Question,
   REPLY_KIND as CoreReplyKind,
   ReplyData,
@@ -46,6 +48,7 @@ export const HANDOFF_KIND: typeof CoreHandoffKind = 'familiar.handoff'
 export const NOTE_KIND: typeof CoreNoteKind = 'familiar.note'
 export const TOOL_RUN_KIND: typeof CoreToolRunKind = 'familiar.tool-run'
 export const NOTICE_KIND: typeof CoreNoticeKind = 'familiar.notice'
+const WATCHING_KIND: typeof CoreWatchingKind = 'familiar.watching'
 
 // Pi's code mode tool, typed against it without loading its runtime.
 const CODEMODE_TOOL_NAME: typeof PiCodemodeToolName = 'codemode'
@@ -164,6 +167,8 @@ export type TranscriptItem =
       /** How its actions' runs came out, by the action's index. */
       runs: NoticeRuns
     } & NoticeData)
+  /** That a Familiar set up a monitor nobody asked for. */
+  | ({ type: 'watching'; id: string } & WatchingData)
   /**
    * A schedule's prompt that came due, once a reply follows it: one whose
    * run stayed quiet, or is still under way, isn't shown.
@@ -380,6 +385,10 @@ function toItems(
     case NOTICE_KIND: {
       const notice = entry.data as unknown as NoticeData
       return [{ ...notice, type: 'notice', id, entry: entry.id, runs }]
+    }
+    case WATCHING_KIND: {
+      const watching = entry.data as unknown as WatchingData
+      return [{ type: 'watching', id, ...watching }]
     }
     case REPLY_KIND: {
       const items = toReplies(id, entry.data as unknown as ReplyData)

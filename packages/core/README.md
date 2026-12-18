@@ -75,6 +75,6 @@ const api = createHttpApi(workspace, {
 
 `allow: () => true` allows everything, only for hosts that only their owner can reach. Everyone who reads a room sees what its Familiars say there, which can draw on anything they remember, and a Familiar carries what it learns in one room into the others. Every tool installed on the workspace is every Familiar's. Tools, or the app APIs behind them, enforce narrower rules with `familiar(context).author()`, the person a call runs for. Separate audiences, such as tenants, need separate workspaces over separate storage. Native tools are trusted code running in your process; Familiar doesn't sandbox them.
 
-Familiars can also keep monitors: conditions over webhook, tool or MCP resource values that post a notice, and call `notify` with a `monitorId` context, when they hold. They need a host that stays up (no `onWake`); `createWebhookApi` takes bodies up to 64 KiB.
+Familiars can also keep monitors: conditions over webhook or MCP resource values that post a notice, and call `notify` with a `monitorId` context, when they hold. They need a host that stays up (no `onWake`); `createWebhookApi` takes bodies up to 64 KiB.
 
 Public entry points are `/http`, `/models`, `/models/openai`, `/models/openrouter`, `/models/faux`, `/storage/memory`, `/extensions` and `/diagnostics`; see [package exports](package.json). Core contains no Node-only or Workers-only code.

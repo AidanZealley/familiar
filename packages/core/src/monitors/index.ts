@@ -13,6 +13,7 @@ import { mcpServerOfTool } from '../mcp/connection.ts'
 import type { McpResources } from '../mcp/manager.ts'
 import type { SubscribableResource } from '../mcp/subscriptions.ts'
 import type { Notify } from '../notify.ts'
+import { WATCHING_KIND } from '../rooms/log.ts'
 import { argsProblem, type ToolRunsApi } from '../tool-runs/index.ts'
 import {
   familiarDoc,
@@ -23,12 +24,7 @@ import {
   type FamiliarRecord,
 } from '../workspace/familiars.ts'
 import { evaluate, pick } from './conditions.ts'
-import {
-  createDeliveryTask,
-  noticeRequest,
-  startDelivery,
-  type PostNotice,
-} from './delivery.ts'
+import { createDeliveryTask, startDelivery, type PostRoom } from './delivery.ts'
 import { createEvaluator, readValue, type SourceHealth } from './evaluator.ts'
 import {
   addMonitor,
@@ -58,7 +54,6 @@ import {
   PushedValues,
   signalKey,
   sourceKey,
-  valueKey,
   SourceError,
   existingSource,
   granted,
@@ -98,7 +93,6 @@ export {
 } from './proactive.ts'
 export { FOLLOW_UP_AFTER_MS } from './delivery.ts'
 export { SourceError, type SignalRef, type WebhookSource } from './sources.ts'
-export type { PostNotice } from './delivery.ts'
 export type { Reads } from './monitors.ts'
 
 /** A monitor with where it is now; no `state` is inactive. */
@@ -106,9 +100,9 @@ export type MonitorView = Monitor & { state?: MonitorState }
 
 /**
  * A new monitor's signals against their current values, so a broken one
- * shows when it's written. Null is a null value or an unknown one: no value
- * yet, a connection down or a failed read; a path that picks nothing in a
- * value is refused.
+ * shows when it's written. Null is a null value or an unknown one: no
+ * message yet, a connection down or a failed read; a path that picks nothing
+ * in a value is refused.
  */
 export type DryRun = {
   values: Record<string, JsonValue>
@@ -123,11 +117,11 @@ export type MonitorsApi = {
    * Adds a monitor and dry-runs it against current values. Throws a
    * MonitorError with every problem, changing nothing, for a monitor the
    * rules refuse: its own fields, an action that doesn't fit its tool, a
-   * polled signal or picture that isn't one of this Familiar's read-only
-   * tools, a source it can't read, a path that picks nothing in a source
-   * with a value, a signal another Familiar already watches for one of its
-   * people, or any monitor on a host that can't run them (one with
-   * `onWake`).
+   * picture that isn't one of this Familiar's read-only tools, a source it
+   * can't read, a path that picks nothing in a source with a value, a signal
+   * another Familiar already watches for one of its people, or any monitor
+   * on a host that can't run them (one with `onWake`). Posts nothing:
+   * whoever creates it says so.
    */
   create(monitor: NewMonitor): Promise<{ monitor: Monitor; dryRun: DryRun }>
   /** Removes it, leaving a record. Throws a MonitorError if there's none. */
@@ -167,8 +161,8 @@ export type WorkspaceMonitorsApi = {
    */
   push(token: string, value: JsonValue): Promise<boolean>
   /**
-   * Resolves once no poll is under way and the evaluator has done
-   * everything it was given: for hosts and evals that replay timelines.
+   * Resolves once the evaluator has done everything it was given: for
+   * hosts and evals that replay timelines.
    */
   settled(): Promise<void>
 }
@@ -184,8 +178,8 @@ export function createMonitors(
   options: {
     tools: ToolRunsApi
     images: ImagesApi
-    /** Posts notices to rooms (see rooms' `postNotice`). */
-    post: PostNotice
+    /** Posts notices and set-up lines to rooms (see rooms' `postMonitor`). */
+    post: PostRoom
     notify: Notify | undefined
     /**
      * Whether this process stays up to run the evaluator. False on hosts
@@ -195,8 +189,6 @@ export function createMonitors(
     live: boolean
     /** Whether a Familiar uses a connection, read in the commit that asks. */
     uses: Uses
-    /** Whether a connection runs on this machine or its network, read in the commit that asks. */
-    local: (tx: Tx, connection: string) => Promise<boolean>
     /**
      * MCP resources: subscribed to while monitors read them, read once for
      * a dry run, and the ones a Familiar's connections offer.
@@ -215,8 +207,6 @@ export function createMonitors(
     memoryOf: (tx: Tx, record: FamiliarRecord) => Promise<ModelChoice>
     /** The models automatic monitors' suggestion calls run on. */
     models: SetupOptions['models']
-    /** The MCP connections a Familiar uses, as of `tx`: what it can watch through. */
-    connections: (tx: Tx, familiar: FamiliarId) => Promise<string[]>
     /** Admits one proactive call under the month's cap (see `createProactive`). */
     admit: () => Promise<boolean>
     timeZone: string
@@ -239,7 +229,6 @@ export function createMonitors(
     ended: () => void evaluator.refresh().catch(() => {}),
   })
   const evaluator = createEvaluator(harness, {
-    read: tools.read,
     subscribe: options.resources.subscribe,
     now,
     setTimer:
@@ -365,59 +354,49 @@ export function createMonitors(
   }
 
   /**
-   * Reads each polled source and resource `monitor` names once, by source
-   * key, and its picture: the values its paths are checked against and its
-   * dry run shows. A connection that is down is unknown, as a failed read
-   * is, and still makes a monitor: whether the Familiar may use it is
-   * checked in the commit, and the evaluator only ever reads read-only
-   * tools. A tool or resource refused while its connection is up (not
-   * read-only, set to ask first, args that don't fit, a resource that
-   * can't be subscribed to) is a problem. A resource is read only through
-   * a connection its Familiar uses, checked before anything is sent.
+   * Why `monitor`'s picture can't be taken, if so: its tool is refused (not
+   * read-only, set to ask first, or args that don't fit) while its
+   * connection is up. One that's down, or a failed call, still makes a
+   * monitor; whether the Familiar may use it is checked in the commit.
+   */
+  const pictureProblems = async (
+    familiar: FamiliarId,
+    { picture }: NewMonitor,
+  ): Promise<MonitorProblem[]> => {
+    if (
+      !picture ||
+      (await tools.read({ familiar, ...picture })).outcome !== 'unavailable'
+    ) {
+      return []
+    }
+    const server = mcpServerOfTool(picture.tool)
+    const up = (await tools.list(familiar)).some(
+      ({ name }) => mcpServerOfTool(name) === server,
+    )
+    return up
+      ? [
+          {
+            code: 'access',
+            path: 'picture.tool',
+            message: `${picture.tool} can't be read: it must be one of this Familiar's read-only tools, not set to ask first, and its args must fit.`,
+          },
+        ]
+      : []
+  }
+
+  /**
+   * Reads each resource `monitor` names once, by source key: the values its
+   * paths are checked against and its dry run shows. A connection that is
+   * down is unknown, as a failed read is, and still makes a monitor; a
+   * resource that can't be subscribed to is a problem. Only through a
+   * connection its Familiar uses, checked before anything is sent.
    */
   const readOnce = async (familiar: FamiliarId, monitor: NewMonitor) => {
     const read = new Map<string, JsonValue | undefined>()
     const problems: MonitorProblem[] = []
-    const refs: [string, SignalRef][] = [
-      ...Object.entries(monitor.signals).map(
-        ([name, ref]): [string, SignalRef] => [`signals.${name}`, ref],
-      ),
-      ...(monitor.picture
-        ? [['picture', { ...monitor.picture, path: '' }] as [string, SignalRef]]
-        : []),
-    ]
-    // Whether any of the Familiar's tools come from `server` now: none
-    // means its connection is down, or not one it uses.
-    let available: string[] | undefined
-    const offers = async (server: string | undefined) => {
-      available ??= (await tools.list(familiar)).map(({ name }) => name)
-      return available.some((name) => mcpServerOfTool(name) === server)
-    }
-    for (const [at, ref] of refs) {
+    for (const [name, ref] of Object.entries(monitor.signals)) {
       const key = sourceKey(ref)
       if ('source' in ref || read.has(key)) {
-        continue
-      }
-      if ('tool' in ref) {
-        const result = await tools.read({
-          familiar,
-          tool: ref.tool,
-          args: ref.args,
-        })
-        if (
-          result.outcome === 'unavailable' &&
-          (await offers(mcpServerOfTool(ref.tool)))
-        ) {
-          problems.push({
-            code: 'access',
-            path: `${at}.tool`,
-            message: `${ref.tool} can't be read: it must be one of this Familiar's read-only tools, not set to ask first, and its args must fit.`,
-          })
-        }
-        read.set(
-          key,
-          result.outcome === 'read' ? readValue(result.text) : undefined,
-        )
         continue
       }
       // Not a connection it uses: the commit says so, and nothing is sent.
@@ -436,7 +415,7 @@ export function createMonitors(
       if (result.outcome === 'unavailable') {
         problems.push({
           code: 'access',
-          path: `${at}.resource`,
+          path: `signals.${name}.resource`,
           message: `${ref.resource} can't be subscribed to: ${ref.connection} must let clients subscribe to its resources.`,
         })
       }
@@ -449,42 +428,35 @@ export function createMonitors(
   }
 
   /**
-   * Adds `monitor` for `familiar` and dry-runs it, posting `announce` as
-   * its announcement in its room in the same commit, if given. Refuses it
-   * with every problem found, before anything is committed or announced:
-   * its own fields first, then what depends on the workspace, including a
-   * path that picks nothing in a source with a value.
+   * Adds `monitor` for `familiar` and dry-runs it. Refuses it with every
+   * problem found, before anything is committed: its own fields first, then
+   * what depends on the workspace, including a path that picks nothing in a
+   * source with a value. One made `by` a set-up step was never asked for, so
+   * `step` gives its ID (see `addMonitor`) and what to tell its room it's
+   * keeping an eye on, in the same commit. Nothing else is posted.
    */
   const create = async (
     familiar: FamiliarId,
     monitor: NewMonitor,
-    announce?: string,
-    /** Who made it, and for a step its ID (see `addMonitor`). */
-    { by = 'chat', id }: { by?: MadeBy; id?: string } = {},
+    by: MadeBy,
+    step?: { id: string; about: string },
   ): Promise<{ monitor: Monitor; dryRun: DryRun }> => {
     if (!options.live) {
       throw new MonitorError("This host can't run monitors.")
     }
     const problems = monitorProblems(monitor)
-    // Every new monitor is announced, when it's made in chat.
-    if (announce !== undefined && !announce.trim()) {
-      problems.push({
-        code: 'shape',
-        path: 'announce',
-        message: 'Say in one line what you will keep an eye on.',
-      })
-    }
     if (problems.length) {
       throw new MonitorError(problems)
     }
     const { actions, problems: unfit } = await checkActions(familiar, monitor)
+    const unseen = await pictureProblems(familiar, monitor)
     const { read, problems: unread } = await readOnce(familiar, monitor)
     // In the mailbox, so the evaluator's values are the ones it commits with.
     return evaluator.change(
       async (tx) => {
         const sourceValue = (ref: SignalRef) =>
           'source' in ref
-            ? evaluator.sourceValue(familiar, ref)
+            ? evaluator.sourceValue(ref)
             : read.get(sourceKey(ref))
         const added = await addMonitor(
           tx,
@@ -494,10 +466,9 @@ export function createMonitors(
           {
             uses: options.uses,
             read: sourceValue,
-            found: [...unfit, ...unread],
-            local: options.local,
+            found: [...unfit, ...unseen, ...unread],
             by,
-            ...(id !== undefined && { id }),
+            ...(step && { id: step.id }),
           },
         )
         const valueOf = (name: string) => {
@@ -514,27 +485,27 @@ export function createMonitors(
           ),
           when: when ?? null,
         }
-        if (announce !== undefined) {
+        if (step) {
           await options.post(
             tx,
             added.room,
             {
-              familiar,
-              monitor: added.id,
-              title: added.notice.title,
-              text: announce.trim(),
-              values: dryRun.values,
-              actions: [],
-              at: now(),
+              kind: WATCHING_KIND,
+              data: {
+                familiar,
+                monitor: added.id,
+                about: step.about,
+                at: now(),
+              },
             },
-            noticeRequest(added.id),
+            `monitor:${added.id}`,
           )
         }
         return { monitor: added, dryRun }
       },
       // Unasked and already true: the person knows; tell them of the next time.
       ({ monitor: added, dryRun }) =>
-        by === 'step' && dryRun.when === true
+        step && dryRun.when === true
           ? [{ id: added.id, values: dryRun.values }]
           : [],
     )
@@ -579,14 +550,13 @@ export function createMonitors(
   const setup = createSetup(harness, {
     models: options.models,
     tools,
-    connections: options.connections,
     memoryOf: options.memoryOf,
     admit: options.admit,
     sources: readableSources,
     resources: options.resources.offered,
     // Never asked for: checked against what it watches and was stopped.
-    create: (familiar, monitor, announce, id) =>
-      create(familiar, monitor, announce, { by: 'step', id }),
+    create: (familiar, monitor, step) =>
+      create(familiar, monitor, 'step', step),
     timeZone: options.timeZone,
     now,
     context,
@@ -605,8 +575,7 @@ export function createMonitors(
       // The evaluator needs a process that stays up.
       tools: options.live
         ? monitorTools({
-            create: (familiar, monitor, announce, by) =>
-              create(familiar, monitor, announce, { by }),
+            create,
             list,
             remove,
             seeLess: stepDown,
@@ -624,17 +593,13 @@ export function createMonitors(
               for (const monitor of await list(familiar)) {
                 for (const [name, ref] of Object.entries(monitor.signals)) {
                   const key = signalKey(ref)
-                  const value = pick(
-                    evaluator.sourceValue(familiar, ref),
-                    ref.path,
-                  )
+                  const value = pick(evaluator.sourceValue(ref), ref.path)
+                  const status = health[sourceKey(ref)]?.status
                   const signal = signals.get(key) ?? {
                     key,
                     names: [],
                     ...(value !== undefined && { value }),
-                    ...(health[valueKey(familiar, ref)] && {
-                      health: health[valueKey(familiar, ref)]!.status,
-                    }),
+                    ...(status && { health: status }),
                   }
                   if (!signal.names.includes(name)) {
                     signal.names.push(name)
@@ -672,8 +637,7 @@ export function createMonitors(
       return {
         list: () => list(familiar),
         // A host creates only when a person asks, so a stop never refuses it.
-        create: (monitor) =>
-          create(familiar, monitor, undefined, { by: 'asked' }),
+        create: (monitor) => create(familiar, monitor, 'asked'),
         remove: (id) => remove(familiar, id),
         seeLess: (id) => stepDown(familiar, id),
         setProactivity: (id, proactivity) =>

@@ -1,17 +1,12 @@
 import type { JsonValue } from '@earendil-works/chord/json'
-import {
-  defineDoc,
-  defineDocFamily,
-  type JsonObject,
-} from '@earendil-works/pi-durable'
+import { defineDoc, defineDocFamily } from '@earendil-works/pi-durable'
 import type { FamiliarId } from '../workspace/familiars.ts'
-import { canonical } from './conditions.ts'
 
 /**
- * Where a monitor's values come from. A webhook source is the workspace's,
- * granted to Familiars here. A polled source is one of a connection's
- * read-only tools, and a subscribed one a resource a connection lets
- * clients subscribe to, so the connection's grant is their own.
+ * Where a monitor's values come from: only what can tell Familiar when it
+ * changes. A webhook source is the workspace's, granted to Familiars here.
+ * The other kind is a resource a connection lets clients subscribe to,
+ * granted with the connection.
  */
 export type WebhookSource = {
   id: string
@@ -55,36 +50,20 @@ export const PushedValues = defineDocFamily<
 /** One value a monitor reads: a dot path into a source's latest value. */
 export type SignalRef =
   | { source: string; path: string }
-  | { tool: string; args: JsonObject; path: string }
   /** A resource by its URI, on the MCP connection `connection`. */
   | { connection: string; resource: string; path: string }
 
 /**
- * A source's key: what it answers, whoever reads it. "One Familiar per
- * signal per person" is checked by it, so a polled tool's key names no
- * Familiar.
+ * A source's key: what its value is kept under and, with a path, what "one
+ * Familiar per signal per person" is checked by.
  */
 export const sourceKey = (ref: SignalRef) =>
   'source' in ref
     ? `webhook ${ref.source}`
-    : 'tool' in ref
-      ? `poll ${ref.tool} ${canonical(ref.args)}`
-      : `resource ${ref.connection} ${ref.resource}`
+    : `resource ${ref.connection} ${ref.resource}`
 
 /** A signal's key, by which "one Familiar per signal per person" is checked. */
 export const signalKey = (ref: SignalRef) => `${sourceKey(ref)} ${ref.path}`
-
-/**
- * Where `familiar`'s value of `ref` is kept: a polled tool is read through
- * each Familiar's own access, so one Familiar's monitors never see a value
- * another read, and its monitors on one tool share one poller. A resource
- * is the workspace's connection's, read once for every Familiar whose
- * monitors may read it: one subscription however many watch it.
- */
-export const valueKey = (familiar: FamiliarId, ref: SignalRef) =>
-  'tool' in ref
-    ? `poll ${familiar} ${ref.tool} ${canonical(ref.args)}`
-    : sourceKey(ref)
 
 /** The longest name a source may have. */
 export const SOURCE_NAME_LENGTH = 80

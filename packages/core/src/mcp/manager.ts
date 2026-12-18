@@ -89,7 +89,7 @@ export async function createMcp(
     questions?: Pick<QuestionsApi, 'ask'>
     /**
      * Runs the commit that removes a server, with what else losing it
-     * means, such as the monitors that read its tools. Default: a plain
+     * means, such as the monitors that read through it. Default: a plain
      * commit.
      */
     commitRemoval?: (

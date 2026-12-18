@@ -1,4 +1,3 @@
-import { setTimeout } from 'node:timers/promises'
 import { MemoryStorage } from '@earendil-works/pi-durable'
 import type {
   Message,
@@ -21,7 +20,7 @@ import {
   textOf,
   type Rejection,
 } from '@familiar-ai/core/diagnostics'
-import { createHome } from '../monitors-eval/home.ts'
+import { connectHome, createHome } from '../monitors-eval/home.ts'
 import { openDaemonWorkspace } from '../workspace.ts'
 import { createClock, EVAL_TIME_ZONE, noonOf } from './clock.ts'
 import {
@@ -245,23 +244,7 @@ export async function runScenario(
     'Familiar',
   )
   if (home) {
-    await workspace.mcp.add({
-      name: 'home',
-      transport: { type: 'stdio', command: 'home', args: [] },
-    })
-    const deadline = Date.now() + 30_000
-    while (
-      !(await workspace.connections.list()).some(
-        (connection) =>
-          connection.kind === 'mcp' && connection.status.type === 'connected',
-      )
-    ) {
-      if (Date.now() > deadline) {
-        throw new Error('The mock home never connected.')
-      }
-      await setTimeout(10)
-    }
-    await workspace.familiars.get(familiar)!.setCapabilities({ mcp: ['home'] })
+    await connectHome(workspace, home, [familiar])
   }
 
   const rooms = new Map<string, RoomApi>()
