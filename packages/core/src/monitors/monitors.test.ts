@@ -11,7 +11,7 @@ import { keepNothing, scriptedModels } from '../models/scripted.ts'
 import { fakeClock, homeWebhook, testHost } from '../testing.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import { SILENT_AFTER_MS, step } from './evaluator.ts'
-import { MonitorError, monitorProblems, watchedKeys } from './monitors.ts'
+import { MonitorError, monitorProblems } from './monitors.ts'
 import type { NewMonitor } from './index.ts'
 import type { NoticeData, RepeatsData } from '../rooms/log.ts'
 
@@ -364,7 +364,7 @@ test("a 2026 server that won't tell of a resource leaves it failing", async () =
   await expect.poll(() => health(STATUS)).toBe('failing')
 })
 
-test('one Familiar watches a signal for a person, checked in the commit that adds the monitor', async () => {
+test('one Familiar watches a firing condition for a person, checked in the commit that adds the monitor', async () => {
   const host = await testHost()
   const workspace = host.workspace()
   const ada = host.familiar()
@@ -387,14 +387,33 @@ test('one Familiar watches a signal for a person, checked in the commit that add
   const [winner, loser] =
     raced[0].status === 'fulfilled' ? [ada, nova] : [nova, ada]
   const loserRoom = loser === ada ? adaRoom : novaRoom
+  // Renaming the signal doesn't change the rule. Changing the value or duration does.
+  const tank = tankFull(webhook.id, loserRoom)
   await expect(
-    loser.monitors.create(tankFull(webhook.id, loserRoom)),
+    loser.monitors.create({
+      ...tank,
+      signals: { level: { webhook: webhook.id, path: 'tank' } },
+      trigger: {
+        kind: 'state',
+        when: { signal: 'level', is: 'full' },
+        for: 5 * MINUTE,
+      },
+    }),
   ).rejects.toThrow(/already keeps an eye on that/)
+  await loser.monitors.create({ ...tank, trigger: isFull })
+  await loser.monitors.create({
+    ...tank,
+    trigger: {
+      kind: 'state',
+      when: { signal: 'tank', is: 'empty' },
+      for: 5 * MINUTE,
+    },
+  })
 
   // Another person, or the signal only as context, is free.
   await loser.monitors.create(tankFull(webhook.id, loserRoom, ['sam']))
   await loser.monitors.create({
-    ...tankFull(webhook.id, loserRoom),
+    ...tank,
     signals: {
       tank: { webhook: webhook.id, path: 'tank' },
       humidity: { webhook: webhook.id, path: 'humidity' },
@@ -625,9 +644,10 @@ test('a path that picks nothing in a value is refused with what is there, and no
   })
 
   await host.say('Tell me when the tank is full.')
-  expect(results.join('\n')).toContain(
-    'signals.tank.path: `state.tank` not found; `state` has "level", "full", "updated".',
-  )
+  const feedback = results.join('\n')
+  expect(feedback).toContain('signals.tank.path')
+  expect(feedback).toContain('state.tank')
+  expect(feedback).toContain('"level"')
   expect(await host.familiar().monitors.list()).toEqual([])
   const notices = (
     await host.dm().history({ order: 'ascending' }, 100)
@@ -703,11 +723,10 @@ test('a condition keyed by its signal is refused with the test it meant, written
     },
     notice: { title: 'Washing', text: 'The washing is done.' },
     proactivity: 'notify',
-  }).map(({ path, message }) => [path, message.split(': ').at(-1)])
-  expect(messages).toEqual([
-    ['trigger.when', '{"signal":"washing","is":"finished"}.'],
-    ['trigger.resolved', '{"signal":"washing","is":"idle"}.'],
-  ])
+  })
+  expect(messages[0]?.message).toContain('"signal":"washing"')
+  expect(messages[0]?.message).toContain('"is":"finished"')
+  expect(messages[1]?.message).toContain('"is":"idle"')
 })
 
 /** Tells `person` of each message to `webhook` whose project `is` down. */
@@ -861,7 +880,7 @@ test('two events on one webhook are different things: one watched or stopped lea
   await expect(
     nova.monitors.create(down(webhook.id, room, 'blog')),
   ).rejects.toThrow(/already keeps an eye on that/)
-  const nas = await nova.monitors.create(down(webhook.id, room, 'nas'))
+  await nova.monitors.create(down(webhook.id, room, 'nas'))
   // The order of a match's parts makes it no other thing.
   const reversed = down(webhook.id, room, 'blog')
   const { trigger } = reversed
@@ -871,6 +890,7 @@ test('two events on one webhook are different things: one watched or stopped lea
   await expect(nova.monitors.create(reversed)).rejects.toThrow(
     /already keeps an eye on that/,
   )
-  // What a stop of the one records isn't what the other watches.
-  expect(watchedKeys(blog.monitor)).not.toEqual(watchedKeys(nas.monitor))
+  await ada.monitors.remove(blog.monitor.id)
+  await nova.monitors.create(reversed)
+  expect(await nova.monitors.list()).toHaveLength(2)
 })

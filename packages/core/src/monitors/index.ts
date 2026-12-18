@@ -535,7 +535,7 @@ export function createMonitors(
 
   const remove = async (familiar: FamiliarId, id: string) => {
     await evaluator.change(async (tx) =>
-      removeMonitor(await familiarDoc(tx, Monitors, familiar), id, now()),
+      removeMonitor(await familiarDoc(tx, Monitors, familiar), id),
     )
   }
 

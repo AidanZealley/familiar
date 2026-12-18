@@ -77,7 +77,7 @@ export const usesChanged = (condition: Condition): boolean =>
         ? usesChanged(condition.not)
         : 'changed' in condition
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
+export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /**
@@ -199,14 +199,22 @@ function keyedBySignal(
  * The value at a dot path of object keys such as `data.state`; '' is the
  * whole. A path never picks a place in a list (see `monitorProblems`).
  */
-export function pick(value: JsonValue | undefined, path: string) {
-  let found: JsonValue | undefined = value
-  for (const part of path ? path.split('.') : []) {
-    if (isObject(found) && Object.hasOwn(found, part)) {
-      found = found[part]
-    } else {
+export function pick(
+  value: JsonValue | undefined,
+  path: string,
+  missing?: (parent: JsonValue, parts: string[], index: number) => void,
+) {
+  if (value === undefined || !path) {
+    return value
+  }
+  const parts = path.split('.')
+  let found: JsonValue = value
+  for (const [index, part] of parts.entries()) {
+    if (!isObject(found) || !Object.hasOwn(found, part)) {
+      missing?.(found, parts, index)
       return undefined
     }
+    found = found[part]!
   }
   return found
 }

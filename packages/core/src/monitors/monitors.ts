@@ -17,6 +17,7 @@ import {
   canonical,
   conditionProblems,
   evaluate,
+  isObject,
   normalised,
   pick,
   signalsIn,
@@ -134,9 +135,8 @@ export type Monitor = {
 export type RemovedMonitor = {
   id: string
   title: string
-  /** What it watched (see `watchedKeys`). */
-  watched: string[]
-  removed: number
+  /** What it watched (see `watchKey`). */
+  watched: string
 }
 
 export type MonitorsState = {
@@ -219,9 +219,6 @@ export type NewMonitor = Omit<
   actions?: MonitorAction[]
   tags?: Tag[]
 }
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const text = (value: unknown, length: number) =>
   typeof value === 'string' && !!value.trim() && value.length <= length
@@ -505,25 +502,6 @@ const KEYS_SHOWN = 12
 const KEY_LENGTH = 40
 const HINT_LENGTH = 300
 
-/**
- * Why `path` picks nothing in `value`, naming what is there at the deepest
- * level it reaches; undefined if it picks something.
- */
-export function pathProblem(value: JsonValue, path: string) {
-  if (pick(value, path) !== undefined) {
-    return undefined
-  }
-  const parts = path.split('.')
-  let reached = 0
-  let found: JsonValue = value
-  while (isObject(found) && Object.hasOwn(found, parts[reached]!)) {
-    found = found[parts[reached++]!] as JsonValue
-  }
-  const where =
-    reached === 0 ? 'the value' : `\`${parts.slice(0, reached).join('.')}\``
-  return `\`${parts.slice(0, reached + 1).join('.')}\` not found; ${where} ${whatIs(found)}.`
-}
-
 /** What a value is, for saying where a path stopped. */
 function whatIs(value: JsonValue) {
   if (Array.isArray(value)) {
@@ -565,33 +543,18 @@ export const readsMessage = (trigger: Trigger, ref: SignalRef) =>
   ref.webhook === trigger.on.webhook &&
   (ref.subject === undefined || ref.subject === trigger.on.subject)
 
-/**
- * What `monitor` watches for its people, as keys, each with the field that
- * says so: by these, two monitors are the same. A state's are the signals
- * in `when`. An event's is its webhook, subject and `match` together, as
- * "blog down" and "NAS down" read the same signal. Losing a webhook removes
- * the monitors that read it, which frees them for another Familiar.
- */
-export function watchedKeys({ trigger, signals }: Monitor) {
-  if (trigger.kind === 'state') {
-    return new Map(
-      signalsIn(trigger.when).map((name) => [
-        signalKey(signals[name]!),
-        `signals.${name}`,
-      ]),
-    )
-  }
-  const match =
-    trigger.match &&
+/** Compare firing rules by source and path, independent of local signal names. */
+function watchKey({ trigger, signals }: Monitor) {
+  const condition = (test: Condition) =>
     canonical(
-      normalised(trigger.match, (name) => {
+      normalised(test, (name) => {
         const ref = signals[name]!
         return readsMessage(trigger, ref) ? ref.path : signalKey(ref)
       }),
     )
-  return new Map([
-    [`event ${sourceKey(trigger.on)} ${match ?? 'any'}`, 'trigger'],
-  ])
+  return trigger.kind === 'state'
+    ? `state ${trigger.for ?? 0} ${condition(trigger.when)}`
+    : `event ${sourceKey(trigger.on)} ${trigger.match ? condition(trigger.match) : 'any'}`
 }
 
 /** Whether `familiar` uses the MCP connection `connection` as of `tx`. */
@@ -622,9 +585,8 @@ export type MonitorChecks = {
    */
   resource: (ref: SignalRef) => JsonValue | undefined
   /** Problems found before the commit, such as an action that fits no tool. */
-  found?: readonly MonitorProblem[]
-  /** Who made it; `chat` by default. */
-  by?: MadeBy
+  found: readonly MonitorProblem[]
+  by: MadeBy
   /**
    * Its ID, fixed by the caller so a retry or a second call makes it
    * once: refused if a monitor had it already. A new one by default.
@@ -652,64 +614,13 @@ export type AddedMonitor = {
   warnings: string[]
 }
 
-/**
- * Adds a monitor for `familiar`, or throws a MonitorError with every
- * problem: first its own fields (`monitorProblems`); then, with any
- * `found`, its room, its webhooks, the connections its tools come from, the
- * paths that pick nothing in a known value, and the
- * one-Familiar-per-thing-per-person rule, all checked in the same commit,
- * which pi-durable runs alone, so two Familiars can't claim a thing at
- * once and no webhook or connection is lost between the check and the
- * write. Every fact about its tools is settled here.
- */
-export async function addMonitor(
+async function readSignals(
   tx: Tx,
   familiar: FamiliarId,
   monitor: NewMonitor,
-  now: number,
-  {
-    uses,
-    resource,
-    found = [],
-    by = 'chat',
-    id = crypto.randomUUID(),
-  }: MonitorChecks,
-): Promise<AddedMonitor> {
-  const automatic = by === 'step'
-  const own = monitorProblems(monitor)
-  if (own.length) {
-    throw new MonitorError(own)
-  }
-  if (typeof monitor.ends === 'number' && monitor.ends <= now) {
-    throw new MonitorError([
-      { code: 'shape', path: 'ends', message: 'An end in the future.' },
-    ])
-  }
-  if (automatic && monitor.actions?.length) {
-    throw new MonitorError([
-      {
-        code: 'access',
-        path: 'actions',
-        message:
-          'A monitor nobody asked for has no buttons: leave actions out.',
-      },
-    ])
-  }
-  // One problem per field: the first found says it.
-  const problems = [...found]
-  const add = (problem: MonitorProblem) => {
-    if (!problems.some(({ path }) => path === problem.path)) {
-      problems.push(problem)
-    }
-  }
-  const record = (await tx.doc(Rooms)).rooms[monitor.room]
-  if (!record || !membersOf(record).includes(familiar)) {
-    add({
-      code: 'access',
-      path: 'room',
-      message: 'Its room must be one the Familiar is in.',
-    })
-  }
+  { uses, resource, found }: MonitorChecks,
+  add: (problem: MonitorProblem) => void,
+) {
   const webhooks = await tx.doc(Webhooks)
   // The reverse of what `removeReaders` checks, so what it would remove
   // can't be added.
@@ -795,14 +706,20 @@ export async function addMonitor(
     if (value === undefined) {
       continue
     }
-    const problem = pathProblem(value, ref.path)
-    if (problem) {
-      wrong(`${at}.path`, problem)
+    const selected = pick(value, ref.path, (parent, parts, index) => {
+      const where = index
+        ? `\`${parts.slice(0, index).join('.')}\``
+        : 'the value'
+      wrong(
+        `${at}.path`,
+        `\`${parts.slice(0, index + 1).join('.')}\` not found; ${where} ${whatIs(parent)}.`,
+      )
+    })
+    if (selected === undefined) {
       continue
     }
-    // A condition tests one value: a whole object or list never equals one.
-    // A copy: what a commit reads is only readable inside it.
-    const one = JSON.parse(JSON.stringify(pick(value, ref.path))) as JsonValue
+    // Values read from a transaction can't escape it.
+    const one = JSON.parse(JSON.stringify(selected)) as JsonValue
     if (one !== null && typeof one === 'object') {
       wrong(
         `${at}.path`,
@@ -814,29 +731,23 @@ export async function addMonitor(
   if (monitor.picture) {
     await readable(monitor.picture, 'picture')
   }
-  const mine = await familiarDoc(tx, Monitors, familiar)
-  if (
-    Object.hasOwn(mine.monitors, id) ||
-    mine.removed.some((removed) => removed.id === id)
-  ) {
-    throw new MonitorError('That monitor is made already: change nothing.')
-  }
-  if (Object.keys(mine.monitors).length >= MONITOR_LIMITS.monitors) {
-    add({
-      code: 'limit',
-      path: '',
-      message: `There are already ${MONITOR_LIMITS.monitors} monitors, the most a Familiar keeps. Remove one first.`,
-    })
-  }
+  return { picked, last, warnings }
+}
 
-  const added: Monitor = {
+function prepareMonitor(
+  monitor: NewMonitor,
+  familiar: FamiliarId,
+  id: string,
+  now: number,
+): Monitor {
+  return {
     id,
     familiar,
     room: monitor.room,
     people: [...new Set(monitor.people)],
     ...(monitor.creator && { creator: monitor.creator }),
     signals: monitor.signals,
-    trigger,
+    trigger: monitor.trigger,
     context: monitor.context ?? [],
     notice: { title: monitor.notice.title.trim(), text: monitor.notice.text },
     actions: (monitor.actions ?? []).map(
@@ -854,58 +765,123 @@ export async function addMonitor(
     created: now,
     ...(monitor.ends !== undefined && { ends: monitor.ends }),
   }
+}
 
-  // A thing it can't read is a problem already, and says nothing of others.
-  const held = problems.some(({ code }) => code === 'access')
-    ? new Map<string, string>()
-    : watchedKeys(added)
-  // A person's stop holds until they ask again, whoever writes the monitor.
+async function conflicts(
+  tx: Tx,
+  mine: MonitorsState,
+  added: Monitor,
+  by: MadeBy,
+) {
+  const key = watchKey(added)
+  const overlaps = (other: Monitor) =>
+    other.people.some((person) => added.people.includes(person)) &&
+    watchKey(other) === key
   if (by !== 'asked') {
-    const stopped = mine.removed.find(({ watched }) =>
-      watched.some((key) => held.has(key)),
-    )
+    const stopped = mine.removed.find(({ watched }) => watched === key)
     if (stopped) {
       throw new MonitorError(
-        automatic
+        by === 'step'
           ? `Watching "${stopped.title}" was stopped, so don't watch it again unasked.`
           : `They stopped "${stopped.title}" before: watch it again only if they ask for it now (asked: true).`,
       )
     }
   }
-  // Never asked for: it may not watch what this Familiar already watches.
-  if (automatic) {
-    const covered = Object.values(mine.monitors).find(
-      (monitor) =>
-        monitor.people.some((person) => added.people.includes(person)) &&
-        [...watchedKeys(monitor).keys()].some((key) => held.has(key)),
-    )
+  if (by === 'step') {
+    const covered = Object.values(mine.monitors).find(overlaps)
     if (covered) {
       throw new MonitorError(
         `You already keep an eye on that ("${covered.notice.title}"): change nothing.`,
       )
     }
   }
+  const problems: MonitorProblem[] = []
   const { familiars } = await tx.doc(Familiars)
   for (const [id, other] of Object.entries(familiars)) {
-    if (Number(id) === familiar) {
+    if (Number(id) === added.familiar) {
       continue
     }
     const theirs = await familiarDoc(tx, Monitors, Number(id) as FamiliarId)
-    for (const clash of Object.values(theirs.monitors)) {
-      if (!clash.people.some((person) => added.people.includes(person))) {
-        continue
-      }
-      for (const key of watchedKeys(clash).keys()) {
-        const path = held.get(key)
-        if (path !== undefined) {
-          problems.push({
-            code: 'taken',
-            path,
-            message: `${other.name} already keeps an eye on that for them ("${clash.notice.title}"), so don't add another.`,
-          })
-        }
-      }
+    const clash = Object.values(theirs.monitors).find(overlaps)
+    if (clash) {
+      problems.push({
+        code: 'taken',
+        path: 'trigger',
+        message: `${other.name} already keeps an eye on that for them ("${clash.notice.title}"), so don't add another.`,
+      })
     }
+  }
+  return problems
+}
+
+/** The caller validates fields before external reads. Check access and competing
+ * monitors in the same transaction as the write so two Familiars can't race. */
+export async function addMonitor(
+  tx: Tx,
+  familiar: FamiliarId,
+  monitor: NewMonitor,
+  now: number,
+  checks: MonitorChecks,
+): Promise<AddedMonitor> {
+  const { by, id = crypto.randomUUID(), found } = checks
+  const { trigger } = monitor
+  const automatic = by === 'step'
+  if (typeof monitor.ends === 'number' && monitor.ends <= now) {
+    throw new MonitorError([
+      { code: 'shape', path: 'ends', message: 'An end in the future.' },
+    ])
+  }
+  if (automatic && monitor.actions?.length) {
+    throw new MonitorError([
+      {
+        code: 'access',
+        path: 'actions',
+        message:
+          'A monitor nobody asked for has no buttons: leave actions out.',
+      },
+    ])
+  }
+  // One problem per field: the first found says it.
+  const problems = [...found]
+  const add = (problem: MonitorProblem) => {
+    if (!problems.some(({ path }) => path === problem.path)) {
+      problems.push(problem)
+    }
+  }
+  const record = (await tx.doc(Rooms)).rooms[monitor.room]
+  if (!record || !membersOf(record).includes(familiar)) {
+    add({
+      code: 'access',
+      path: 'room',
+      message: 'Its room must be one the Familiar is in.',
+    })
+  }
+  const { picked, last, warnings } = await readSignals(
+    tx,
+    familiar,
+    monitor,
+    checks,
+    add,
+  )
+  const mine = await familiarDoc(tx, Monitors, familiar)
+  if (
+    Object.hasOwn(mine.monitors, id) ||
+    mine.removed.some((removed) => removed.id === id)
+  ) {
+    throw new MonitorError('That monitor is made already: change nothing.')
+  }
+  if (Object.keys(mine.monitors).length >= MONITOR_LIMITS.monitors) {
+    add({
+      code: 'limit',
+      path: '',
+      message: `There are already ${MONITOR_LIMITS.monitors} monitors, the most a Familiar keeps. Remove one first.`,
+    })
+  }
+
+  const added = prepareMonitor(monitor, familiar, id, now)
+  // Don't disclose another Familiar's monitors through an inaccessible source.
+  if (!problems.some(({ code }) => code === 'access')) {
+    problems.push(...(await conflicts(tx, mine, added, by)))
   }
   if (problems.length) {
     throw new MonitorError(problems)
@@ -991,7 +967,7 @@ export function endMonitor(state: MonitorsState, id: string) {
  * brings it back unasked. Records are kept for good: a stop is never
  * forgotten. Throws a MonitorError if there's none.
  */
-export function removeMonitor(state: MonitorsState, id: string, now: number) {
+export function removeMonitor(state: MonitorsState, id: string) {
   const monitor = existingMonitor(state, id)
   delete state.monitors[id]
   state.removed = [
@@ -999,8 +975,7 @@ export function removeMonitor(state: MonitorsState, id: string, now: number) {
     {
       id,
       title: monitor.notice.title,
-      watched: [...watchedKeys(monitor).keys()],
-      removed: now,
+      watched: watchKey(monitor),
     },
   ]
 }
