@@ -23,19 +23,20 @@ import {
   type FamiliarId,
   type FamiliarRecord,
 } from '../workspace/familiars.ts'
-import { evaluate, pick } from './conditions.ts'
 import { createDeliveryTask, startDelivery, type PostRoom } from './delivery.ts'
-import { createEvaluator, readValue, type SourceHealth } from './evaluator.ts'
+import { createEvaluator, readValue, type ResourceHealth } from './evaluator.ts'
 import {
   addMonitor,
   existingMonitor,
   MonitorError,
   monitorProblems,
   Monitors,
+  readsThrough,
   removeMonitor,
   removeReaders,
   seeLess,
   setProactivity,
+  type AddedMonitor,
   type Monitor,
   type MonitorAction,
   type MonitorProblem,
@@ -50,29 +51,38 @@ import {
 } from './monitors.ts'
 import type { NoticeInput } from './proactive.ts'
 import {
-  addSource,
-  PushedValues,
+  addWebhook,
+  existingWebhook,
+  newestOf,
   signalKey,
   sourceKey,
-  SourceError,
-  existingSource,
-  granted,
-  Sources,
-  type SignalRef,
-  type SourcesState,
-  type WebhookSource,
-} from './sources.ts'
+  useWebhook,
+  usesWebhook,
+  WebhookError,
+  Webhooks,
+  WebhookValues,
+  type LatestValue,
+  type Received,
+  type Webhook,
+  type WebhookMessage,
+} from './webhooks.ts'
 import { createSetup, type SetupOptions } from './setup.ts'
-import { MONITORS_NAMESPACE, monitorTools } from './tools.ts'
+import {
+  MONITORS_NAMESPACE,
+  monitorTools,
+  type ContextSignal,
+  type ReadableWebhook,
+} from './tools.ts'
 
 export type { Condition } from './conditions.ts'
-export type { SourceHealth } from './evaluator.ts'
+export type { ResourceHealth } from './evaluator.ts'
 export {
   MONITOR_LIMITS,
   MonitorError,
   PROACTIVITY,
   type MonitorProblem,
   TAGS,
+  type AddedMonitor,
   type Monitor,
   type MonitorAction,
   type MonitorsState,
@@ -83,8 +93,9 @@ export {
   type RemovedMonitor,
   type SeeLess,
   type Tag,
+  type Trigger,
 } from './monitors.ts'
-export { SILENT_AFTER_MS } from './evaluator.ts'
+export { REPEAT_WITHIN_MS, SILENT_AFTER_MS } from './evaluator.ts'
 export {
   createProactive,
   MAX_PROACTIVE_CALLS,
@@ -92,38 +103,41 @@ export {
   type Triage,
 } from './proactive.ts'
 export { FOLLOW_UP_AFTER_MS } from './delivery.ts'
-export { SourceError, type SignalRef, type WebhookSource } from './sources.ts'
+export {
+  WebhookError,
+  type LatestValue,
+  type Received,
+  type SignalRef,
+  type Webhook,
+  type WebhookMessage,
+} from './webhooks.ts'
 export type { Reads } from './monitors.ts'
 
 /** A monitor with where it is now; no `state` is inactive. */
 export type MonitorView = Monitor & { state?: MonitorState }
 
-/**
- * A new monitor's signals against their current values, so a broken one
- * shows when it's written. Null is a null value or an unknown one: no
- * message yet, a connection down or a failed read; a path that picks nothing
- * in a value is refused.
- */
-export type DryRun = {
-  values: Record<string, JsonValue>
-  /** Whether `when` holds now; null while a signal it reads is unknown. */
-  when: boolean | null
+/** A webhook as its settings list it. */
+export type WebhookView = Webhook & {
+  /** When its last message came; absent before the first. */
+  last?: number
+  /** How many monitors read it, and so end with it. */
+  monitors: number
 }
 
 /** One Familiar's monitors. */
 export type MonitorsApi = {
   list(): Promise<MonitorView[]>
   /**
-   * Adds a monitor and dry-runs it against current values. Throws a
+   * Adds a monitor, saying how it stands against current values. Throws a
    * MonitorError with every problem, changing nothing, for a monitor the
    * rules refuse: its own fields, an action that doesn't fit its tool, a
-   * picture that isn't one of this Familiar's read-only tools, a source it
-   * can't read, a path that picks nothing in a source with a value, a signal
-   * another Familiar already watches for one of its people, or any monitor
-   * on a host that can't run them (one with `onWake`). Posts nothing:
-   * whoever creates it says so.
+   * picture that isn't one of this Familiar's read-only tools, a webhook or
+   * resource it can't read, a path that picks nothing in a known value, a
+   * thing another Familiar already watches for one of its people, or any
+   * monitor on a host that can't run them (one with `onWake`). Posts
+   * nothing: whoever creates it says so.
    */
-  create(monitor: NewMonitor): Promise<{ monitor: Monitor; dryRun: DryRun }>
+  create(monitor: NewMonitor): Promise<AddedMonitor>
   /** Removes it, leaving a record. Throws a MonitorError if there's none. */
   remove(id: string): Promise<void>
   /**
@@ -139,27 +153,36 @@ export type MonitorsApi = {
   watch(): Promise<WatchHandle<Readonly<MonitorsState> | null>>
 }
 
-/** The workspace's sources, and the way in for webhooks. */
+/** The workspace's webhooks, and the way in for their messages. */
 export type WorkspaceMonitorsApi = {
-  sources: {
-    list(): Promise<(WebhookSource & { health: SourceHealth })[]>
-    /** Throws a SourceError for a bad name or a Familiar the workspace hasn't. */
-    add(source: {
-      name: string
-      familiars?: FamiliarId[]
-    }): Promise<WebhookSource>
-    /** Throws a SourceError, changing nothing, when there's no such source. */
+  webhooks: {
+    list(): Promise<WebhookView[]>
+    /**
+     * Adds one, switched off for every Familiar. Throws a WebhookError for
+     * a bad name.
+     */
+    add(webhook: { name: string }): Promise<Webhook>
+    /**
+     * Removes it, ending the monitors that read it. Throws a WebhookError,
+     * changing nothing, when there's no such webhook.
+     */
     remove(id: string): Promise<void>
-    /** Replaces which Familiars may read it. Throws as `add` and `remove`. */
-    grant(id: string, familiars: FamiliarId[]): Promise<void>
+    /**
+     * Switches it on or off for `familiar` alone; off ends the Familiar's
+     * monitors that read it. Throws as `remove`.
+     */
+    use(id: string, familiar: FamiliarId, on: boolean): Promise<void>
+    /** Its latest value about each subject, newest first. Throws as `remove`. */
+    values(id: string): Promise<LatestValue[]>
   }
-  /** Every source in use and how it's doing, by source key. */
-  health(): Record<string, SourceHealth>
   /**
-   * A webhook's value for the source with `token`, stored if it changed and
-   * evaluated before this resolves. False when no source has that token.
+   * A message to the webhook with `token`: stored and evaluated, in one
+   * commit, before this resolves to `stored`. `unknown` when no webhook has
+   * that token; `full` when it would be one subject too many.
    */
-  push(token: string, value: JsonValue): Promise<boolean>
+  receive(token: string, message: WebhookMessage): Promise<Received>
+  /** Each resource monitors read and how it's doing, by source key. */
+  health(): Record<string, ResourceHealth>
   /**
    * Resolves once the evaluator has done everything it was given: for
    * hosts and evals that replay timelines.
@@ -168,8 +191,8 @@ export type WorkspaceMonitorsApi = {
 }
 
 /**
- * Monitors: conditions over signals that Familiars keep an eye on for
- * people, each occurrence delivered as a notice in a room. One evaluator
+ * Monitors: states and events that Familiars keep an eye on for people,
+ * each occurrence delivered as a notice in a room. One evaluator
  * per workspace runs them; install `extension` before the Harness resumes,
  * and call `start` once every Familiar is open.
  */
@@ -244,75 +267,84 @@ export function createMonitors(
     onSilent: async (tx, monitor, since) => {
       await startDelivery(tx, delivery, monitor, { silent: since })
     },
+    onRepeats: async (tx, monitor, repeats) => {
+      await startDelivery(tx, delivery, monitor, { repeats })
+    },
     report: options.report,
   })
   void harness.closed.then(() => evaluator.stop())
 
-  /** Changes the sources through the evaluator, their copy's one writer. */
-  const changeSources = <T>(
-    change: (state: SourcesState, tx: Tx) => T | Promise<T>,
-  ) => evaluator.change(async (tx) => change(await tx.doc(Sources), tx))
+  /** Changes the webhooks through the evaluator, their copy's one writer. */
+  const changeWebhook = (
+    id: string,
+    change: (webhook: Webhook, tx: Tx) => void | Promise<void>,
+  ) =>
+    evaluator.change(async (tx) =>
+      change(existingWebhook(await tx.doc(Webhooks), id), tx),
+    )
 
-  const checkFamiliars = async (tx: Tx, familiars: FamiliarId[]) => {
-    const registry = (await tx.doc(Familiars)).familiars
-    if (
-      !Array.isArray(familiars) ||
-      familiars.some((familiar) => !Object.hasOwn(registry, familiar))
-    ) {
-      throw new SourceError('Grant it to Familiars this workspace has.')
-    }
-  }
+  /** The webhook `id`'s latest values as of now, newest first. */
+  const valuesOf = async (id: string) =>
+    [
+      ...((await harness.snapshot(WebhookValues, id, context))?.values ?? []),
+    ].sort((a, b) => b.at - a.at)
+
+  const allWebhooks = async () =>
+    (await harness.snapshot(Webhooks, context)) ?? { webhooks: {} }
 
   const api: WorkspaceMonitorsApi = {
-    sources: {
+    webhooks: {
       list: async () => {
-        const health = evaluator.health()
-        return Object.values(
-          (await harness.snapshot(Sources, context))?.sources ?? {},
-        ).map((source) => ({
-          ...source,
-          health: health[`webhook ${source.id}`] ?? {
-            status: 'waiting',
-            since: source.created,
-          },
-        }))
+        const { webhooks } = await allWebhooks()
+        return Promise.all(
+          Object.values(webhooks).map(async (webhook) => {
+            const last = newestOf(await valuesOf(webhook.id))?.at
+            return {
+              ...webhook,
+              ...(last !== undefined && { last }),
+              monitors: evaluator
+                .monitors()
+                .filter((monitor) =>
+                  readsThrough(monitor, { webhook: webhook.id }),
+                ).length,
+            }
+          }),
+        )
       },
-      add: ({ name, familiars = [] }) =>
-        changeSources(async (state, tx) => {
-          await checkFamiliars(tx, familiars)
-          return addSource(state, name, familiars, now())
-        }),
-      // Losing a source removes the monitors that read it.
+      add: ({ name }) =>
+        evaluator.change(async (tx) =>
+          addWebhook(await tx.doc(Webhooks), name, now()),
+        ),
+      // Losing a webhook ends the monitors that read it.
       remove: (id) =>
-        changeSources(async (state, tx) => {
-          const { familiars } = existingSource(state, id)
-          delete state.sources[id]
-          await tx.retireDoc(PushedValues, id)
-          await removeReaders(tx, { source: id }, familiars)
+        changeWebhook(id, async ({ familiars }, tx) => {
+          await removeReaders(tx, { webhook: id }, [...familiars])
+          await tx.retireDoc(WebhookValues, id)
+          delete (await tx.doc(Webhooks)).webhooks[id]
         }),
-      grant: (id, familiars) =>
-        changeSources(async (state, tx) => {
-          const source = existingSource(state, id)
-          await checkFamiliars(tx, familiars)
-          const lost = source.familiars.filter(
-            (familiar) => !familiars.includes(familiar),
-          )
-          source.familiars = [...new Set(familiars)]
-          await removeReaders(tx, { source: id }, lost)
+      use: (id, familiar, on) =>
+        changeWebhook(id, async (webhook, tx) => {
+          if (!Object.hasOwn((await tx.doc(Familiars)).familiars, familiar)) {
+            throw new WebhookError(`No Familiar ${familiar}.`)
+          }
+          useWebhook(webhook, familiar, on)
+          if (!on) {
+            await removeReaders(tx, { webhook: id }, [familiar])
+          }
         }),
+      values: async (id) => {
+        existingWebhook(await allWebhooks(), id)
+        return valuesOf(id)
+      },
+    },
+    receive: async (token, message) => {
+      const { webhooks } = await allWebhooks()
+      const webhook = Object.values(webhooks).find(
+        (webhook) => webhook.token === token,
+      )
+      return webhook ? evaluator.receive(webhook.id, message) : 'unknown'
     },
     health: evaluator.health,
-    push: async (token, value) => {
-      const sources = (await harness.snapshot(Sources, context))?.sources ?? {}
-      const source = Object.values(sources).find(
-        (source) => source.token === token,
-      )
-      if (!source) {
-        return false
-      }
-      await evaluator.push(source.id, value)
-      return true
-    },
     settled: evaluator.settled,
   }
 
@@ -386,7 +418,7 @@ export function createMonitors(
 
   /**
    * Reads each resource `monitor` names once, by source key: the values its
-   * paths are checked against and its dry run shows. A connection that is
+   * paths are checked against. A connection that is
    * down is unknown, as a failed read is, and still makes a monitor; a
    * resource that can't be subscribed to is a problem. Only through a
    * connection its Familiar uses, checked before anything is sent.
@@ -396,7 +428,7 @@ export function createMonitors(
     const problems: MonitorProblem[] = []
     for (const [name, ref] of Object.entries(monitor.signals)) {
       const key = sourceKey(ref)
-      if ('source' in ref || read.has(key)) {
+      if ('webhook' in ref || read.has(key)) {
         continue
       }
       // Not a connection it uses: the commit says so, and nothing is sent.
@@ -428,10 +460,9 @@ export function createMonitors(
   }
 
   /**
-   * Adds `monitor` for `familiar` and dry-runs it. Refuses it with every
+   * Adds `monitor` for `familiar`. Refuses it with every
    * problem found, before anything is committed: its own fields first, then
-   * what depends on the workspace, including a path that picks nothing in a
-   * source with a value. One made `by` a set-up step was never asked for, so
+   * what depends on the workspace. One made `by` a set-up step was never asked for, so
    * `step` gives its ID (see `addMonitor`) and what to tell its room it's
    * keeping an eye on, in the same commit. Nothing else is posted.
    */
@@ -440,7 +471,7 @@ export function createMonitors(
     monitor: NewMonitor,
     by: MadeBy,
     step?: { id: string; about: string },
-  ): Promise<{ monitor: Monitor; dryRun: DryRun }> => {
+  ): Promise<AddedMonitor> => {
     if (!options.live) {
       throw new MonitorError("This host can't run monitors.")
     }
@@ -451,13 +482,9 @@ export function createMonitors(
     const { actions, problems: unfit } = await checkActions(familiar, monitor)
     const unseen = await pictureProblems(familiar, monitor)
     const { read, problems: unread } = await readOnce(familiar, monitor)
-    // In the mailbox, so the evaluator's values are the ones it commits with.
+    // In the mailbox, so no message comes between its checks and its start.
     return evaluator.change(
       async (tx) => {
-        const sourceValue = (ref: SignalRef) =>
-          'source' in ref
-            ? evaluator.sourceValue(ref)
-            : read.get(sourceKey(ref))
         const added = await addMonitor(
           tx,
           familiar,
@@ -465,49 +492,33 @@ export function createMonitors(
           now(),
           {
             uses: options.uses,
-            read: sourceValue,
+            resource: (ref) => read.get(sourceKey(ref)),
             found: [...unfit, ...unseen, ...unread],
             by,
             ...(step && { id: step.id }),
           },
         )
-        const valueOf = (name: string) => {
-          const ref = added.signals[name]!
-          return pick(sourceValue(ref), ref.path)
-        }
-        const when = evaluate(added.when, valueOf, new Set())
-        const dryRun: DryRun = {
-          values: Object.fromEntries(
-            Object.keys(added.signals).map((name) => [
-              name,
-              valueOf(name) ?? null,
-            ]),
-          ),
-          when: when ?? null,
-        }
         if (step) {
           await options.post(
             tx,
-            added.room,
+            added.monitor.room,
             {
               kind: WATCHING_KIND,
               data: {
                 familiar,
-                monitor: added.id,
+                monitor: added.monitor.id,
                 about: step.about,
                 at: now(),
               },
             },
-            `monitor:${added.id}`,
+            `monitor:${added.monitor.id}`,
           )
         }
-        return { monitor: added, dryRun }
+        return added
       },
       // Unasked and already true: the person knows; tell them of the next time.
-      ({ monitor: added, dryRun }) =>
-        step && dryRun.when === true
-          ? [{ id: added.id, values: dryRun.values }]
-          : [],
+      ({ monitor: { id, trigger }, values, holds }) =>
+        step && trigger.kind === 'state' && holds ? [{ id, values }] : [],
     )
   }
 
@@ -532,18 +543,19 @@ export function createMonitors(
       seeLess(existingMonitor(await familiarDoc(tx, Monitors, familiar), id)),
     )
 
-  /** The webhook sources `familiar` may read, with their latest values. */
-  const readableSources = async (familiar: FamiliarId) => {
-    const state = await harness.snapshot(Sources, context)
-    const readable = Object.values(state?.sources ?? {}).filter(({ id }) =>
-      granted(state!, id, familiar),
-    )
+  /** The webhooks `familiar` may read, with their latest values. */
+  const readableWebhooks = async (
+    familiar: FamiliarId,
+  ): Promise<ReadableWebhook[]> => {
+    const state = await allWebhooks()
     return Promise.all(
-      readable.map(async ({ id, name }) => {
-        const { value } =
-          (await harness.snapshot(PushedValues, id, context)) ?? {}
-        return { id, name, ...(value !== undefined && { value }) }
-      }),
+      Object.values(state.webhooks)
+        .filter(({ id }) => usesWebhook(state, id, familiar))
+        .map(async ({ id, name }) => ({
+          id,
+          name,
+          values: await valuesOf(id),
+        })),
     )
   }
 
@@ -552,7 +564,7 @@ export function createMonitors(
     tools,
     memoryOf: options.memoryOf,
     admit: options.admit,
-    sources: readableSources,
+    webhooks: readableWebhooks,
     resources: options.resources.offered,
     // Never asked for: checked against what it watches and was stopped.
     create: (familiar, monitor, step) =>
@@ -581,19 +593,11 @@ export function createMonitors(
             seeLess: stepDown,
             context: async (familiar) => {
               const health = evaluator.health()
-              const signals = new Map<
-                string,
-                {
-                  key: string
-                  names: string[]
-                  value?: JsonValue
-                  health?: SourceHealth['status']
-                }
-              >()
+              const signals = new Map<string, ContextSignal>()
               for (const monitor of await list(familiar)) {
                 for (const [name, ref] of Object.entries(monitor.signals)) {
                   const key = signalKey(ref)
-                  const value = pick(evaluator.sourceValue(ref), ref.path)
+                  const value = evaluator.valueOf(ref)
                   const status = health[sourceKey(ref)]?.status
                   const signal = signals.get(key) ?? {
                     key,
@@ -609,7 +613,7 @@ export function createMonitors(
               }
               return [...signals.values()]
             },
-            sources: readableSources,
+            webhooks: readableWebhooks,
             resources: options.resources.offered,
           })
         : [],

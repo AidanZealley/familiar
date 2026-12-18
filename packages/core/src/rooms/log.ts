@@ -261,6 +261,8 @@ export type NoticeData = {
   monitor: string
   /** The occurrence it tells of; absent on a no-data notice. */
   occurrence?: string
+  /** What an event's message was about, if it said. */
+  subject?: string
   /**
    * Only on a no-data notice: since when a resource its monitor fires on
    * has had no value. It has no occurrence and no actions.
@@ -281,6 +283,24 @@ export type NoticeData = {
   at: number
 }
 
+/** The entry kind posted when an event came again after its notice. */
+export const REPEATS_KIND = 'familiar.repeats'
+
+/**
+ * How many times an event came in quick succession, told of once by the
+ * notice with its `occurrence`, which hosts show the count on.
+ */
+export type RepeatsData = {
+  familiar: FamiliarId
+  /** The monitor, by its ID. */
+  monitor: string
+  occurrence: string
+  /** Two or more: the notice's own is the first. */
+  count: number
+  /** When it last came, in ms since the epoch. */
+  at: number
+}
+
 /** The entry kind posted when a Familiar sets up a monitor nobody asked for. */
 export const WATCHING_KIND = 'familiar.watching'
 
@@ -298,9 +318,10 @@ export type WatchingData = {
   at: number
 }
 
-/** What monitors post: a notice, or that a Familiar set one up unasked. */
+/** What monitors post: a notice, its repeats, or that one was set up unasked. */
 export type MonitorEntry =
   | { kind: typeof NOTICE_KIND; data: NoticeData }
+  | { kind: typeof REPEATS_KIND; data: RepeatsData }
   | { kind: typeof WATCHING_KIND; data: WatchingData }
 
 /** A room's record of a reminder falling due; a turn answers it like a message. */
@@ -450,7 +471,8 @@ function previewOf(
     case SCHEDULED_KIND:
     case TOOL_RUN_KIND:
       return undefined
-    // An aside, which doesn't make a room unread.
+    // Asides, which don't make a room unread.
+    case REPEATS_KIND:
     case WATCHING_KIND:
       return undefined
     case NOTE_KIND:
@@ -662,6 +684,7 @@ function recipients(
     case HANDOFF_KIND:
     case TOOL_RUN_KIND:
     case NOTICE_KIND:
+    case REPEATS_KIND:
     case WATCHING_KIND:
       return []
     case SCHEDULED_KIND:

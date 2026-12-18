@@ -117,22 +117,36 @@ Asked with `{ familiar }`, under `/familiars/:familiar`.
 
 Each answers 404 for no such subject, note or schedule. A month is `YYYY-MM`. A paused schedule keeps its `next` time; a one-off that falls due meanwhile runs, late, once resumed.
 
-## Monitors and sources
+## Monitors and webhooks
 
-| Route                            | Operation                 | Body                   | Answers               |
-| -------------------------------- | ------------------------- | ---------------------- | --------------------- |
-| `GET …/monitors`                 | `monitors.list`           |                        | 200 `MonitorView[]`   |
-| `DELETE …/monitors/:id`          | `monitors.remove`         |                        | 204                   |
-| `POST …/monitors/:id/see-less`   | `monitors.seeLess`        |                        | 200 `SeeLess`         |
-| `PUT …/monitors/:id/proactivity` | `monitors.setProactivity` | `{ proactivity }`      | 204                   |
-| `GET /sources`                   | `sources.list`            |                        | 200 `WebhookSource[]` |
-| `POST /sources`                  | `sources.add`             | `{ name, familiars? }` | 200 `WebhookSource`   |
-| `DELETE /sources/:id`            | `sources.remove`          |                        | 204                   |
-| `PUT /sources/:id/familiars`     | `sources.grant`           | `FamiliarId[]`         | 204                   |
+| Route                               | Operation                 | Body              | Answers             |
+| ----------------------------------- | ------------------------- | ----------------- | ------------------- |
+| `GET …/monitors`                    | `monitors.list`           |                   | 200 `MonitorView[]` |
+| `DELETE …/monitors/:id`             | `monitors.remove`         |                   | 204                 |
+| `POST …/monitors/:id/see-less`      | `monitors.seeLess`        |                   | 200 `SeeLess`       |
+| `PUT …/monitors/:id/proactivity`    | `monitors.setProactivity` | `{ proactivity }` | 204                 |
+| `PUT …/webhooks/:id`                | `webhooks.use`            | `{ on }`          | 204                 |
+| `GET /monitors/webhooks`            | `webhooks.list`           |                   | 200 `WebhookView[]` |
+| `POST /monitors/webhooks`           | `webhooks.add`            | `{ name }`        | 200 `Webhook`       |
+| `GET /monitors/webhooks/:id/values` | `webhooks.values`         |                   | 200 `LatestValue[]` |
+| `DELETE /monitors/webhooks/:id`     | `webhooks.remove`         |                   | 204                 |
+
+Routes written with … are under `/familiars/:familiar`, asked with `{ familiar }`. Switching a webhook off for a Familiar, or removing it, ends the monitors that read it.
 
 See less steps a monitor's proactivity down one level and answers the level it was, for undo; at `quiet` it changes nothing and answers `{ outcome: 'ask' }`.
 
-Monitor routes are under `/familiars/:familiar`, asked with `{ familiar }`. A source's `token` is its webhook secret: `createWebhookApi(workspace)` takes `POST /:token` with JSON or a CloudEvent and needs no `authenticate`, so mount it outside `createHttpApi`. The daemon mounts it at `/api/webhooks`.
+### Sending to a webhook
+
+`createWebhookApi(workspace)` takes the messages. A webhook's `token` is its only check, so mount it outside `createHttpApi`. The daemon mounts it at `/api/webhooks`.
+
+| Route          | Meaning                                                                   |
+| -------------- | ------------------------------------------------------------------------- |
+| `POST /:token` | Something happened: becomes the latest value, and can fire events         |
+| `PUT /:token`  | This is the value now: becomes the latest value, and never fires an event |
+
+- The body is JSON up to 64 KiB, or a CloudEvent (`application/cloudevents+json`), of which `data` is the value.
+- A CloudEvent's `subject` says which thing it's about, and each subject has its own latest value.
+- It answers 204 once stored and evaluated, 400 for a body it can't read, 404 for no such webhook, and 422 for a new subject past the 500 a webhook keeps.
 
 ## The person asking
 

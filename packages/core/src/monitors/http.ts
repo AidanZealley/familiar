@@ -1,13 +1,13 @@
-import type { JsonValue } from '@earendil-works/chord/json'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { validator } from 'hono/validator'
 import { can, type AccessEnv } from '../access.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
+import { WEBHOOK_LIMITS, type WebhookMessage } from './webhooks.ts'
 import {
   MonitorError,
   PROACTIVITY,
-  SourceError,
+  WebhookError,
   type Proactivity,
   type MonitorsApi,
   type WorkspaceMonitorsApi,
@@ -22,62 +22,70 @@ async function refused(
   try {
     return await run()
   } catch (error) {
-    if (error instanceof SourceError || error instanceof MonitorError) {
+    if (error instanceof WebhookError || error instanceof MonitorError) {
       return c.json({ error: error.message }, status)
     }
     throw error
   }
 }
 
-const familiarIds = (value: unknown) =>
-  Array.isArray(value) && value.every(Number.isSafeInteger)
-    ? (value as FamiliarId[])
-    : undefined
-
-/** The workspace's webhook sources, mounted at `/sources`. */
-export const sourceRoutes = (monitors: WorkspaceMonitorsApi) =>
+/** The workspace's webhooks, mounted at `/monitors/webhooks`. */
+export const webhookRoutes = ({ webhooks }: WorkspaceMonitorsApi) =>
   new Hono<AccessEnv>()
-    .get('/', can('sources.list'), async (c) =>
-      c.json(await monitors.sources.list(), 200),
+    .get('/', can('webhooks.list'), async (c) =>
+      c.json(await webhooks.list(), 200),
     )
     .post(
       '/',
-      can('sources.add'),
-      validator('json', (body, c) => {
-        const familiars = familiarIds(body?.familiars ?? [])
-        return typeof body?.name === 'string' && familiars
-          ? { name: body.name as string, familiars }
-          : c.json({ error: 'name is text; familiars a list of IDs' }, 400)
-      }),
+      can('webhooks.add'),
+      validator('json', (body, c) =>
+        typeof body?.name === 'string'
+          ? { name: body.name as string }
+          : c.json({ error: 'name is text' }, 400),
+      ),
       (c) =>
         refused(c, 400, async () =>
-          c.json(await monitors.sources.add(c.req.valid('json')), 200),
+          c.json(await webhooks.add(c.req.valid('json')), 200),
         ),
     )
-    .delete('/:id', can('sources.remove'), (c) =>
+    .get('/:id/values', can('webhooks.values'), (c) =>
+      refused(c, 404, async () =>
+        c.json(await webhooks.values(c.req.param('id')), 200),
+      ),
+    )
+    .delete('/:id', can('webhooks.remove'), (c) =>
       refused(c, 404, async () => {
-        await monitors.sources.remove(c.req.param('id'))
+        await webhooks.remove(c.req.param('id'))
         return c.body(null, 204)
       }),
     )
-    .put(
-      '/:id/familiars',
-      can('sources.grant'),
-      validator('json', (body, c) => {
-        const familiars = familiarIds(body)
-        return familiars
-          ? { familiars }
-          : c.json({ error: 'a list of Familiar IDs' }, 400)
+
+/**
+ * Which webhooks a Familiar uses, mounted at `/familiars/:familiar/webhooks`:
+ * one switch at a time, so two people's changes never undo each other.
+ */
+export const webhookUseRoutes = (
+  monitors: WorkspaceMonitorsApi,
+  familiarOf: (c: Context) => FamiliarId,
+) =>
+  new Hono<AccessEnv>().put(
+    '/:id',
+    can('webhooks.use'),
+    validator('json', (body, c) =>
+      typeof body?.on === 'boolean'
+        ? { on: body.on as boolean }
+        : c.json({ error: 'on is true or false' }, 400),
+    ),
+    (c) =>
+      refused(c, 404, async () => {
+        await monitors.webhooks.use(
+          c.req.param('id'),
+          familiarOf(c),
+          c.req.valid('json').on,
+        )
+        return c.body(null, 204)
       }),
-      (c) =>
-        refused(c, 404, async () => {
-          await monitors.sources.grant(
-            c.req.param('id'),
-            c.req.valid('json').familiars,
-          )
-          return c.body(null, 204)
-        }),
-    )
+  )
 
 /** A Familiar's monitors, mounted at `/familiars/:familiar/monitors`. */
 export const monitorRoutes = (monitorsOf: (c: Context) => MonitorsApi) =>
@@ -114,46 +122,77 @@ export const monitorRoutes = (monitorsOf: (c: Context) => MonitorsApi) =>
         }),
     )
 
-/** The most a webhook's body may be: a value, not a document. */
-export const WEBHOOK_BODY_LIMIT = 64 * 1024
-
 /**
- * A webhook body's value: a CloudEvent's `data` when it's sent as one
- * (`application/cloudevents+json`), else the JSON as sent. Undefined for
+ * A body as a message: a CloudEvent's `data` and `subject` when it's sent as
+ * one (`application/cloudevents+json`), else the JSON as sent. Undefined for
  * a body that is neither.
  */
-function valueOf(c: Context, body: unknown): JsonValue | undefined {
-  if (body === undefined) {
+function messageOf(
+  type: string | undefined,
+  body: unknown,
+): Omit<WebhookMessage, 'kind'> | undefined {
+  if (!type?.startsWith('application/cloudevents+json')) {
+    return body === undefined
+      ? undefined
+      : { value: body as WebhookMessage['value'] }
+  }
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     return undefined
   }
-  if (
-    !c.req.header('content-type')?.startsWith('application/cloudevents+json')
-  ) {
-    return body as JsonValue
+  const { data = null, subject } = body as {
+    data?: WebhookMessage['value']
+    subject?: unknown
   }
-  return typeof body === 'object' && body !== null && !Array.isArray(body)
-    ? ((body as { data?: JsonValue }).data ?? null)
+  if (subject === undefined) {
+    return { value: data }
+  }
+  return typeof subject === 'string' &&
+    subject &&
+    subject.length <= WEBHOOK_LIMITS.subject
+    ? { value: data, subject }
     : undefined
 }
 
 /**
- * Where sources push values: `POST /:token` with CloudEvents or plain
- * JSON. The token is the only check, so hosts mount this outside their
- * authentication, as a webhook's sender has no session. 204 once stored
- * and evaluated, 404 for a token no source has.
+ * Where other apps send a webhook messages: `POST /:token` when something
+ * happened, `PUT /:token` to say what a value is now. The token is the only
+ * check, so hosts mount this outside their authentication, as a sender has
+ * no session. 204 once stored and evaluated, 404 for a token no webhook has.
  */
-export const webhookRoutes = (monitors: WorkspaceMonitorsApi) =>
-  new Hono().post(
+export const receiveRoutes = (monitors: WorkspaceMonitorsApi) =>
+  new Hono().on(
+    ['POST', 'PUT'],
     '/:token',
-    bodyLimit({ maxSize: WEBHOOK_BODY_LIMIT }),
+    bodyLimit({ maxSize: WEBHOOK_LIMITS.body }),
     async (c) => {
-      const body: unknown = await c.req.json().catch(() => undefined)
-      const value = valueOf(c, body)
-      if (value === undefined) {
-        return c.json({ error: 'send JSON or a CloudEvent' }, 400)
+      const message = messageOf(
+        c.req.header('content-type'),
+        await c.req.json<unknown>().catch(() => undefined),
+      )
+      if (!message) {
+        return c.json(
+          {
+            error: `Send JSON, or a CloudEvent whose subject is at most ${WEBHOOK_LIMITS.subject} characters.`,
+          },
+          400,
+        )
       }
-      return (await monitors.push(c.req.param('token'), value))
-        ? c.body(null, 204)
-        : c.json({ error: 'No such source.' }, 404)
+      const received = await monitors.receive(c.req.param('token'), {
+        ...message,
+        kind: c.req.method === 'POST' ? 'event' : 'value',
+      })
+      switch (received) {
+        case 'stored':
+          return c.body(null, 204)
+        case 'unknown':
+          return c.json({ error: 'No such webhook.' }, 404)
+        case 'full':
+          return c.json(
+            {
+              error: `This webhook already has ${WEBHOOK_LIMITS.subjects} subjects, the most it keeps.`,
+            },
+            422,
+          )
+      }
     },
   )

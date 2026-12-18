@@ -13,13 +13,26 @@ import {
   type FamiliarId,
 } from '../workspace/familiars.ts'
 import {
+  canonical,
   conditionProblems,
+  evaluate,
   pick,
+  renamed,
   signalsIn,
   usesChanged,
   type Condition,
 } from './conditions.ts'
-import { granted, signalKey, Sources, type SignalRef } from './sources.ts'
+import {
+  newestOf,
+  signalKey,
+  sourceKey,
+  usesWebhook,
+  WebhookValues,
+  Webhooks,
+  type LatestValue,
+  type SignalRef,
+  type Source,
+} from './webhooks.ts'
 
 /** How proactively the person is told: delivery only, never the notice's look. */
 export const PROACTIVITY = ['quiet', 'notify', 'follow-up'] as const
@@ -51,8 +64,34 @@ export type MonitorAction = {
 }
 
 /**
- * What a Familiar keeps an eye on for people: a condition over signals,
- * and what to tell them when it holds. Addressed by its globally unique
+ * What fires a monitor: a `state` becoming true, once until it stops
+ * ("if the door stays open"), or an `event`, on every message that matches
+ * ("when a build fails"). The kind is the monitor's, never the webhook's.
+ */
+export type Trigger =
+  | {
+      kind: 'state'
+      /** Fires when this holds, for `for` ms if given. */
+      when: Condition
+      /** How long `when` must hold before it fires, in ms; absorbs flapping. */
+      for?: number
+      /** Resolves the occurrence when this holds; default, when `when` doesn't. */
+      resolved?: Condition
+    }
+  | {
+      kind: 'event'
+      /** The messages it hears: about `subject`, or all of them without. */
+      on: { webhook: string; subject?: string }
+      /** Fires on those that match; on every one without. */
+      match?: Condition
+    }
+
+export type StateTrigger = Extract<Trigger, { kind: 'state' }>
+export type EventTrigger = Extract<Trigger, { kind: 'event' }>
+
+/**
+ * What a Familiar keeps an eye on for people: a trigger over signals,
+ * and what to tell them when it fires. Addressed by its globally unique
  * ID, and recording its Familiar, room and people, so a later change of
  * scope is a filter, not a migration.
  */
@@ -64,14 +103,12 @@ export type Monitor = {
   /** Who it's for, by host author ID. */
   people: string[]
   creator?: Author
-  /** The values it reads, by names its conditions use. */
+  /**
+   * The values it reads, by names its conditions use: each a latest value,
+   * or an event's own message (see `readsMessage`).
+   */
   signals: Record<string, SignalRef>
-  /** Fires when this holds, for `for` ms if given. */
-  when: Condition
-  /** How long `when` must hold before it fires, in ms; absorbs flapping. */
-  for?: number
-  /** Resolves the occurrence when this holds; default, when `when` doesn't. */
-  resolved?: Condition
+  trigger: Trigger
   /** Signals read only for context, never to fire or resolve. */
   context: string[]
   notice: { title: string; text: string }
@@ -96,8 +133,8 @@ export type Monitor = {
 export type RemovedMonitor = {
   id: string
   title: string
-  /** Its `when` signals' keys. */
-  signals: string[]
+  /** What it watched (see `watchedKeys`). */
+  watched: string[]
   removed: number
 }
 
@@ -120,7 +157,7 @@ export const Monitors = defineDocFamily<MonitorsState, null>({
 
 /**
  * One thing wrong with a monitor: a short code, the field it belongs to,
- * as a path such as `signals.tank.path`, `when.all[0]` or `actions[1].args`
+ * as a path such as `signals.tank.path`, `trigger.when.all[0]` or `actions[1].args`
  * ('' for the monitor as a whole), and what to do about it.
  */
 export type MonitorProblem = {
@@ -217,28 +254,125 @@ function refProblems(name: string, ref: unknown): MonitorProblem[] {
         'It picks a place in a list, which can come to mean something else. Read a value that names the one thing instead.',
     })
   }
-  const webhook = typeof ref.source === 'string' && !('resource' in ref)
+  const webhook =
+    typeof ref.webhook === 'string' &&
+    (ref.subject === undefined || typeof ref.subject === 'string') &&
+    !('resource' in ref)
   const subscribed =
     typeof ref.resource === 'string' &&
     typeof ref.connection === 'string' &&
-    !('source' in ref)
+    !('webhook' in ref)
   if (!webhook && !subscribed) {
     problems.push({
       code: 'shape',
       path: at,
       message:
-        'A signal is { source, path } or { connection, resource, path }.',
+        'A signal is { webhook, subject?, path } or { connection, resource, path }.',
     })
   }
   return problems
 }
 
 /**
+ * Whether `proactivity` would follow up an event, which is over as it
+ * arrives: there is nothing still going on to tell of again.
+ */
+const followsEvent = (
+  { trigger }: Pick<Monitor, 'trigger'>,
+  proactivity: Proactivity,
+) =>
+  isObject(trigger) && trigger.kind === 'event' && proactivity === 'follow-up'
+const NO_FOLLOW_UP =
+  "An event is over once it's told of, so it can't be followed up: use notify or quiet, or watch a state."
+
+/** Every way `trigger` isn't one over `known` signal names. */
+function triggerProblems(
+  trigger: unknown,
+  known: ReadonlySet<string>,
+): MonitorProblem[] {
+  if (!isObject(trigger)) {
+    return [
+      { code: 'shape', path: 'trigger', message: 'Give a state or an event.' },
+    ]
+  }
+  if (trigger.kind === 'event') {
+    const { on, match } = trigger as EventTrigger
+    const problems: MonitorProblem[] = []
+    if (
+      !isObject(on) ||
+      typeof on.webhook !== 'string' ||
+      (on.subject !== undefined && typeof on.subject !== 'string')
+    ) {
+      problems.push({
+        code: 'shape',
+        path: 'trigger.on',
+        message:
+          'An event is on { webhook, subject? }: only webhooks send them.',
+      })
+    }
+    if (match !== undefined) {
+      const wrong = conditionProblems(match, known, 'trigger.match')
+      problems.push(...wrong)
+      if (!wrong.length && usesChanged(match)) {
+        problems.push({
+          code: 'conflict',
+          path: 'trigger.match',
+          message:
+            'An event is a message on its own, so nothing in it has changed: test its values, or watch a state.',
+        })
+      }
+    }
+    return problems
+  }
+  if (trigger.kind !== 'state') {
+    return [
+      {
+        code: 'shape',
+        path: 'trigger.kind',
+        message: 'kind is state or event.',
+      },
+    ]
+  }
+  const { when, for: lasting, resolved } = trigger as StateTrigger
+  const problems = conditionProblems(when, known, 'trigger.when')
+  if (
+    lasting !== undefined &&
+    (!Number.isSafeInteger(lasting) ||
+      lasting < 0 ||
+      lasting > MONITOR_LIMITS.for)
+  ) {
+    problems.push({
+      code: 'limit',
+      path: 'trigger.for',
+      message: 'A whole number of ms, at most a week.',
+    })
+  } else if (lasting && !problems.length && usesChanged(when)) {
+    problems.push({
+      code: 'conflict',
+      path: 'trigger.for',
+      message:
+        "changed holds only at the moment of a change, so it can't hold for a while: drop for.",
+    })
+  }
+  if (resolved !== undefined) {
+    problems.push(...conditionProblems(resolved, known, 'trigger.resolved'))
+  }
+  return problems
+}
+
+/** The signal names `trigger` reads to fire or resolve. */
+const triggerSignals = (trigger: Trigger) =>
+  (trigger.kind === 'state'
+    ? [trigger.when, trigger.resolved]
+    : [trigger.match]
+  ).flatMap((condition) => (condition ? signalsIn(condition) : []))
+
+/**
  * Every way `monitor` can't be written as it is, from its own fields;
  * none if it can. What depends on the workspace is checked in `addMonitor`.
  */
 export function monitorProblems(monitor: NewMonitor): MonitorProblem[] {
-  const { signals, when, resolved, notice, people } = monitor
+  const { signals, trigger, notice, people } = monitor
   const problems: MonitorProblem[] = []
   const add = (code: MonitorProblem['code'], path: string, message: string) =>
     problems.push({ code, path, message })
@@ -246,8 +380,8 @@ export function monitorProblems(monitor: NewMonitor): MonitorProblem[] {
   const names = isObject(signals) ? Object.keys(signals) : []
   if (!isObject(signals)) {
     add('shape', 'signals', 'Give the signals it reads, by name.')
-  } else if (names.length === 0 || names.length > MONITOR_LIMITS.signals) {
-    add('limit', 'signals', `Give between 1 and ${MONITOR_LIMITS.signals}.`)
+  } else if (names.length > MONITOR_LIMITS.signals) {
+    add('limit', 'signals', `Give at most ${MONITOR_LIMITS.signals}.`)
   }
   for (const name of names) {
     if (!SIGNAL_NAME.test(name)) {
@@ -261,41 +395,14 @@ export function monitorProblems(monitor: NewMonitor): MonitorProblem[] {
     }
   }
   const known = new Set(names)
-  problems.push(...conditionProblems(when, known, 'when'))
-  if (resolved !== undefined) {
-    problems.push(...conditionProblems(resolved, known, 'resolved'))
-  }
-  const conditionsValid = !problems.some(
-    ({ path }) => path.startsWith('when') || path.startsWith('resolved'),
-  )
-  if (monitor.for !== undefined) {
-    if (
-      !Number.isSafeInteger(monitor.for) ||
-      monitor.for < 0 ||
-      monitor.for > MONITOR_LIMITS.for
-    ) {
-      add('limit', 'for', 'A whole number of ms, at most a week.')
-    } else if (monitor.for > 0 && conditionsValid && usesChanged(when)) {
-      add(
-        'conflict',
-        'for',
-        "changed holds only at the moment of a change, so it can't hold for a while: drop for.",
-      )
-    }
-  }
+  const unfit = triggerProblems(trigger, known)
+  problems.push(...unfit)
   const context = monitor.context ?? []
   if (!Array.isArray(context)) {
     add('shape', 'context', 'List names from signals.')
   } else {
     // Context is only read to judge a notice, never to fire or resolve one.
-    const conditions = new Set(
-      conditionsValid
-        ? [
-            ...signalsIn(when),
-            ...(resolved === undefined ? [] : signalsIn(resolved)),
-          ]
-        : [],
-    )
+    const conditions = new Set(unfit.length ? [] : triggerSignals(trigger))
     context.forEach((name, index) => {
       if (!known.has(name)) {
         add(
@@ -307,7 +414,7 @@ export function monitorProblems(monitor: NewMonitor): MonitorProblem[] {
         add(
           'conflict',
           `context[${index}]`,
-          `${name} is in when or resolved, so it can't be context too: context is only read to judge the notice.`,
+          `${name} is in the trigger, so it can't be context too: context is only read to judge the notice.`,
         )
       }
     })
@@ -366,6 +473,8 @@ export function monitorProblems(monitor: NewMonitor): MonitorProblem[] {
   }
   if (!PROACTIVITY.includes(monitor.proactivity)) {
     add('shape', 'proactivity', `One of ${PROACTIVITY.join(', ')}.`)
+  } else if (followsEvent(monitor, monitor.proactivity)) {
+    add('conflict', 'proactivity', NO_FOLLOW_UP)
   }
   const { ends } = monitor
   if (
@@ -423,14 +532,16 @@ function whatIs(value: JsonValue) {
     return `is ${value === null ? 'null' : typeof value === 'string' ? 'text' : `a ${typeof value}`}`
   }
   const keys = Object.keys(value)
-  if (keys.length === 0) {
-    return 'is an empty object'
-  }
+  return keys.length === 0 ? 'is an empty object' : `has ${someOf(keys)}`
+}
+
+/** As many of `names` as a problem shows, and how many more there are. */
+function someOf(names: readonly string[]) {
   const shown: string[] = []
   let length = 0
-  for (const key of keys.slice(0, KEYS_SHOWN)) {
+  for (const name of names.slice(0, KEYS_SHOWN)) {
     const json = JSON.stringify(
-      key.length > KEY_LENGTH ? `${key.slice(0, KEY_LENGTH)}…` : key,
+      name.length > KEY_LENGTH ? `${name.slice(0, KEY_LENGTH)}…` : name,
     )
     if (length + json.length > HINT_LENGTH) {
       break
@@ -438,19 +549,49 @@ function whatIs(value: JsonValue) {
     shown.push(json)
     length += json.length + 2
   }
-  const more = keys.length - shown.length
-  return `has ${shown.join(', ')}${more ? ` and ${more} more` : ''}`
+  const more = names.length - shown.length
+  return `${shown.join(', ')}${more ? ` and ${more} more` : ''}`
 }
 
 /**
- * The keys of the signals `monitor` fires on: what it holds for its
- * people. Losing a webhook source removes the monitors that read it
- * (`removeReaders`), which frees them for another Familiar.
+ * Whether `ref` reads the message that fired `trigger` rather than a latest
+ * value: an event's own webhook, unless it names another subject (such as
+ * who is home, on a webhook that tells of many things).
  */
-export const heldSignals = (monitor: Monitor) =>
-  [...new Set(signalsIn(monitor.when))].map((name) =>
-    signalKey(monitor.signals[name]!),
-  )
+export const readsMessage = (trigger: Trigger, ref: SignalRef) =>
+  trigger.kind === 'event' &&
+  'webhook' in ref &&
+  ref.webhook === trigger.on.webhook &&
+  (ref.subject === undefined || ref.subject === trigger.on.subject)
+
+/**
+ * What `monitor` watches for its people, as keys, each with the field that
+ * says so: by these, two monitors are the same. A state's are the signals
+ * in `when`. An event's is its webhook, subject and `match` together, as
+ * "blog down" and "NAS down" read the same signal. Losing a webhook removes
+ * the monitors that read it, which frees them for another Familiar.
+ */
+export function watchedKeys({ trigger, signals }: Monitor) {
+  if (trigger.kind === 'state') {
+    return new Map(
+      signalsIn(trigger.when).map((name) => [
+        signalKey(signals[name]!),
+        `signals.${name}`,
+      ]),
+    )
+  }
+  const match =
+    trigger.match &&
+    canonical(
+      renamed(trigger.match, (name) => {
+        const ref = signals[name]!
+        return readsMessage(trigger, ref) ? ref.path : signalKey(ref)
+      }),
+    )
+  return new Map([
+    [`event ${sourceKey(trigger.on)} ${match ?? 'any'}`, 'trigger'],
+  ])
+}
 
 /** Whether `familiar` uses the MCP connection `connection` as of `tx`. */
 export type Uses = (
@@ -464,9 +605,9 @@ export type Uses = (
  * - `step`: by a set-up step, never asked for. It may not watch what this
  *   Familiar already watches for its people, and may have no actions.
  * - `chat`: by the Familiar in chat, not asked for just now; a stop of the
- *   same signal refuses it.
+ *   same thing refuses it.
  * - `asked`: a person asked for it just now (in chat or through a host),
- *   so a stop of the same signal gives way.
+ *   so a stop of the same thing gives way.
  */
 export type MadeBy = 'step' | 'chat' | 'asked'
 
@@ -475,10 +616,10 @@ export type MonitorChecks = {
   /** Whether `familiar` uses an MCP connection, as of the commit. */
   uses: Uses
   /**
-   * A signal source's whole value now; undefined while unknown, which
-   * never refuses a monitor. Read only for sources it may read.
+   * A resource's whole value now, by its signal; undefined while unknown,
+   * which never refuses a monitor. Read only for those it may read.
    */
-  read: (ref: SignalRef) => JsonValue | undefined
+  resource: (ref: SignalRef) => JsonValue | undefined
   /** Problems found before the commit, such as an action that fits no tool. */
   found?: readonly MonitorProblem[]
   /** Who made it; `chat` by default. */
@@ -491,13 +632,33 @@ export type MonitorChecks = {
 }
 
 /**
+ * A monitor just added, against current values, so one that reads the
+ * wrong thing shows when it's written.
+ */
+export type AddedMonitor = {
+  monitor: Monitor
+  /** Each signal's value now; null for a null or unknown one. */
+  values: Record<string, JsonValue>
+  /**
+   * Whether a state holds now, or the last message would have fired an
+   * event; null while that's unknown.
+   */
+  holds: boolean | null
+  /**
+   * What looks wrong with an event but may not be, as the next message may
+   * be another kind than the last.
+   */
+  warnings: string[]
+}
+
+/**
  * Adds a monitor for `familiar`, or throws a MonitorError with every
  * problem: first its own fields (`monitorProblems`); then, with any
- * `found`, its room, its webhook sources, the connections its tools come
- * from, the paths that pick nothing in a source with a value, and the
- * one-Familiar-per-signal-per-person rule, all checked in the same commit,
- * which pi-durable runs alone, so two Familiars can't claim a signal at
- * once and no source or connection is lost between the check and the
+ * `found`, its room, its webhooks, the connections its tools come from, the
+ * paths that pick nothing in a known value, and the
+ * one-Familiar-per-thing-per-person rule, all checked in the same commit,
+ * which pi-durable runs alone, so two Familiars can't claim a thing at
+ * once and no webhook or connection is lost between the check and the
  * write. Every fact about its tools is settled here.
  */
 export async function addMonitor(
@@ -507,12 +668,12 @@ export async function addMonitor(
   now: number,
   {
     uses,
-    read,
+    resource,
     found = [],
     by = 'chat',
     id = crypto.randomUUID(),
   }: MonitorChecks,
-): Promise<Monitor> {
+): Promise<AddedMonitor> {
   const automatic = by === 'step'
   const own = monitorProblems(monitor)
   if (own.length) {
@@ -548,18 +709,18 @@ export async function addMonitor(
       message: 'Its room must be one the Familiar is in.',
     })
   }
-  const sources = await tx.doc(Sources)
+  const webhooks = await tx.doc(Webhooks)
   // The reverse of what `removeReaders` checks, so what it would remove
   // can't be added.
-  const readable = async (ref: SignalRef | { tool: string }, at: string) => {
-    if ('source' in ref) {
-      if (granted(sources, ref.source, familiar)) {
+  const readable = async (ref: Source | { tool: string }, at: string) => {
+    if ('webhook' in ref) {
+      if (usesWebhook(webhooks, ref.webhook, familiar)) {
         return true
       }
       add({
         code: 'access',
-        path: `${at}.source`,
-        message: `No source ${ref.source} this Familiar can read.`,
+        path: `${at}.webhook`,
+        message: `No webhook ${ref.webhook} this Familiar can read.`,
       })
       return false
     }
@@ -576,8 +737,33 @@ export async function addMonitor(
     return false
   }
   // Only what the Familiar can read goes further, so a refusal never tells
-  // of a source it can't read, nor of another Familiar's monitor on one.
-  const readableNames = new Set<string>()
+  // of something it can't read, nor of another Familiar's monitor on one.
+  const { trigger } = monitor
+  const warnings: string[] = []
+  const picked = new Map<string, JsonValue>()
+  const latestOf = async (webhook: string) =>
+    (await tx.doc(WebhookValues, webhook, null)).values
+  /** Why nothing is known of `subject`, if others are. */
+  const subjectProblem = (
+    values: readonly LatestValue[],
+    subject: string | undefined,
+  ) => {
+    const subjects = values.map((value) => value.subject)
+    return !subjects.length || subjects.includes(subject)
+      ? undefined
+      : `No message ${subject === undefined ? 'without a subject' : `about ${JSON.stringify(subject)}`} yet; it has told of ${someOf(subjects.map((known) => known ?? '(no subject)'))}.`
+  }
+  let last: LatestValue | undefined
+  if (trigger.kind === 'event' && (await readable(trigger.on, 'trigger.on'))) {
+    const { webhook, subject } = trigger.on
+    const values = await latestOf(webhook)
+    last = newestOf(values, subject)
+    const problem =
+      subject === undefined ? undefined : subjectProblem(values, subject)
+    if (problem) {
+      warnings.push(`trigger.on.subject: ${problem}`)
+    }
+  }
   for (const [name, ref] of Object.entries(monitor.signals)) {
     const at = `signals.${name}`
     if (
@@ -586,23 +772,43 @@ export async function addMonitor(
     ) {
       continue
     }
-    readableNames.add(name)
-    const value = read(ref)
-    const problem =
-      value === undefined ? undefined : pathProblem(value, ref.path)
+    const message = readsMessage(trigger, ref)
+    // The last message may be of another kind than the one it waits for.
+    const wrong = (path: string, text: string) =>
+      message
+        ? warnings.push(`${path}: ${text}`)
+        : add({ code: 'path_not_found', path, message: text })
+    let value: JsonValue | undefined
+    if (message) {
+      value = last?.value
+    } else if ('webhook' in ref) {
+      const values = await latestOf(ref.webhook)
+      const problem = subjectProblem(values, ref.subject)
+      if (problem) {
+        wrong(`${at}.subject`, problem)
+      }
+      value = values.find(({ subject }) => subject === ref.subject)?.value
+    } else {
+      value = resource(ref)
+    }
+    if (value === undefined) {
+      continue
+    }
+    const problem = pathProblem(value, ref.path)
     if (problem) {
-      add({ code: 'path_not_found', path: `${at}.path`, message: problem })
+      wrong(`${at}.path`, problem)
       continue
     }
     // A condition tests one value: a whole object or list never equals one.
-    const picked = value === undefined ? undefined : pick(value, ref.path)
-    if (picked !== null && typeof picked === 'object') {
-      add({
-        code: 'path_not_found',
-        path: `${at}.path`,
-        message: `\`${ref.path || '(the whole value)'}\` picks more than one value: it ${whatIs(picked)}. Pick one.`,
-      })
+    // A copy: what a commit reads is only readable inside it.
+    const one = JSON.parse(JSON.stringify(pick(value, ref.path))) as JsonValue
+    if (one !== null && typeof one === 'object') {
+      wrong(
+        `${at}.path`,
+        `\`${ref.path || '(the whole value)'}\` picks more than one value: it ${whatIs(one)}. Pick one.`,
+      )
     }
+    picked.set(name, one)
   }
   if (monitor.picture) {
     await readable(monitor.picture, 'picture')
@@ -629,9 +835,7 @@ export async function addMonitor(
     people: [...new Set(monitor.people)],
     ...(monitor.creator && { creator: monitor.creator }),
     signals: monitor.signals,
-    when: monitor.when,
-    ...(monitor.for && { for: monitor.for }),
-    ...(monitor.resolved && { resolved: monitor.resolved }),
+    trigger,
     context: monitor.context ?? [],
     notice: { title: monitor.notice.title.trim(), text: monitor.notice.text },
     actions: (monitor.actions ?? []).map(
@@ -650,17 +854,14 @@ export async function addMonitor(
     ...(monitor.ends !== undefined && { ends: monitor.ends }),
   }
 
-  // Every clash, each at the `when` signal it's on: what the
-  // one-Familiar-per-signal-per-person rule holds.
-  const held = new Map(
-    [...new Set(signalsIn(added.when))]
-      .filter((name) => readableNames.has(name))
-      .map((name) => [signalKey(added.signals[name]!), name]),
-  )
+  // A thing it can't read is a problem already, and says nothing of others.
+  const held = problems.some(({ code }) => code === 'access')
+    ? new Map<string, string>()
+    : watchedKeys(added)
   // A person's stop holds until they ask again, whoever writes the monitor.
   if (by !== 'asked') {
-    const stopped = mine.removed.find(({ signals }) =>
-      signals.some((key) => held.has(key)),
+    const stopped = mine.removed.find(({ watched }) =>
+      watched.some((key) => held.has(key)),
     )
     if (stopped) {
       throw new MonitorError(
@@ -675,7 +876,7 @@ export async function addMonitor(
     const covered = Object.values(mine.monitors).find(
       (monitor) =>
         monitor.people.some((person) => added.people.includes(person)) &&
-        heldSignals(monitor).some((key) => held.has(key)),
+        [...watchedKeys(monitor).keys()].some((key) => held.has(key)),
     )
     if (covered) {
       throw new MonitorError(
@@ -693,12 +894,12 @@ export async function addMonitor(
       if (!clash.people.some((person) => added.people.includes(person))) {
         continue
       }
-      for (const key of new Set(heldSignals(clash))) {
-        const name = held.get(key)
-        if (name !== undefined) {
+      for (const key of watchedKeys(clash).keys()) {
+        const path = held.get(key)
+        if (path !== undefined) {
           problems.push({
             code: 'taken',
-            path: `signals.${name}`,
+            path,
             message: `${other.name} already keeps an eye on that for them ("${clash.notice.title}"), so don't add another.`,
           })
         }
@@ -710,7 +911,21 @@ export async function addMonitor(
   }
 
   mine.monitors[added.id] = added
-  return added
+  const valueOf = (name: string) => picked.get(name)
+  const condition = trigger.kind === 'state' ? trigger.when : trigger.match
+  return {
+    monitor: added,
+    values: Object.fromEntries(
+      Object.keys(added.signals).map((name) => [name, valueOf(name) ?? null]),
+    ),
+    holds:
+      trigger.kind === 'event' && !last
+        ? null
+        : condition
+          ? (evaluate(condition, valueOf, new Set()) ?? null)
+          : true,
+    warnings,
+  }
 }
 
 /**
@@ -754,6 +969,9 @@ export function setProactivity(monitor: Monitor, proactivity: Proactivity) {
   if (!PROACTIVITY.includes(proactivity)) {
     throw new MonitorError(`proactivity is one of ${PROACTIVITY.join(', ')}.`)
   }
+  if (followsEvent(monitor, proactivity)) {
+    throw new MonitorError(NO_FOLLOW_UP)
+  }
   monitor.proactivity = proactivity
 }
 
@@ -780,20 +998,24 @@ export function removeMonitor(state: MonitorsState, id: string, now: number) {
     {
       id,
       title: monitor.notice.title,
-      signals: heldSignals(monitor),
+      watched: [...watchedKeys(monitor).keys()],
       removed: now,
     },
   ]
 }
 
-/** What a monitor can lose access to: a webhook source, or a connection. */
-export type Reads = { source: string } | { connection: string }
+/** What a monitor can lose access to: a webhook, or a connection. */
+export type Reads = { webhook: string } | { connection: string }
 
-/** Whether `monitor` reads through `reads`: a signal, or its picture. */
-const readsThrough = ({ signals, picture }: Monitor, reads: Reads) =>
-  'source' in reads
-    ? Object.values(signals).some(
-        (ref) => 'source' in ref && ref.source === reads.source,
+/** Whether `monitor` reads through `reads`: its event, a signal, or its picture. */
+export const readsThrough = (
+  { signals, trigger, picture }: Monitor,
+  reads: Reads,
+) =>
+  'webhook' in reads
+    ? (trigger.kind === 'event' && trigger.on.webhook === reads.webhook) ||
+      Object.values(signals).some(
+        (ref) => 'webhook' in ref && ref.webhook === reads.webhook,
       )
     : Object.values(signals).some(
         (ref) => 'resource' in ref && ref.connection === reads.connection,
@@ -802,7 +1024,7 @@ const readsThrough = ({ signals, picture }: Monitor, reads: Reads) =>
 
 /**
  * Ends the monitors of `familiars` that read through `reads`: what losing a
- * webhook source or a connection means, in the commit that loses it. No
+ * webhook or a connection means, in the commit that loses it. No
  * records: they were lost, not stopped, so they may be made again.
  */
 export async function removeReaders(
@@ -825,15 +1047,32 @@ export async function removeReaders(
   }
 }
 
-/** One firing of a monitor, from fire to resolve. */
+/** One firing of a monitor: a state's from fire to resolve, or an event's. */
 export type Occurrence = {
   id: string
   firedAt: number
+  /** What an event's message was about, if it said. */
+  subject?: string
   /** Every signal's value when it fired; null where unknown. */
   values: Record<string, JsonValue>
 }
 
-/** Where a monitor is between evaluations; absent is inactive. */
+/**
+ * A notice an event may still add to: the same message again (`key`) less
+ * than a minute after its `last` is told of as a count on that notice.
+ */
+export type Run = {
+  occurrence: string
+  key: string
+  count: number
+  last: number
+}
+
+/**
+ * Where a monitor is between evaluations; absent is inactive. A state is
+ * `pending` or `firing`; an event is `repeating` while any run is open.
+ */
 export type MonitorState =
   | { status: 'pending'; since: number }
   | { status: 'firing'; occurrence: Occurrence }
+  | { status: 'repeating'; runs: Run[] }

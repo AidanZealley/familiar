@@ -87,6 +87,7 @@ export type {
   RoomMessageData,
   RoomPreview,
   RoomScheduledData,
+  RepeatsData,
   WatchingData,
 } from './log.ts'
 export {
@@ -94,6 +95,7 @@ export {
   NOTICE_KIND,
   REPLY_KIND,
   TOOL_RUN_KIND,
+  REPEATS_KIND,
   WATCHING_KIND,
 } from './log.ts'
 export { RoomError } from './rooms.ts'
@@ -442,7 +444,7 @@ export function createRooms(
     postToolRun: (tx: Tx, room: RoomId, data: ToolRunData) =>
       post(tx, turn, room, { kind: TOOL_RUN_KIND, data }, data.requestId),
     /**
-     * Posts a monitor's notice, or that one was set up unasked, in the
+     * Posts a monitor's notice or its repeats, or that one was set up unasked, in the
      * commit `tx`: shown in the room and to its Familiars on their next turn,
      * with no turn of its own. Once per request ID. Throws a RoomError for a
      * room `closedTo` closes.

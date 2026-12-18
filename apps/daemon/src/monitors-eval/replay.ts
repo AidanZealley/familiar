@@ -2,6 +2,7 @@ import { setTimeout } from 'node:timers/promises'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import { MemoryStorage } from '@earendil-works/pi-durable'
 import {
+  type Condition,
   type FamiliarId,
   type Monitor,
   type NoticeData,
@@ -64,7 +65,7 @@ export async function openHomeWorkspace(
     const other =
       scenario.watched &&
       (await workspace.familiars.create({ name: scenario.watched.by }))
-    const { source, send } = await connectHome(workspace, home, [
+    const { webhook, send } = await connectHome(workspace, home, [
       familiarId,
       ...(other ? [other.id] : []),
     ])
@@ -83,9 +84,12 @@ export async function openHomeWorkspace(
           room: (await roomFor(by)).id,
           people: [PERSON.id],
           creator: PERSON,
-          signals: { state: { source, path: entity } },
-          when: { signal: 'state', is },
-          ...(seconds && { for: seconds * 1000 }),
+          signals: { state: { webhook, subject: entity, path: 'state' } },
+          trigger: {
+            kind: 'state',
+            when: { signal: 'state', is },
+            ...(seconds && { for: seconds * 1000 }),
+          },
           notice: { title, text: 'It happened.' },
           proactivity: 'notify',
         })
@@ -105,13 +109,19 @@ export async function openHomeWorkspace(
       return items.every((task) => task.state.status === 'terminal')
     }
 
-    /** The notices posted in the DM for something that happened. */
-    const occurrences = async () =>
-      (await dm.history({ order: 'ascending' }, 200)).items.filter(
+    /**
+     * The notices posted in the DM for something that happened, once all
+     * that's due so far are.
+     */
+    const occurrences = async () => {
+      await workspace.monitors.settled()
+      await until('notices', delivered)
+      return (await dm.history({ order: 'ascending' }, 200)).items.filter(
         (entry) =>
           entry.kind === 'familiar.notice' &&
           (entry.data as NoticeData).occurrence !== undefined,
       ).length
+    }
 
     /**
      * Plays the scenario's timeline from now, a minute at a time, and
@@ -122,20 +132,15 @@ export async function openHomeWorkspace(
       const fired: number[] = []
       // From none, so a monitor that fired as it was made is minute 0's.
       let seen = 0
-      /**
-       * Sends the home's states as they are, waits for the evaluator's work
-       * on them and on the clock, then for their notices to be delivered.
-       */
-      const settle = async (what: string) => {
+      /** Sends what changed in the home, then notes the notices it brought. */
+      const settle = async () => {
         await send()
-        await workspace.monitors.settled()
-        await until(`${what}'s notices`, delivered)
         const count = await occurrences()
         for (; seen < count; seen++) {
           fired.push(Math.round((clock.now() - start) / MINUTE))
         }
       }
-      await settle('minute 0')
+      await settle()
       const { minutes = 0, timeline = [] } = scenario
       for (let minute = 1; minute <= minutes; minute++) {
         // First, so a window that ends now does so before this minute's changes.
@@ -145,19 +150,29 @@ export async function openHomeWorkspace(
             home.set(entity, state)
           }
         }
-        await settle(`minute ${minute}`)
+        await settle()
       }
       return fired
     }
 
-    return { workspace, familiar, dm, clock, watch, replay }
+    return {
+      workspace,
+      familiar,
+      dm,
+      clock,
+      home,
+      send,
+      watch,
+      replay,
+      occurrences,
+    }
   } catch (error) {
     await workspace.dismiss()
     throw error
   }
 }
 
-const names = (when: Monitor['when']): string[] =>
+const names = (when: Condition): string[] =>
   'all' in when
     ? when.all.flatMap(names)
     : 'any' in when
@@ -166,12 +181,18 @@ const names = (when: Monitor['when']): string[] =>
         ? names(when.not)
         : [when.signal]
 
-/** The entities `monitors` fire on: the home's webhook has each at its ID. */
+/** The entities `monitors` fire on: the home's webhook has each as a subject. */
 export const entitiesOf = (monitors: readonly Monitor[]) => [
   ...new Set(
-    monitors.flatMap(({ when, signals }) =>
-      names(when).map((name) => signals[name]!.path),
-    ),
+    monitors.flatMap(({ trigger, signals }) => {
+      const condition = trigger.kind === 'state' ? trigger.when : trigger.match
+      const heard = trigger.kind === 'event' ? trigger.on.subject : undefined
+      const read = (condition ? names(condition) : []).map((name) => {
+        const ref = signals[name]!
+        return 'subject' in ref ? ref.subject : undefined
+      })
+      return [heard, ...read].filter((entity) => entity !== undefined)
+    }),
   ),
 ]
 

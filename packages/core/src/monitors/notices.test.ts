@@ -10,15 +10,15 @@ import { expect, test } from 'vitest'
 import type { Notification, NotificationContext } from '../notify.ts'
 import type { RoomApi } from '../rooms/index.ts'
 import type { NoticeData, ToolRunData } from '../rooms/log.ts'
-import { fakeClock, fauxModels, testHost } from '../testing.ts'
+import { fakeClock, fauxModels, homeWebhook, testHost } from '../testing.ts'
 import { FOLLOW_UP_AFTER_MS, type NewMonitor } from './index.ts'
 
-const tankFull = (source: string, room: number): NewMonitor => ({
+const tankFull = (webhook: string, room: number): NewMonitor => ({
   room: room as never,
   people: ['aidan'],
   creator: { id: 'aidan', name: 'Aidan' },
-  signals: { tank: { source, path: 'tank' } },
-  when: { signal: 'tank', is: 'full' },
+  signals: { tank: { webhook, path: 'tank' } },
+  trigger: { kind: 'state', when: { signal: 'tank', is: 'full' } },
   notice: { title: 'Tank full', text: 'The dehumidifier tank is full.' },
   proactivity: 'notify',
 })
@@ -34,13 +34,10 @@ test('each occurrence is delivered once, and a restart delivers none again', asy
     sent.push(notification)
   }
   const host = await testHost({ notify })
-  const source = await host.workspace().monitors.sources.add({
-    name: 'Home',
-    familiars: [host.familiar().id],
-  })
-  await host.familiar().monitors.create(tankFull(source.id, host.dm().id))
+  const webhook = await homeWebhook(host, host.familiar().id)
+  await host.familiar().monitors.create(tankFull(webhook.id, host.dm().id))
   const notices = () => entriesOf(host.dm(), 'familiar.notice')
-  await host.workspace().monitors.push(source.token, { tank: 'full' })
+  await webhook.send({ tank: 'full' })
   await expect.poll(() => sent.length).toBe(1)
   expect(sent[0]).toMatchObject({
     title: 'Familiar',
@@ -49,7 +46,7 @@ test('each occurrence is delivered once, and a restart delivers none again', asy
 
   // Still firing after a restart, from its stored state: nothing new goes.
   await host.reopen()
-  await host.workspace().monitors.push(source.token, { tank: 'full', fan: 1 })
+  await webhook.send({ tank: 'full', fan: 1 })
   const [only, ...rest] = await notices()
   expect(rest).toEqual([])
   expect(only!.data).toMatchObject({
@@ -60,8 +57,8 @@ test('each occurrence is delivered once, and a restart delivers none again', asy
   expect(sent).toHaveLength(1)
 
   // The next occurrence is a notice of its own.
-  await host.workspace().monitors.push(source.token, { tank: 'ok' })
-  await host.workspace().monitors.push(source.token, { tank: 'full' })
+  await webhook.send({ tank: 'ok' })
+  await webhook.send({ tank: 'full' })
   await expect.poll(() => sent.length).toBe(2)
   expect(await notices()).toHaveLength(2)
 })
@@ -105,16 +102,13 @@ test("a notice's action runs once per tap and its run names the notice", async (
     .toBe('connected')
   const familiar = host.familiar()
   await familiar.setCapabilities({ mcp: ['printer'] })
-  const source = await workspace.monitors.sources.add({
-    name: 'Home',
-    familiars: [familiar.id],
-  })
+  const webhook = await homeWebhook(host, familiar.id)
   const cancel = { tool: 'mcp__printer__cancel_print', args: {} }
   await familiar.monitors.create({
-    ...tankFull(source.id, host.dm().id),
+    ...tankFull(webhook.id, host.dm().id),
     actions: [{ label: 'Cancel', done: 'Cancelled', ...cancel }],
   })
-  await workspace.monitors.push(source.token, { tank: 'full' })
+  await webhook.send({ tank: 'full' })
   await expect
     .poll(async () => (await entriesOf(host.dm(), 'familiar.notice')).length)
     .toBe(1)
@@ -146,8 +140,8 @@ test("a notice's action runs once per tap and its run names the notice", async (
   // Settled when written: with its server gone, the next notice's button
   // still takes a second tap.
   await workspace.mcp.remove('printer')
-  await workspace.monitors.push(source.token, { tank: 'ok' })
-  await workspace.monitors.push(source.token, { tank: 'full' })
+  await webhook.send({ tank: 'ok' })
+  await webhook.send({ tank: 'full' })
   await expect
     .poll(async () => (await entriesOf(host.dm(), 'familiar.notice')).length)
     .toBe(2)
@@ -167,28 +161,25 @@ test('follow-up tells once more while still unresolved, and See less steps down 
   })
   const workspace = host.workspace()
   const familiar = host.familiar()
-  const source = await workspace.monitors.sources.add({
-    name: 'Home',
-    familiars: [familiar.id],
-  })
+  const webhook = await homeWebhook(host, familiar.id)
   const { monitor } = await familiar.monitors.create({
-    ...tankFull(source.id, host.dm().id),
+    ...tankFull(webhook.id, host.dm().id),
     proactivity: 'follow-up',
   })
   const later = (ms: number) => clock.advanceTo(clock.now() + ms)
   const about = () => told.map((context) => 'about' in context && context.about)
 
-  await workspace.monitors.push(source.token, { tank: 'full' })
+  await webhook.send({ tank: 'full' })
   await expect.poll(about).toEqual(['fired'])
   later(FOLLOW_UP_AFTER_MS)
   await expect.poll(about).toEqual(['fired', 'repeat'])
   later(FOLLOW_UP_AFTER_MS)
 
   // Resolved before its follow-up: no repeat.
-  await workspace.monitors.push(source.token, { tank: 'ok' })
-  await workspace.monitors.push(source.token, { tank: 'full' })
+  await webhook.send({ tank: 'ok' })
+  await webhook.send({ tank: 'full' })
   await expect.poll(about).toEqual(['fired', 'repeat', 'fired'])
-  await workspace.monitors.push(source.token, { tank: 'ok' })
+  await webhook.send({ tank: 'ok' })
   later(FOLLOW_UP_AFTER_MS)
   await workspace.monitors.settled()
   expect(about()).toEqual(['fired', 'repeat', 'fired'])
@@ -207,7 +198,7 @@ test('follow-up tells once more while still unresolved, and See less steps down 
   expect((await familiar.monitors.list())[0]?.proactivity).toBe('quiet')
 
   // Quiet posts the notice and tells no one.
-  await workspace.monitors.push(source.token, { tank: 'full' })
+  await webhook.send({ tank: 'full' })
   await expect
     .poll(async () => (await entriesOf(host.dm(), 'familiar.notice')).length)
     .toBe(3)
@@ -262,15 +253,12 @@ test('a monitor with context is triaged and judged, charged as proactive, and go
   const { faux, models } = fauxModels()
   const host = await testHost({ models: judging(models), maxProactiveCalls: 3 })
   const workspace = host.workspace()
-  const source = await workspace.monitors.sources.add({
-    name: 'Home',
-    familiars: [host.familiar().id],
-  })
+  const webhook = await homeWebhook(host, host.familiar().id)
   const withPresence = {
-    ...tankFull(source.id, host.dm().id),
+    ...tankFull(webhook.id, host.dm().id),
     signals: {
-      tank: { source: source.id, path: 'tank' },
-      presence: { source: source.id, path: 'presence' },
+      tank: { webhook: webhook.id, path: 'tank' },
+      presence: { webhook: webhook.id, path: 'presence' },
     },
   }
   // Context only judges the notice: it can't fire it too.
@@ -285,8 +273,8 @@ test('a monitor with context is triaged and judged, charged as proactive, and go
       ({ data }) => (data as NoticeData).text,
     )
   const fire = async (presence: string) => {
-    await workspace.monitors.push(source.token, { tank: 'ok', presence })
-    await workspace.monitors.push(source.token, { tank: 'full', presence })
+    await webhook.send({ tank: 'ok', presence })
+    await webhook.send({ tank: 'full', presence })
   }
 
   // Triage chooses to judge; the judgement turn's words go out.

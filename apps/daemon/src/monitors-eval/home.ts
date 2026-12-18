@@ -8,8 +8,8 @@ import { InMemoryTransport, Server } from '@modelcontextprotocol/server'
  * them; a webhook sends their values, which is what monitors watch.
  */
 
-/** What the home's webhook source is called. */
-export const HOME_SOURCE = 'Home'
+/** What the home's webhook is called. */
+export const HOME_WEBHOOK = 'Home'
 
 export type Entity = {
   entity_id: string
@@ -277,16 +277,15 @@ export function createHome() {
     entities: all,
     get,
     /**
-     * What the home's webhook sends: every state, by domain and then name,
-     * so an entity's ID is its path, such as `switch.kettle`.
+     * What the home's webhook is sent of an entity: its value, with its ID
+     * as the subject, as Familiar's Home Assistant integration does.
      */
-    states: () => {
-      const states: Record<string, Record<string, string>> = {}
-      for (const { entity_id, state } of all) {
-        const [domain, name] = entity_id.split('.') as [string, string]
-        ;(states[domain] ??= {})[name] = state
+    message: (entityId: string) => {
+      const { name, state, unit, area } = get(entityId)
+      return {
+        subject: entityId,
+        value: { name, state, ...(unit && { unit }), area },
       }
-      return states
     },
     set: (entityId: string, state: string) => {
       get(entityId).state = state
@@ -307,7 +306,7 @@ export type Home = ReturnType<typeof createHome>
 /**
  * Connects `home` to `workspace`, whose `mcpStdio` is its `transport`, for
  * `familiars`: its MCP server, and its webhook, which has sent its states
- * once. `send` sends them again as they are now.
+ * once. `send` sends those that changed since, as events.
  */
 export async function connectHome(
   workspace: Workspace,
@@ -333,13 +332,20 @@ export async function connectHome(
   for (const familiar of familiars) {
     await workspace.familiars.get(familiar)!.setCapabilities({ mcp: ['home'] })
   }
-  const source = await workspace.monitors.sources.add({
-    name: HOME_SOURCE,
-    familiars,
-  })
-  const send = async () => {
-    await workspace.monitors.push(source.token, home.states())
+  const { webhooks, receive } = workspace.monitors
+  const webhook = await webhooks.add({ name: HOME_WEBHOOK })
+  for (const familiar of familiars) {
+    await webhooks.use(webhook.id, familiar, true)
   }
-  await send()
-  return { source: source.id, send }
+  const sent = new Map<string, string>()
+  const send = async (kind: 'event' | 'value' = 'event') => {
+    for (const { entity_id, state } of home.entities) {
+      if (sent.get(entity_id) !== state) {
+        sent.set(entity_id, state)
+        await receive(webhook.token, { kind, ...home.message(entity_id) })
+      }
+    }
+  }
+  await send('value')
+  return { webhook: webhook.id, send }
 }

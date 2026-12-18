@@ -15,7 +15,7 @@ import { leaveRooms } from '../rooms/rooms.ts'
 import { TURN_TASK } from '../rooms/turn.ts'
 import { Monitors } from '../monitors/monitors.ts'
 import { Acted, Suggestions } from '../monitors/setup.ts'
-import { revokeFamiliar, Sources } from '../monitors/sources.ts'
+import { revokeFamiliar, Webhooks } from '../monitors/webhooks.ts'
 import { Schedules } from '../schedules/schedules.ts'
 import { familiarRecord, Familiars, type FamiliarId } from './familiars.ts'
 
@@ -62,7 +62,7 @@ export async function removeFamiliar(
     delete registry.familiars[familiar]
     registry.secretsToDelete = [...(registry.secretsToDelete ?? []), familiar]
     await leaveRooms(tx, familiar)
-    revokeFamiliar(await tx.doc(Sources), familiar)
+    revokeFamiliar(await tx.doc(Webhooks), familiar)
     const memory = await tx.doc(Memory, String(familiar), null)
     for (const subject of memory.subjects) {
       await tx.retireDoc(Pages, keyOf(familiar, subject.id))

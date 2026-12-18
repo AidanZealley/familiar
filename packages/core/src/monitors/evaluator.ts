@@ -17,18 +17,25 @@ import { canonical, evaluate, pick, signalsIn } from './conditions.ts'
 import {
   endMonitor,
   Monitors,
+  readsMessage,
+  type EventTrigger,
   type Monitor,
   type MonitorState,
   type Occurrence,
+  type Run,
+  type StateTrigger,
 } from './monitors.ts'
 import {
-  PushedValues,
-  sourceOf,
   sourceKey,
-  Sources,
+  WEBHOOK_LIMITS,
+  webhookOf,
+  Webhooks,
+  WebhookValues,
+  type Received,
   type SignalRef,
-  type SourcesState,
-} from './sources.ts'
+  type WebhookMessage,
+  type WebhooksState,
+} from './webhooks.ts'
 
 /**
  * Where each monitor is, by monitor ID: the transitions the evaluator
@@ -38,10 +45,10 @@ import {
 export const MonitorStates = defineDoc<{
   states: Record<string, MonitorState>
   /**
-   * Monitors whose `when` reads a resource with no value now, by ID: when
-   * the silence began and whether its no-data notice went out. Kept across restarts, so a
-   * long silence isn't timed from each one; dropped once each has a value
-   * again, so each silence is told of once.
+   * State monitors whose `when` reads a resource with no value now, by ID:
+   * when the silence began and whether its no-data notice went out. Kept
+   * across restarts, so a long silence isn't timed from each one; dropped
+   * once each has a value again, so each silence is told of once.
    */
   silences?: Record<string, Silence>
 }>({
@@ -65,16 +72,30 @@ export const SILENT_AFTER_MS = 5 * 60_000
  */
 export const LONG_SILENCE_MS = 24 * 60 * 60_000
 
+/**
+ * How long after an event's message the same one again only adds to its
+ * notice's count.
+ */
+export const REPEAT_WITHIN_MS = 60_000
+
 /** The longest delay setTimeout keeps; a longer wait wakes early and re-arms. */
 const LONGEST_TIMER_MS = 2 ** 31 - 1
+
+type StateMonitor = Monitor & { trigger: StateTrigger }
+type EventMonitor = Monitor & { trigger: EventTrigger }
+
+const isState = (monitor: Monitor): monitor is StateMonitor =>
+  monitor.trigger.kind === 'state'
+const isEvent = (monitor: Monitor): monitor is EventMonitor =>
+  monitor.trigger.kind === 'event'
 
 /** A monitor's silence: when it began, and whether it was told of. */
 export type Silence = { since: number; told?: true }
 
 /** How long `monitor`'s silence must last before its no-data notice. */
-const silenceWindow = (monitor: Monitor) =>
+const silenceWindow = (monitor: StateMonitor) =>
   Math.max(
-    monitor.for ?? 0,
+    monitor.trigger.for ?? 0,
     monitor.proactivity === 'follow-up' ? SILENT_AFTER_MS : LONG_SILENCE_MS,
   )
 
@@ -82,57 +103,55 @@ const silenceWindow = (monitor: Monitor) =>
 const endsAt = (monitor: Monitor) =>
   typeof monitor.ends === 'number' ? monitor.ends : undefined
 
-/** How a source is doing, kept in memory: a restart starts over. */
-export type SourceHealth = {
-  /**
-   * `waiting`: nothing yet since the workspace opened, nor stored. Only a
-   * resource is ever `failing`: a quiet webhook says nothing of its sender.
-   */
+/**
+ * How a resource is doing, kept in memory: a restart starts over. A webhook
+ * has none, as a quiet one says nothing of its sender.
+ */
+export type ResourceHealth = {
+  /** `waiting`: not read yet since the workspace opened. */
   status: 'ok' | 'failing' | 'waiting'
   /** When it last changed status. */
   since: number
-  /** A failing resource's own words. */
+  /** When failing, its own words. */
   message?: string
 }
 
 /** What a step did besides moving a monitor's state. */
 type Stepped = { state: MonitorState | undefined; fired?: Occurrence }
 
+const occurrenceOf = (
+  monitor: Monitor,
+  valueOf: (name: string) => JsonValue | undefined,
+  now: number,
+): Occurrence => ({
+  id: crypto.randomUUID(),
+  firedAt: now,
+  values: Object.fromEntries(
+    Object.keys(monitor.signals).map((name) => [name, valueOf(name) ?? null]),
+  ),
+})
+
 /**
- * One monitor's next state, from its current one and its signals' values:
+ * One state monitor's next state, from its current one and its signals' values:
  * inactive → pending (`when` holds; firing at once without `for`) →
  * firing (held for `for`) → inactive again once `resolved` holds. A
  * condition that reads an unknown value decides nothing, so the monitor
  * stays where it is. `changed` holds the names whose change this is.
  */
 export function step(
-  monitor: Monitor,
+  monitor: StateMonitor,
   state: MonitorState | undefined,
   valueOf: (name: string) => JsonValue | undefined,
   changed: ReadonlySet<string>,
   now: number,
 ): Stepped {
-  const when = () => evaluate(monitor.when, valueOf, changed)
+  const { trigger } = monitor
+  const when = () => evaluate(trigger.when, valueOf, changed)
   const fire = (): Stepped => {
-    const occurrence: Occurrence = {
-      id: crypto.randomUUID(),
-      firedAt: now,
-      values: Object.fromEntries(
-        Object.keys(monitor.signals).map((name) => [
-          name,
-          valueOf(name) ?? null,
-        ]),
-      ),
-    }
+    const occurrence = occurrenceOf(monitor, valueOf, now)
     return { state: { status: 'firing', occurrence }, fired: occurrence }
   }
-  if (state === undefined) {
-    if (when() !== true) {
-      return { state }
-    }
-    return monitor.for ? { state: { status: 'pending', since: now } } : fire()
-  }
-  if (state.status === 'pending') {
+  if (state?.status === 'pending') {
     const holds = when()
     if (holds === undefined) {
       return { state }
@@ -140,19 +159,73 @@ export function step(
     if (!holds) {
       return { state: undefined }
     }
-    return now >= state.since + (monitor.for ?? 0) ? fire() : { state }
+    return now >= state.since + (trigger.for ?? 0) ? fire() : { state }
   }
-  // Firing holds while `when` holds or is unknown, whatever `resolved`
-  // reads: otherwise overlapping conditions would resolve and refire on
-  // every evaluation.
-  const holds = when()
-  if (holds !== false) {
-    return { state }
+  if (state?.status === 'firing') {
+    // Firing holds while `when` holds or is unknown, whatever `resolved`
+    // reads: otherwise overlapping conditions would resolve and refire on
+    // every evaluation.
+    if (when() !== false) {
+      return { state }
+    }
+    const resolved = trigger.resolved
+      ? evaluate(trigger.resolved, valueOf, changed)
+      : true
+    return resolved === true ? { state: undefined } : { state }
   }
-  const resolved = monitor.resolved
-    ? evaluate(monitor.resolved, valueOf, changed)
-    : true
-  return resolved === true ? { state: undefined } : { state }
+  if (when() !== true) {
+    return { state: undefined }
+  }
+  return trigger.for ? { state: { status: 'pending', since: now } } : fire()
+}
+
+/**
+ * One event monitor's open runs after `message`, if one it hears came: a
+ * match adds to the run with the same signal values, or fires and starts
+ * one. `over` are the runs no longer open, whose counts are final.
+ */
+function hear(
+  monitor: EventMonitor,
+  runs: readonly Run[],
+  message: WebhookMessage | undefined,
+  valueOf: (name: string) => JsonValue | undefined,
+  now: number,
+): { open: Run[]; over: Run[]; fired?: Occurrence } {
+  const isOpen = ({ last }: Run) => now < last + REPEAT_WITHIN_MS
+  const open = runs.filter(isOpen)
+  const over = runs.filter((run) => !isOpen(run))
+  const { match } = monitor.trigger
+  if (
+    !message ||
+    (match && evaluate(match, valueOf, new Set<string>()) !== true)
+  ) {
+    return { open, over }
+  }
+  const occurrence: Occurrence = {
+    ...occurrenceOf(monitor, valueOf, now),
+    ...(message.subject !== undefined && { subject: message.subject }),
+  }
+  // With no signals, only the message itself tells one from another.
+  const key = canonical([
+    message.subject ?? null,
+    Object.keys(monitor.signals).length ? occurrence.values : message.value,
+  ])
+  const again = open.find((run) => run.key === key)
+  return again
+    ? {
+        open: open.map((run) =>
+          run === again ? { ...run, count: run.count + 1, last: now } : run,
+        ),
+        over,
+      }
+    : {
+        open: [
+          ...open,
+          { occurrence: occurrence.id, key, count: 1, last: now },
+        ],
+        over,
+        fired: occurrence,
+      }
 }
 
 /** A read's text as a value: its JSON, or the text itself if it isn't JSON. */
@@ -180,6 +253,11 @@ export type EvaluatorOptions = {
    * when it began.
    */
   onSilent?: (tx: Tx, monitor: Monitor, since: number) => Promise<void>
+  /**
+   * Called in the commit that closes a run of repeats, once per occurrence
+   * that had any.
+   */
+  onRepeats?: (tx: Tx, monitor: Monitor, run: Run) => Promise<void>
   /** Hears what failed without stopping the evaluator. */
   report: (error: unknown) => void
 }
@@ -187,8 +265,8 @@ export type EvaluatorOptions = {
 /**
  * The one evaluator of a workspace: an actor with a serial mailbox. It is
  * the only writer of what it holds a copy of: configuration changes
- * (monitors, sources, a Familiar's removal) commit through `change`, and
- * it writes monitors' states and pushed values itself. Each message
+ * (monitors, webhooks, a Familiar's removal) commit through `change`, and
+ * it writes monitors' states and webhooks' values itself. Each message
  * changes values or what is watched, evaluates every monitor, commits the
  * transitions in one commit, and only then publishes the new values and
  * states. Restart is a reconcile, not a replay: stored states and values,
@@ -200,13 +278,14 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
 
   // What storage held when this mailbox last read or wrote it.
   let monitors: Monitor[] = []
-  let sources: SourcesState = { sources: {} }
+  let webhooks: WebhooksState = { webhooks: {} }
   let states: Record<string, MonitorState> = {}
   /** As `MonitorStates.silences`. */
   let silences: Record<string, Silence> = {}
-  /** The latest value of each source in use, by source key; absent is unknown. */
+  /** Each webhook's values and each resource's in use, by source key; absent is unknown. */
   let values = new Map<string, JsonValue>()
-  const health = new Map<string, SourceHealth>()
+  /** Each resource's in use, by source key. */
+  const health = new Map<string, ResourceHealth>()
   /**
    * What ends each resource's subscription, by source key: the key's one
    * writer, its reads handled in this mailbox.
@@ -232,7 +311,7 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
 
   const setHealth = (
     key: string,
-    status: SourceHealth['status'],
+    status: ResourceHealth['status'],
     message?: string,
   ) => {
     const current = health.get(key)
@@ -260,15 +339,17 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
    */
   const silenceOf = (
     held: ReadonlyMap<string, JsonValue>,
-    monitor: Monitor,
+    monitor: StateMonitor,
     time: number,
   ) => {
-    const keys = [...new Set(signalsIn(monitor.when))].flatMap((name) => {
-      const ref = monitor.signals[name]!
-      return 'resource' in ref && valueIn(held, ref) === undefined
-        ? [sourceKey(ref)]
-        : []
-    })
+    const keys = [...new Set(signalsIn(monitor.trigger.when))].flatMap(
+      (name) => {
+        const ref = monitor.signals[name]!
+        return 'resource' in ref && valueIn(held, ref) === undefined
+          ? [sourceKey(ref)]
+          : []
+      },
+    )
     if (keys.length === 0) {
       return undefined
     }
@@ -287,12 +368,14 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
 
   /**
    * Evaluates every monitor against the values with `changes` applied, and
-   * commits what moved, with `also` in the same commit. Values and states
-   * are published only once that commit succeeds.
+   * commits what moved, with `also` in the same commit. `event` is the one
+   * message event monitors hear; without it they only close runs of
+   * repeats. Values and states are published only once the commit succeeds.
    */
   const evaluateAll = async (
     changes: Map<string, JsonValue | undefined>,
     also?: (tx: Tx) => Promise<void>,
+    event?: { webhook: string; message: WebhookMessage },
   ) => {
     const nextValues = new Map(values)
     for (const [key, value] of changes) {
@@ -308,7 +391,43 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     const fired: [Monitor, Occurrence][] = []
     const nextSilences: Record<string, Silence> = {}
     const silenced: [Monitor, number][] = []
-    for (const monitor of monitors) {
+    const repeated: [Monitor, Run][] = []
+    for (const monitor of monitors.filter(isEvent)) {
+      const { trigger, signals, id } = monitor
+      const state = states[id]
+      const heard =
+        event?.webhook === trigger.on.webhook &&
+        (trigger.on.subject === undefined ||
+          trigger.on.subject === event.message.subject)
+          ? event.message
+          : undefined
+      const {
+        open,
+        over,
+        fired: occurrence,
+      } = hear(
+        monitor,
+        state?.status === 'repeating' ? state.runs : [],
+        heard,
+        (name) =>
+          readsMessage(trigger, signals[name]!)
+            ? pick(heard?.value, signals[name]!.path)
+            : valueIn(nextValues, signals[name]!),
+        time,
+      )
+      if (open.length) {
+        next[id] = { status: 'repeating', runs: open }
+      }
+      if (occurrence) {
+        fired.push([monitor, occurrence])
+      }
+      repeated.push(
+        ...over
+          .filter(({ count }) => count > 1)
+          .map((run): [Monitor, Run] => [monitor, run]),
+      )
+    }
+    for (const monitor of monitors.filter(isState)) {
       const read = (name: string) => valueIn(nextValues, monitor.signals[name]!)
       // A change is from one known value to another.
       const changed = new Set(
@@ -342,7 +461,7 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
       if (silence === undefined) {
         continue
       }
-      // A source not yet heard from starts no silence.
+      // A resource not yet read starts no silence.
       if (silence.waiting && !silences[monitor.id]) {
         continue
       }
@@ -375,6 +494,9 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
         for (const [monitor, since] of silenced) {
           await options.onSilent?.(tx, monitor, since)
         }
+        for (const [monitor, run] of repeated) {
+          await options.onRepeats?.(tx, monitor, run)
+        }
         await also?.(tx)
       }, context)
     }
@@ -387,9 +509,9 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
 
   /**
    * One timer, for the earliest deadline after `time`, the evaluation's:
-   * a `for` window's end, a silence growing long enough to tell of, or a
-   * retirement (one already due runs at once). Each is
-   * derived from what's stored, so a restart arms them again.
+   * a `for` window's end, a run of repeats closing, a silence growing long
+   * enough to tell of, or a retirement (one already due runs at once). Each
+   * is derived from what's stored, so a restart arms them again.
    */
   const armTimer = (time: number) => {
     cancelTimer?.()
@@ -397,10 +519,20 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     const ends = monitors.flatMap((monitor) => {
       const state = states[monitor.id]
       const silence = silences[monitor.id]
-      const deadlines = [
-        state?.status === 'pending' ? state.since + (monitor.for ?? 0) : 0,
-        silence && !silence.told ? silence.since + silenceWindow(monitor) : 0,
-      ].filter((end) => end > time)
+      const deadlines = (
+        isState(monitor)
+          ? [
+              state?.status === 'pending'
+                ? state.since + (monitor.trigger.for ?? 0)
+                : 0,
+              silence && !silence.told
+                ? silence.since + silenceWindow(monitor)
+                : 0,
+            ]
+          : state?.status === 'repeating'
+            ? state.runs.map(({ last }) => last + REPEAT_WITHIN_MS)
+            : []
+      ).filter((end) => end > time)
       // One already due runs at once.
       const ends = endsAt(monitor)
       return ends === undefined ? deadlines : [...deadlines, ends]
@@ -500,8 +632,8 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   }
 
   /**
-   * Reads monitors and sources from storage, as they are now, then
-   * evaluates. On open it also reads the stored states and pushed values.
+   * Reads monitors and webhooks from storage, as they are now, then
+   * evaluates. On open it also reads the stored states and webhooks' values.
    */
   const reconcile = async () => {
     const registry = await harness.snapshot(Familiars, context)
@@ -516,35 +648,28 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
       all.push(...Object.values(doc?.monitors ?? {}))
     }
     monitors = all
-    sources = (await harness.snapshot(Sources, context)) ?? { sources: {} }
+    webhooks = (await harness.snapshot(Webhooks, context)) ?? { webhooks: {} }
+    const changes = new Map<string, JsonValue | undefined>()
+    for (const key of values.keys()) {
+      const [kind, id] = key.split(' ')
+      if (kind === 'webhook' && !webhookOf(webhooks, id!)) {
+        changes.set(key, undefined)
+      }
+    }
     if (!loaded) {
       const stored = await harness.snapshot(MonitorStates, context)
       states = { ...stored?.states }
       silences = { ...stored?.silences }
-      loaded = true
-    }
-    const changes = new Map<string, JsonValue | undefined>()
-    for (const key of health.keys()) {
-      const [kind, id] = key.split(' ')
-      if (kind === 'webhook' && !sourceOf(sources, id!)) {
-        changes.set(key, undefined)
-        health.delete(key)
-      }
-    }
-    for (const id of Object.keys(sources.sources)) {
-      const key = `webhook ${id}`
-      if (!health.has(key)) {
-        // A stored value is one the source pushed: it's ok, not waiting.
-        const { value } =
-          (await harness.snapshot(PushedValues, id, context)) ?? {}
-        if (value !== undefined) {
-          changes.set(key, value)
+      for (const webhook of Object.keys(webhooks.webhooks)) {
+        const latest = await harness.snapshot(WebhookValues, webhook, context)
+        for (const { subject, value } of latest?.values ?? []) {
+          changes.set(
+            sourceKey({ webhook, ...(subject !== undefined && { subject }) }),
+            value,
+          )
         }
-        health.set(key, {
-          status: value === undefined ? 'waiting' : 'ok',
-          since: now(),
-        })
       }
+      loaded = true
     }
     await evaluateAll(changes)
   }
@@ -553,7 +678,7 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     /** Reads what's stored and evaluates: on open. */
     start: () => send(reconcile),
     /**
-     * Commits a change to what's watched (monitors, sources, a Familiar's
+     * Commits a change to what's watched (monitors, webhooks, a Familiar's
      * removal) and reconciles, in one turn of the mailbox, so nothing is
      * ever evaluated against the configuration before it.
      */
@@ -591,24 +716,42 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     /** Reads storage again: after a change committed elsewhere, such as a monitor that ended with its notice. */
     refresh: () => send(reconcile),
     /**
-     * A webhook source's new value, stored if it changed and evaluated, in
-     * one commit. Resolves once both are done.
+     * A message to the webhook `id`: its value stored and every monitor it
+     * moves or fires, in one commit. Resolves once that's done; `unknown`
+     * or `full` stored nothing.
      */
-    push: (id: string, value: JsonValue) =>
+    receive: (id: string, message: WebhookMessage): Promise<Received> =>
       send(async () => {
-        const key = `webhook ${id}`
-        if (!sourceOf(sources, id)) {
-          return
+        const { kind, subject, value } = message
+        const about = { ...(subject !== undefined && { subject }) }
+        if (!webhookOf(webhooks, id)) {
+          return 'unknown'
         }
-        setHealth(key, 'ok')
-        if (canonical(values.get(key)) === canonical(value)) {
-          return
+        const key = sourceKey({ webhook: id, ...about })
+        const full = () =>
+          [...values.keys()].filter((known) =>
+            known.startsWith(`webhook ${id}`),
+          ).length >= WEBHOOK_LIMITS.subjects
+        if (!values.has(key) && full()) {
+          return 'full'
         }
-        await evaluateAll(new Map([[key, value]]), async (tx) => {
-          const stored = await tx.doc(PushedValues, id, null)
-          stored.value = value
-          stored.at = now()
-        })
+        await evaluateAll(
+          new Map([[key, value]]),
+          async (tx) => {
+            const stored = await tx.doc(WebhookValues, id, null)
+            const latest = { ...about, value, at: now() }
+            const at = stored.values.findIndex(
+              (known) => known.subject === subject,
+            )
+            if (at === -1) {
+              stored.values.push(latest)
+            } else {
+              stored.values[at] = latest
+            }
+          },
+          kind === 'event' ? { webhook: id, message } : undefined,
+        )
+        return 'stored'
       }),
     /**
      * Resolves once every message sent so far is done: what a replay waits
@@ -616,12 +759,14 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
      */
     settled: () => send(async () => {}).catch(() => {}),
     /**
-     * `ref`'s source's whole value as the evaluator holds it, before its
-     * path picks from it; undefined while unknown.
+     * `ref`'s latest value as the evaluator holds it; undefined while
+     * unknown.
      */
-    sourceValue: (ref: SignalRef) => values.get(sourceKey(ref)),
-    /** Each source's health, by source key. */
+    valueOf: (ref: SignalRef) => valueIn(values, ref),
+    /** Each resource's health, by source key. */
     health: () => Object.fromEntries(health),
+    /** Every monitor, as last committed. */
+    monitors: () => monitors,
     /** Monitors' states as last committed. */
     states: () => states,
     /** Stops for good: no timer, no subscriptions, no more messages. */

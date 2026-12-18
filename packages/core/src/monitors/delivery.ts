@@ -5,7 +5,7 @@ import type { ImagesApi } from '../images/index.ts'
 import type { ImageRef } from '../images/types.ts'
 import { fromBase64 } from '../images/prepare.ts'
 import type { NotificationContext, Notify } from '../notify.ts'
-import { NOTICE_KIND, type MonitorEntry } from '../rooms/log.ts'
+import { NOTICE_KIND, REPEATS_KIND, type MonitorEntry } from '../rooms/log.ts'
 import { dmWith, membersOf, Rooms, type RoomId } from '../rooms/rooms.ts'
 import { notificationBody } from '../schedules/task.ts'
 import type { ModelChoice } from '../conversation/models.ts'
@@ -24,6 +24,7 @@ import {
   Monitors,
   type Monitor,
   type Occurrence,
+  type Run,
 } from './monitors.ts'
 import type { NoticeInput } from './proactive.ts'
 
@@ -36,12 +37,11 @@ export type PostRoom = (
 ) => Promise<EntryId>
 
 /**
- * What to deliver, started in the commit that stores it: an occurrence, or
- * a monitor's resource gone silent since `silent`.
+ * What to deliver, started in the commit that stores it: an occurrence, a
+ * monitor's resource gone silent since `silent`, or a closed run of repeats.
  */
-type DeliveryInput = { familiar: FamiliarId; monitor: string } & (
-  { occurrence: Occurrence } | { silent: number }
-)
+type About = { occurrence: Occurrence } | { silent: number } | { repeats: Run }
+type DeliveryInput = { familiar: FamiliarId; monitor: string } & About
 
 type Told = Extract<NotificationContext, { monitorId: string }>
 
@@ -102,8 +102,8 @@ export const FOLLOW_UP_AFTER_MS = 15 * 60_000
  * `input`'s monitor if what's delivered is still due as of `tx`, else
  * undefined. A firing's first notice: while the monitor exists. Its
  * follow-up (`repeat`): while the monitor is follow-up and the occurrence
- * still fires. A silence: while the evaluator still holds that silence. Read in the commit that acts on it, so the
- * evaluator never cancels a task.
+ * still fires. A silence: while the evaluator still holds that silence. Read
+ * in the commit that acts on it, so the evaluator never cancels a task.
  */
 async function stillDue(tx: Tx, input: DeliveryInput, repeat = false) {
   const monitor = monitorOf(
@@ -119,7 +119,7 @@ async function stillDue(tx: Tx, input: DeliveryInput, repeat = false) {
       ? monitor
       : undefined
   }
-  if (!repeat) {
+  if (!repeat || 'repeats' in input) {
     return monitor
   }
   const state = states.states[input.monitor]
@@ -140,7 +140,8 @@ async function stillDue(tx: Tx, input: DeliveryInput, repeat = false) {
  * task then sleeps, and tells once more if, when it wakes, the monitor is
  * still follow-up and this occurrence still fires. `onSilent` starts one
  * for a no-data notice the same way, with no picture and no repeat, sent
- * only while that silence lasts. What `stillDue` says is no longer due
+ * only while that silence lasts. `onRepeats` starts one that only posts a
+ * notice's count to its room. What `stillDue` says is no longer due
  * sends nothing. A crash between
  * notifying and finishing notifies again: better twice than never, as
  * schedules.
@@ -237,6 +238,26 @@ export function createDeliveryTask(options: {
 
       deliver: async (task, runtime, context) => {
         const { familiar, monitor: id } = task.input
+        if ('repeats' in task.input) {
+          const { occurrence, count, last } = task.input.repeats
+          await runtime.commit(async (tx) => {
+            const monitor = await stillDue(tx, task.input)
+            const room = monitor && (await noticeRoom(tx, monitor))
+            if (room !== undefined) {
+              await options.post(
+                tx,
+                room,
+                {
+                  kind: REPEATS_KIND,
+                  data: { familiar, monitor: id, occurrence, count, at: last },
+                },
+                `repeats:${id}:${occurrence}`,
+              )
+            }
+            return finished
+          }, context)
+          return
+        }
         const occurrence =
           'occurrence' in task.input ? task.input.occurrence : undefined
         const silent = 'silent' in task.input ? task.input.silent : undefined
@@ -285,6 +306,9 @@ export function createDeliveryTask(options: {
                       occurrence: occurrence.id,
                       title,
                       text,
+                      ...(occurrence.subject !== undefined && {
+                        subject: occurrence.subject,
+                      }),
                       values: occurrence.values,
                       ...(claimed && { picture: claimed }),
                       // As written, `destructive` included: nothing about its
@@ -399,14 +423,14 @@ export function createDeliveryTask(options: {
 export type DeliveryTask = ReturnType<typeof createDeliveryTask>
 
 /**
- * Starts `task` delivering `monitor`'s notice of `about`: an occurrence, in
- * its firing commit, or a silence, in the commit that first finds it.
+ * Starts `task` delivering `about` for `monitor`, in the commit that
+ * stores it.
  */
 export const startDelivery = (
   tx: Tx,
   task: DeliveryTask,
   monitor: Monitor,
-  about: { occurrence: Occurrence } | { silent: number },
+  about: About,
 ) =>
   // Background, so it never keeps the Familiar's chat busy.
   tx.createTask(

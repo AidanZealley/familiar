@@ -2,14 +2,15 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { serve } from '@hono/node-server'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server'
 import { Hono } from 'hono'
-import { createHome, HOME_SOURCE } from '../monitors-eval/home.ts'
+import { createHome, HOME_WEBHOOK } from '../monitors-eval/home.ts'
 import { HOME_PAGE } from './page.ts'
+import { PLAY_WEBHOOKS } from './sandbox.ts'
 
 type HomeOptions = {
   /** Where entity states are saved, so they survive restarts. */
   file: string
   port: number
-  /** The sandbox daemon, for its webhook sources. */
+  /** The sandbox daemon, for its webhooks. */
   daemon: string
 }
 
@@ -18,7 +19,7 @@ type HomeOptions = {
  * connection at `/mcp` for looking things up and acting, with a page at `/`
  * for changing it by hand. This process is the one owner of its states: the
  * Familiars' tools and the page both change them here, and only here saves
- * them and sends each change to the home's webhook source.
+ * them and sends each change to the home's webhook.
  */
 export function serveHome({ file, port, daemon }: HomeOptions) {
   const home = createHome()
@@ -31,35 +32,64 @@ export function serveHome({ file, port, daemon }: HomeOptions) {
       home.set(id, state)
     }
   }
-  let written = JSON.stringify(saved)
+  const statesNow = () =>
+    Object.fromEntries(
+      home.entities.map(({ entity_id, state }) => [entity_id, state]),
+    )
+  /** The states last saved and sent. */
+  let written = statesNow()
   // Offline, every MCP request fails and no change is sent.
   let online = true
 
-  const sources = async () => {
-    const response = await fetch(`${daemon}/api/sources`)
+  const webhooks = async () => {
+    const response = await fetch(`${daemon}/api/monitors/webhooks`)
     return response.ok
       ? ((await response.json()) as { name: string; token: string }[])
       : []
   }
-  const push = (token: string, body: string) =>
+  const deliver = (
+    token: string,
+    method: string,
+    body: string,
+    type = 'application/json',
+  ) =>
     fetch(`${daemon}/api/webhooks/${encodeURIComponent(token)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      method,
+      headers: { 'Content-Type': type },
       body,
     })
 
-  // One at a time, each with the states as they are when it goes, so the
-  // last to arrive is always the latest.
+  // One at a time and in order, so the last to arrive is the latest.
   let sending = Promise.resolve()
-  /** Sends every state to the home's webhook source, if online. */
-  const send = () => {
+  /**
+   * Sends `entities`' states as they are now to the home's webhook, if
+   * online: POST for changes, PUT to catch up without firing events.
+   */
+  const send = (method: 'POST' | 'PUT', entities: readonly string[]) => {
+    const messages = entities.map(home.message)
     sending = sending
       .then(async () => {
-        const source = (await sources()).find(
-          ({ name }) => name === HOME_SOURCE,
+        const webhook = (await webhooks()).find(
+          ({ name }) => name === HOME_WEBHOOK,
         )
-        if (online && source) {
-          await push(source.token, JSON.stringify(home.states()))
+        if (!online || !webhook) {
+          return
+        }
+        for (const { subject, value } of messages) {
+          const event = {
+            specversion: '1.0',
+            id: crypto.randomUUID(),
+            source: 'sandbox-home',
+            type: 'state',
+            subject,
+            data: value,
+          }
+          await deliver(
+            webhook.token,
+            method,
+            JSON.stringify(event),
+            'application/cloudevents+json',
+          )
         }
       })
       .catch((error: unknown) =>
@@ -67,18 +97,20 @@ export function serveHome({ file, port, daemon }: HomeOptions) {
       )
     return sending
   }
+  /** Sends every state, as after a restart. */
+  const catchUp = () => send('PUT', [...known])
 
-  /** Saves the states and sends them, if any changed. */
+  /** Saves the states and sends those that changed, if any did. */
   const changed = () => {
-    const states = Object.fromEntries(
-      home.entities.map(({ entity_id, state }) => [entity_id, state]),
+    const states = statesNow()
+    const entities = Object.keys(states).filter(
+      (id) => states[id] !== written[id],
     )
-    const content = JSON.stringify(states)
-    if (content !== written) {
-      writeFileSync(`${file}.tmp`, content)
+    if (entities.length) {
+      writeFileSync(`${file}.tmp`, JSON.stringify(states))
       renameSync(`${file}.tmp`, file)
-      written = content
-      void send()
+      written = states
+      void send('POST', entities)
     }
   }
 
@@ -98,15 +130,23 @@ export function serveHome({ file, port, daemon }: HomeOptions) {
     })
     .get('/', (c) => c.html(HOME_PAGE))
     .get('/state', async (c) => {
-      // The home sends its own states; the page pushes to the others.
-      const others = (await sources().catch(() => [])).filter(
-        ({ name }) => name !== HOME_SOURCE,
+      // The home sends its own states; the page sends to the others.
+      const others = (await webhooks().catch(() => [])).filter(
+        ({ name }) => name !== HOME_WEBHOOK,
       )
-      return c.json({ online, entities: home.entities, sources: others })
+      return c.json({
+        online,
+        entities: home.entities,
+        webhooks: others.map(({ name, token }) => ({
+          name,
+          token,
+          messages: PLAY_WEBHOOKS[name] ?? {},
+        })),
+      })
     })
     .post('/online', async (c) => {
       online = Boolean((await c.req.json<{ online?: unknown }>()).online)
-      void send()
+      void catchUp()
       return c.body(null, 204)
     })
     .post('/entities', async (c) => {
@@ -126,11 +166,15 @@ export function serveHome({ file, port, daemon }: HomeOptions) {
       return c.body(null, 204)
     })
     // Forwarded, so the page needs no route to the daemon of its own.
-    .post('/push/:token', async (c) => {
-      const response = await push(c.req.param('token'), await c.req.text())
+    .post('/send/:token', async (c) => {
+      const response = await deliver(
+        c.req.param('token'),
+        'POST',
+        await c.req.text(),
+      )
       return new Response(response.body, { status: response.status })
     })
 
   serve({ fetch: app.fetch, hostname: '0.0.0.0', port })
-  return { send }
+  return { catchUp }
 }

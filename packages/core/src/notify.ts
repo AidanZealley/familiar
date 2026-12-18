@@ -27,7 +27,7 @@ export type NotificationContext =
       proactivity: 'notify' | 'follow-up'
       /**
        * What it tells of: an occurrence firing, follow-up's one repeat of
-       * it while still unresolved, or its sources gone silent (no data).
+       * it while still unresolved, or its resource gone silent (no data).
        * A host may let each replace the monitor's last notification.
        */
       about: 'fired' | 'repeat' | 'silent'
