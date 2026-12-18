@@ -7,8 +7,10 @@ With a monitor, a Familiar keeps an eye on something for you. When it happens, t
 
 A monitor only watches things that can tell Familiar when they change:
 
-- an MCP resource the server sends updates for
-- a webhook that another app sends messages to (see [Monitors and webhooks](/familiar/reference/http/#monitors-and-webhooks))
+- a [webhook](/familiar/use/webhooks/) that another app sends messages to
+- an MCP server that provides push updates, which its page in **Settings › Connections** says
+
+Switch either on in the Familiar's **Tools** settings first.
 
 ## Ask for one
 
@@ -18,7 +20,7 @@ If nothing can tell it what you ask about, it says so and offers a webhook or a 
 
 The Familiar picks how to watch it from how you ask:
 
-- "**When** a build fails" is an event: you get a notice each time. The same thing again within a minute adds to that notice instead of making another.
+- "**When** a build fails" is an event: you get a notice each time. The same thing again within a minute adds to that notice, which then says **5 times**.
 - "**If** the freezer is above -10 °C" is a state: you get one notice when it becomes true, and the next once it has stopped and started again.
 
 A monitor can stop by itself. Say "just this once" to end it after its first notice, or "until Friday" to end it at a time.

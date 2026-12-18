@@ -54,6 +54,7 @@ export type {
   DecisionOption,
   ModelOption,
   ModelSetting,
+  LatestValue,
   Monitor,
   MonitorView,
   MonitorsState,
@@ -93,6 +94,8 @@ export type {
   UsagePage,
   UsageRequest,
   UsageSummary,
+  Webhook,
+  WebhookView,
 } from '@familiar-ai/core/http'
 export type { ModelThinkingLevel } from '@earendil-works/pi-ai'
 export type {

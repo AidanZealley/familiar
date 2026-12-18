@@ -12,6 +12,7 @@ import {
   PlugIcon,
   SparkleIcon,
   UserIcon,
+  WebhooksLogoIcon,
 } from '@phosphor-icons/react'
 import { useQuery } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
@@ -23,6 +24,7 @@ import {
 import { NotificationSetting } from '@/components/notification-setting'
 import { SettingsDialog } from '@/components/settings-dialog'
 import { Badge } from '@/components/ui/badge'
+import { useWebhookPages, Webhooks } from '@/components/webhooks'
 import { computerLimitQuery } from '@/lib/computers'
 import { useWorkspace } from '@/lib/familiar'
 import { availableQuery, updateFor, updateQuery } from '@/lib/updates'
@@ -42,6 +44,7 @@ import { YourProfile } from './components/your-profile'
 export const AppSettings = () => {
   const needsYou = useNeedsAttention()
   const connectionPages = useConnectionPages()
+  const webhookPages = useWebhookPages()
   const me = useWorkspace((state) => state.me)
   // Only where the daemon keeps the limit.
   const { data: maxComputers } = useQuery(computerLimitQuery)
@@ -115,6 +118,16 @@ export const AppSettings = () => {
               ),
               pages: connectionPages,
               content: <Connections />,
+            },
+            {
+              id: 'webhooks',
+              label: 'Webhooks',
+              icon: WebhooksLogoIcon,
+              keywords: 'monitors events notify url github uptime',
+              description:
+                'A webhook is a URL another app can call to tell Familiar when something happens. Familiars can then watch for it and let you know.',
+              pages: webhookPages,
+              content: <Webhooks />,
             },
             {
               id: 'defaults',

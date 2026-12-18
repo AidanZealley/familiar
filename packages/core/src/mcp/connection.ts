@@ -498,6 +498,7 @@ export function openConnection(
         })),
         ...(choices.mode && { mode: choices.mode }),
         effectiveMode: effectiveModeOf(choices.mode, weight),
+        pushesUpdates: period?.subscribable() ?? false,
         weight,
       })
     },
