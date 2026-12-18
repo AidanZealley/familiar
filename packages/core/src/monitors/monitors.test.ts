@@ -767,24 +767,39 @@ test('an event fires on each POST, a repeat is counted on its notice, and neithe
             : [],
     )
 
-  await webhook.send({ project: 'nas', state: 'down' }, { kind: 'value' })
+  const send = async (method: 'PUT' | 'POST', project: string) => {
+    const response = await createWebhookApi(host.workspace()).request(
+      `/${webhook.token}`,
+      {
+        method,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ project, state: 'down' }),
+      },
+    )
+    expect(response.status).toBe(204)
+  }
+  await send('PUT', 'nas')
+  expect(
+    await host.workspace().monitors.webhooks.values(webhook.id),
+  ).toMatchObject([{ value: { project: 'nas', state: 'down' } }])
+  expect((await familiar.monitors.list())[0]?.state).toBeUndefined()
   // Another kind of message, with nothing the match reads.
   await webhook.send({ ping: true })
-  await webhook.send({ project: 'nas', state: 'down' })
-  await webhook.send({ project: 'blog', state: 'down' })
+  await send('POST', 'nas')
+  await send('POST', 'blog')
   clock.advanceTo(start + 0.9 * MINUTE)
-  await webhook.send({ project: 'nas', state: 'down' })
+  await send('POST', 'nas')
 
   // The run goes on after a restart, which fires nothing itself.
   await host.reopen()
   clock.advanceTo(start + 1.8 * MINUTE)
-  await webhook.send({ project: 'nas', state: 'down' })
+  await send('POST', 'nas')
   await expect.poll(said).toEqual(['nas', 'blog'])
   clock.advanceTo(start + 2.8 * MINUTE)
   await expect.poll(said).toEqual(['nas', 'blog', 3])
 
   // Over: the next is told of anew.
-  await webhook.send({ project: 'nas', state: 'down' })
+  await send('POST', 'nas')
   await expect.poll(said).toEqual(['nas', 'blog', 3, 'nas'])
 })
 

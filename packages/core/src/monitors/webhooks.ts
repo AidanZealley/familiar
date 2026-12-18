@@ -15,7 +15,6 @@ export type Webhook = {
   token: string
   /** The Familiars it's switched on for, whose monitors may read it. */
   familiars: FamiliarId[]
-  created: number
 }
 
 export type WebhooksState = { webhooks: Record<string, Webhook> }
@@ -93,7 +92,7 @@ export function existingWebhook(state: WebhooksState, id: string) {
 }
 
 /** Adds a webhook, off for every Familiar. */
-export function addWebhook(state: WebhooksState, name: string, now: number) {
+export function addWebhook(state: WebhooksState, name: string) {
   if (!name.trim() || name.length > WEBHOOK_LIMITS.name) {
     throw new WebhookError(
       `Give it a name of at most ${WEBHOOK_LIMITS.name} characters.`,
@@ -106,7 +105,6 @@ export function addWebhook(state: WebhooksState, name: string, now: number) {
       byte.toString(16).padStart(2, '0'),
     ).join(''),
     familiars: [],
-    created: now,
   }
   state.webhooks[webhook.id] = webhook
   return webhook
@@ -138,12 +136,12 @@ export function revokeFamiliar(state: WebhooksState, familiar: FamiliarId) {
 
 /** The newest of `values`, or of those about `subject` if one is given. */
 export const newestOf = (values: readonly LatestValue[], subject?: string) =>
-  values
-    .filter((value) => subject === undefined || value.subject === subject)
-    .reduce<LatestValue | undefined>(
-      (newest, value) => (newest && newest.at > value.at ? newest : value),
-      undefined,
-    )
+  subject !== undefined
+    ? values.find((value) => value.subject === subject)
+    : values.reduce<LatestValue | undefined>(
+        (newest, value) => (newest && newest.at > value.at ? newest : value),
+        undefined,
+      )
 
 /** A message's value or a resource's, as a monitor names it. */
 export type Source =

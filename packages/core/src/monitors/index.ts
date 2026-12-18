@@ -285,11 +285,11 @@ export function createMonitors(
       change(existingWebhook(await tx.doc(Webhooks), id), tx),
     )
 
-  /** The webhook `id`'s latest values as of now, newest first. */
+  const storedValues = async (id: string) =>
+    (await harness.snapshot(WebhookValues, id, context))?.values ?? []
+
   const valuesOf = async (id: string) =>
-    [
-      ...((await harness.snapshot(WebhookValues, id, context))?.values ?? []),
-    ].sort((a, b) => b.at - a.at)
+    (await storedValues(id)).toSorted((a, b) => b.at - a.at)
 
   const allWebhooks = async () =>
     (await harness.snapshot(Webhooks, context)) ?? { webhooks: {} }
@@ -300,7 +300,7 @@ export function createMonitors(
         const { webhooks } = await allWebhooks()
         return Promise.all(
           Object.values(webhooks).map(async (webhook) => {
-            const last = newestOf(await valuesOf(webhook.id))?.at
+            const last = newestOf(await storedValues(webhook.id))?.at
             return {
               ...webhook,
               ...(last !== undefined && { last }),
@@ -315,7 +315,7 @@ export function createMonitors(
       },
       add: ({ name }) =>
         evaluator.change(async (tx) =>
-          addWebhook(await tx.doc(Webhooks), name, now()),
+          addWebhook(await tx.doc(Webhooks), name),
         ),
       // Losing a webhook ends the monitors that read it.
       remove: (id) =>
