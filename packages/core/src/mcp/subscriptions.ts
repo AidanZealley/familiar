@@ -246,6 +246,8 @@ export function openPeriod(client: Client, resources: ServerResources) {
      * values are unknown.
      */
     end: () => period.abort(),
+    /** Whether its server lets clients subscribe to resources. */
+    subscribable,
     /** Reads `uri` once, if it can be subscribed to: a dry run's value. */
     read: async (
       uri: string,

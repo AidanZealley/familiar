@@ -407,6 +407,7 @@ test("a light server's tools are offered, checked against nested schemas and rea
   ).toMatchObject({ $defs: { message: { type: 'object' } } })
   expect(await info(host.workspace())).toMatchObject({
     effectiveMode: 'eager',
+    pushesUpdates: false,
     weight: expect.any(Number),
   })
   expect(lastResult(requests[1])).toMatchObject({

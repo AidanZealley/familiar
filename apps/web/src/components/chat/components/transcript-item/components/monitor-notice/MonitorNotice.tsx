@@ -3,6 +3,7 @@ import { BellIcon, WifiSlashIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import type { Proactivity } from '@familiar-ai/client'
 import { LoadingButton } from '@/components/loading-button'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -24,10 +25,11 @@ import { valuesLine } from './values'
 
 /**
  * A monitor's notice as a card, under a marker saying what it is: `No data`
- * when its source went silent, else `Noticed`. The notice never changes; its buttons show how their runs
- * came out, and while the monitor exists (live, from its Familiar's
- * stream) its menu steps it down a level, with undo, and at quiet asks
- * whether to stop watching.
+ * when its resource went silent, else `Noticed`. The notice never changes;
+ * it says how many times its event came in quick succession, its buttons
+ * show how their runs came out, and while the monitor exists (live, from its
+ * Familiar's stream) its menu steps it down a level, with undo, and at quiet
+ * asks whether to stop watching.
  */
 export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
   const monitor = useMonitor(notice.familiar, notice.monitor)
@@ -81,6 +83,11 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
         <CardHeader>
           <CardTitle className="min-w-0 wrap-anywhere">
             {notice.title}
+            {notice.count && (
+              <Badge variant="secondary" className="ml-2 align-middle">
+                {notice.count} times
+              </Badge>
+            )}
           </CardTitle>
           {monitor && !asking && !stopped && (
             <CardAction>
@@ -91,7 +98,7 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
         <CardContent className="flex min-w-0 flex-col gap-4">
           <p className="text-sm wrap-anywhere whitespace-pre-wrap">
             {notice.silent
-              ? `Nothing from its source since ${formatTime(notice.silent)}.`
+              ? `Nothing heard since ${formatTime(notice.silent)}.`
               : notice.text}
           </p>
           {values && (

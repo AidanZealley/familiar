@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-export type ConnectionDrawerProps = {
+export type SettingsDrawerProps = {
   open: boolean
   onClose(): void
   title: string

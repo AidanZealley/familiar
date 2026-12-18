@@ -26,7 +26,10 @@ import type {
   DecisionOption,
   ModelOption,
   ModelSetting,
+  LatestValue,
   MonitorView,
+  Webhook,
+  WebhookView,
   Proactivity,
   SeeLess,
   NoticeAction,
@@ -201,6 +204,27 @@ export const workspaceCommands = (api: Api) => ({
           }),
         )
       ).room,
+  },
+  /** URLs other apps call to tell Familiars what happened. */
+  webhooks: {
+    list: (): Promise<WebhookView[]> => read(api.monitors.webhooks.$get()),
+    /** Switched off for every Familiar until `use`. */
+    add: (name: string): Promise<Webhook> =>
+      read(api.monitors.webhooks.$post({ json: { name } })),
+    /** Ends the monitors that read it. */
+    remove: (id: string) =>
+      succeed(api.monitors.webhooks[':id'].$delete({ param: { id } })),
+    /** Its latest value about each subject, newest first. */
+    values: (id: string): Promise<LatestValue[]> =>
+      read(api.monitors.webhooks[':id'].values.$get({ param: { id } })),
+    /** Switches it on or off for one Familiar; off ends its monitors on it. */
+    use: (familiar: number, id: string, on: boolean) =>
+      succeed(
+        api.familiars[':familiar'].webhooks[':id'].$put({
+          param: { familiar: String(familiar), id },
+          json: { on },
+        }),
+      ),
   },
   /** What Familiars watch for, to tell people with a notice. */
   monitors: {

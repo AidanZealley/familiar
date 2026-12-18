@@ -6,19 +6,19 @@ import {
   DrawerTitle,
 } from '@/components/ui/drawer'
 import { useIsPhone } from '@/lib/media'
-import type { ConnectionDrawerProps } from './types'
+import type { SettingsDrawerProps } from './types'
 
 /**
  * From the side, or up from the bottom on a phone. Its
  * content mounts each time it opens, so a form inside starts fresh.
  */
-export const ConnectionDrawer = ({
+export const SettingsDrawer = ({
   open,
   onClose,
   title,
   description,
   children,
-}: ConnectionDrawerProps) => {
+}: SettingsDrawerProps) => {
   const mobile = useIsPhone()
 
   return (

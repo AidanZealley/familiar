@@ -250,6 +250,9 @@ async function withPrinter(
       return connection?.kind === 'mcp' && connection.status.type
     })
     .toBe('connected')
+  expect(await workspace.connections.list()).toMatchObject([
+    { pushesUpdates: true },
+  ])
   const familiar = host.familiar()
   await familiar.setCapabilities({ mcp: ['printer'] })
   /** Watches `uri`'s state for `error`. */

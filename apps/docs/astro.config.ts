@@ -58,6 +58,7 @@ export default defineConfig({
             'use/how-memory-works',
             'use/reminders-and-notifications',
             'use/monitors',
+            'use/webhooks',
             'use/tools-and-connections',
             'use/extend',
             'use/settings-and-maintenance',
