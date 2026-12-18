@@ -6,10 +6,17 @@ const words = (name: string) => {
   return `${spaced.charAt(0).toUpperCase()}${spaced.slice(1)}`
 }
 
-/** A notice's signal values on one line: `Bed temp 60 · Door unknown`. */
-export const valuesLine = (values: NoticeData['values']) =>
-  Object.entries(values)
-    .map(([name, value]) => {
+/**
+ * What a notice's event was about, if it says, and its signal values on one
+ * line: `printer.den · Bed temp 60 · Door unknown`.
+ */
+export const valuesLine = ({
+  subject,
+  values,
+}: Pick<NoticeData, 'subject' | 'values'>) =>
+  [
+    ...(subject === undefined ? [] : [subject]),
+    ...Object.entries(values).map(([name, value]) => {
       const shown =
         value === null
           ? 'unknown'
@@ -17,5 +24,5 @@ export const valuesLine = (values: NoticeData['values']) =>
             ? value
             : JSON.stringify(value)
       return `${words(name)} ${shown}`
-    })
-    .join(' · ')
+    }),
+  ].join(' · ')

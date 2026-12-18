@@ -4,6 +4,7 @@ import {
   defineDoc,
   type Harness,
   type SetTimer,
+  type TaskId,
   type Tx,
 } from '@earendil-works/pi-durable'
 import type { McpResources, ResourceRef } from '../mcp/manager.ts'
@@ -181,8 +182,8 @@ export function step(
 
 /**
  * One event monitor's open runs after `message`, if one it hears came: a
- * match adds to the run with the same signal values, or fires and starts
- * one. `over` are the runs no longer open, whose counts are final.
+ * match adds to the run with the same signal values, or fires, starting one
+ * under `key`. `over` are the runs no longer open, whose counts are final.
  */
 function hear(
   monitor: EventMonitor,
@@ -190,7 +191,11 @@ function hear(
   message: WebhookMessage | undefined,
   valueOf: (name: string) => JsonValue | undefined,
   now: number,
-): { open: Run[]; over: Run[]; fired?: Occurrence } {
+): {
+  open: Run[]
+  over: Run[]
+  fired?: { occurrence: Occurrence; key: string }
+} {
   const isOpen = ({ last }: Run) => now < last + REPEAT_WITHIN_MS
   const open = runs.filter(isOpen)
   const over = runs.filter((run) => !isOpen(run))
@@ -203,7 +208,8 @@ function hear(
   }
   const occurrence: Occurrence = {
     ...occurrenceOf(monitor, valueOf, now),
-    ...(message.subject !== undefined && { subject: message.subject }),
+    ...(message.subject !== undefined &&
+      monitor.trigger.on.subject === undefined && { subject: message.subject }),
   }
   // With no signals, only the message itself tells one from another.
   const key = canonical([
@@ -218,14 +224,7 @@ function hear(
         ),
         over,
       }
-    : {
-        open: [
-          ...open,
-          { occurrence: occurrence.id, key, count: 1, last: now },
-        ],
-        over,
-        fired: occurrence,
-      }
+    : { open, over, fired: { occurrence, key } }
 }
 
 /** A read's text as a value: its JSON, or the text itself if it isn't JSON. */
@@ -244,20 +243,25 @@ export type EvaluatorOptions = {
   setTimer: SetTimer
   /**
    * Called in the commit that stores a firing, once per occurrence: where
-   * delivery attaches, so it starts with the firing or not at all.
+   * delivery attaches, so it starts with the firing or not at all. Returns
+   * the task that delivers it.
    */
-  onFire?: (tx: Tx, monitor: Monitor, occurrence: Occurrence) => Promise<void>
+  onFire: (
+    tx: Tx,
+    monitor: Monitor,
+    occurrence: Occurrence,
+  ) => Promise<TaskId<null>>
   /**
    * Called in the commit that first finds a resource a monitor's `when`
    * reads silent for longer than its window, once per silence: `since` is
    * when it began.
    */
-  onSilent?: (tx: Tx, monitor: Monitor, since: number) => Promise<void>
+  onSilent: (tx: Tx, monitor: Monitor, since: number) => Promise<void>
   /**
-   * Called in the commit that closes a run of repeats, once per occurrence
-   * that had any.
+   * Called in the commit that closes events' runs, once per occurrence, with
+   * their final counts. Comes before `onFire`, so it may read tasks.
    */
-  onRepeats?: (tx: Tx, monitor: Monitor, run: Run) => Promise<void>
+  onOver: (tx: Tx, runs: readonly Run[]) => Promise<void>
   /** Hears what failed without stopping the evaluator. */
   report: (error: unknown) => void
 }
@@ -367,10 +371,11 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   }
 
   /**
-   * Evaluates every monitor against the values with `changes` applied, and
-   * commits what moved, with `also` in the same commit. `event` is the one
-   * message event monitors hear; without it they only close runs of
-   * repeats. Values and states are published only once the commit succeeds.
+   * Ends the monitors whose time is up, with no record, evaluates the rest
+   * against the values with `changes` applied, and commits what moved, with
+   * `also` in the same commit. `event` is the one message event monitors
+   * hear; without it they only close runs of repeats, as do monitors that
+   * are gone. All is published only once the commit succeeds.
    */
   const evaluateAll = async (
     changes: Map<string, JsonValue | undefined>,
@@ -387,12 +392,19 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     }
 
     const time = now()
+    const hasEnded = (monitor: Monitor) => (endsAt(monitor) ?? Infinity) <= time
+    const ending = monitors.filter(hasEnded)
+    const lasting = monitors.filter((monitor) => !hasEnded(monitor))
     const next: Record<string, MonitorState> = {}
-    const fired: [Monitor, Occurrence][] = []
+    const fired: [Monitor, Occurrence, key?: string][] = []
     const nextSilences: Record<string, Silence> = {}
     const silenced: [Monitor, number][] = []
-    const repeated: [Monitor, Run][] = []
-    for (const monitor of monitors.filter(isEvent)) {
+    // A gone monitor's runs are over: nothing can add to them.
+    const ids = new Set(lasting.map(({ id }) => id))
+    const closed = Object.entries(states).flatMap(([id, state]) =>
+      state.status === 'repeating' && !ids.has(id) ? state.runs : [],
+    )
+    for (const monitor of lasting.filter(isEvent)) {
       const { trigger, signals, id } = monitor
       const state = states[id]
       const heard =
@@ -401,11 +413,7 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
           trigger.on.subject === event.message.subject)
           ? event.message
           : undefined
-      const {
-        open,
-        over,
-        fired: occurrence,
-      } = hear(
+      const outcome = hear(
         monitor,
         state?.status === 'repeating' ? state.runs : [],
         heard,
@@ -415,19 +423,15 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
             : valueIn(nextValues, signals[name]!),
         time,
       )
-      if (open.length) {
-        next[id] = { status: 'repeating', runs: open }
+      if (outcome.open.length) {
+        next[id] = { status: 'repeating', runs: outcome.open }
       }
-      if (occurrence) {
-        fired.push([monitor, occurrence])
+      if (outcome.fired) {
+        fired.push([monitor, outcome.fired.occurrence, outcome.fired.key])
       }
-      repeated.push(
-        ...over
-          .filter(({ count }) => count > 1)
-          .map((run): [Monitor, Run] => [monitor, run]),
-      )
+      closed.push(...outcome.over)
     }
-    for (const monitor of monitors.filter(isState)) {
+    for (const monitor of lasting.filter(isState)) {
       const read = (name: string) => valueIn(nextValues, monitor.signals[name]!)
       // A change is from one known value to another.
       const changed = new Set(
@@ -480,26 +484,39 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
 
     if (
       also ||
+      ending.length > 0 ||
       fired.length > 0 ||
       JSON.stringify(next) !== JSON.stringify(states) ||
       JSON.stringify(nextSilences) !== JSON.stringify(silences)
     ) {
       await harness.commit(async (tx) => {
+        for (const { familiar, id } of ending) {
+          endMonitor(await familiarDoc(tx, Monitors, familiar), id)
+        }
+        await options.onOver(tx, closed)
+        for (const [monitor, occurrence, key] of fired) {
+          const task = await options.onFire(tx, monitor, occurrence)
+          if (key !== undefined) {
+            const state = next[monitor.id]
+            next[monitor.id] = {
+              status: 'repeating',
+              runs: [
+                ...(state?.status === 'repeating' ? state.runs : []),
+                { task, key, count: 1, last: time },
+              ],
+            }
+          }
+        }
+        for (const [monitor, since] of silenced) {
+          await options.onSilent(tx, monitor, since)
+        }
         const doc = await tx.doc(MonitorStates)
         doc.states = next
         doc.silences = nextSilences
-        for (const [monitor, occurrence] of fired) {
-          await options.onFire?.(tx, monitor, occurrence)
-        }
-        for (const [monitor, since] of silenced) {
-          await options.onSilent?.(tx, monitor, since)
-        }
-        for (const [monitor, run] of repeated) {
-          await options.onRepeats?.(tx, monitor, run)
-        }
         await also?.(tx)
       }, context)
     }
+    monitors = lasting
     values = nextValues
     states = next
     silences = nextSilences
@@ -510,8 +527,8 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   /**
    * One timer, for the earliest deadline after `time`, the evaluation's:
    * a `for` window's end, a run of repeats closing, a silence growing long
-   * enough to tell of, or a retirement (one already due runs at once). Each
-   * is derived from what's stored, so a restart arms them again.
+   * enough to tell of, or a monitor's own end (one already due runs at
+   * once). Each is derived from what's stored, so a restart arms them again.
    */
   const armTimer = (time: number) => {
     cancelTimer?.()
@@ -539,32 +556,11 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     })
     if (ends.length > 0 && !stopped) {
       cancelTimer = options.setTimer(
-        () => void send(due).catch(() => {}),
+        () => void send(() => evaluateAll(new Map())).catch(() => {}),
         Math.min(LONGEST_TIMER_MS, Math.max(0, Math.min(...ends) - now())),
         { background: false },
       )
     }
-  }
-
-  /**
-   * The timer's message: ends the monitors whose time is up, with no
-   * record, then reads storage again; otherwise evaluates as time has
-   * moved.
-   */
-  const due = async () => {
-    const time = now()
-    const ending = monitors.filter(
-      (monitor) => (endsAt(monitor) ?? Infinity) <= time,
-    )
-    if (ending.length === 0) {
-      return evaluateAll(new Map())
-    }
-    await harness.commit(async (tx) => {
-      for (const { familiar, id } of ending) {
-        endMonitor(await familiarDoc(tx, Monitors, familiar), id)
-      }
-    }, context)
-    await reconcile()
   }
 
   /**

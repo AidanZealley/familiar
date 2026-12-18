@@ -63,8 +63,8 @@ const clipped = (value: JsonValue) => {
 }
 
 /**
- * What a proactive call is told of a firing: the notice as written, and its
- * values, split into what fired it and the context it reads.
+ * What a proactive call is told of a firing: the notice as written, what its
+ * event was about, and its values, split into what fired it and the context it reads.
  */
 export function firingState(monitor: Monitor, occurrence: Occurrence) {
   const context = new Set(monitor.context)
@@ -78,6 +78,7 @@ export function firingState(monitor: Monitor, occurrence: Occurrence) {
     notice: monitor.notice,
     tags: monitor.tags,
     proactivity: monitor.proactivity,
+    ...(occurrence.subject !== undefined && { subject: occurrence.subject }),
     fired: values((name) => !context.has(name)),
     context: values((name) => context.has(name)),
   }

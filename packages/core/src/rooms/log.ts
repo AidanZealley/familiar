@@ -261,7 +261,7 @@ export type NoticeData = {
   monitor: string
   /** The occurrence it tells of; absent on a no-data notice. */
   occurrence?: string
-  /** What an event's message was about, if it said. */
+  /** What an event's message was about, if its monitor hears every subject. */
   subject?: string
   /**
    * Only on a no-data notice: since when a resource its monitor fires on
@@ -767,13 +767,16 @@ export async function postAll(
   if (!record) {
     throw new RoomError(`No room ${room}.`)
   }
-  // A turn or tool run that was under way still files its record, which
-  // goes no further.
+  // A turn or tool run that was under way still files its record, and a
+  // notice its count, which go no further.
   const closed = await closedTo(tx, record)
   if (
     closed &&
     fresh.some(
-      ({ entry }) => entry.kind !== REPLY_KIND && entry.kind !== TOOL_RUN_KIND,
+      ({ entry }) =>
+        entry.kind !== REPLY_KIND &&
+        entry.kind !== TOOL_RUN_KIND &&
+        entry.kind !== REPEATS_KIND,
     )
   ) {
     throw new RoomError(closed)

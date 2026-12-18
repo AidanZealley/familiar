@@ -2,6 +2,7 @@ import type { JsonValue } from '@earendil-works/chord/json'
 import {
   defineDocFamily,
   type JsonObject,
+  type TaskId,
   type Tx,
 } from '@earendil-works/pi-durable'
 import type { Author } from '../conversation/message.ts'
@@ -16,8 +17,8 @@ import {
   canonical,
   conditionProblems,
   evaluate,
+  normalised,
   pick,
-  renamed,
   signalsIn,
   usesChanged,
   type Condition,
@@ -583,7 +584,7 @@ export function watchedKeys({ trigger, signals }: Monitor) {
   const match =
     trigger.match &&
     canonical(
-      renamed(trigger.match, (name) => {
+      normalised(trigger.match, (name) => {
         const ref = signals[name]!
         return readsMessage(trigger, ref) ? ref.path : signalKey(ref)
       }),
@@ -1051,7 +1052,10 @@ export async function removeReaders(
 export type Occurrence = {
   id: string
   firedAt: number
-  /** What an event's message was about, if it said. */
+  /**
+   * What an event's message was about, if it said and its monitor hears
+   * every subject: what tells one firing from another.
+   */
   subject?: string
   /** Every signal's value when it fired; null where unknown. */
   values: Record<string, JsonValue>
@@ -1059,10 +1063,11 @@ export type Occurrence = {
 
 /**
  * A notice an event may still add to: the same message again (`key`) less
- * than a minute after its `last` is told of as a count on that notice.
+ * than a minute after its `last` is told of as a count on that notice, by
+ * the `task` that delivers it.
  */
 export type Run = {
-  occurrence: string
+  task: TaskId<null>
   key: string
   count: number
   last: number
