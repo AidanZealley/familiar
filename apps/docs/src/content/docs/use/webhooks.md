@@ -54,46 +54,11 @@ Switch it on for the monitors you want, then ask: "tell me when a site goes down
 
 ## Home Assistant
 
-Add a command to `configuration.yaml`, which sends an entity's new state. `subject` says which entity it's about, so Familiar keeps the latest of each:
+Install [Familiar for Home Assistant](https://github.com/AidanZealley/familiar-home-assistant). In Home Assistant, go to **Settings › Devices & services › Add integration › Familiar** and choose **Send updates to Familiar**.
 
-```yaml
-rest_command:
-  tell_familiar:
-    url: 'THE_WEBHOOK_URL'
-    method: post
-    content_type: application/cloudevents+json
-    payload: >-
-      {{ {
-        'specversion': '1.0',
-        'id': id,
-        'source': 'home-assistant',
-        'type': 'state',
-        'subject': entity,
-        'data': { 'state': state, 'name': name }
-      } | to_json }}
-```
+Paste the webhook URL and choose the entities to watch. Check their values on the webhook's page, then ask your Familiar, "Tell me when the washing machine finishes."
 
-Then call it from an automation that lists the entities to send:
-
-```yaml
-automation:
-  - alias: Tell Familiar
-    triggers:
-      - trigger: state
-        entity_id:
-          - sensor.washing_machine_state
-          - binary_sensor.freezer_door
-        to:
-    actions:
-      - action: rest_command.tell_familiar
-        data:
-          id: '{{ trigger.to_state.context.id }}'
-          entity: '{{ trigger.entity_id }}'
-          state: '{{ trigger.to_state.state }}'
-          name: '{{ trigger.to_state.name }}'
-```
-
-Restart Home Assistant, then ask: "tell me when the washing machine finishes".
+Use **Configure** to change the selection. Removing an entity leaves its last value in Familiar.
 
 ## Events and values
 
