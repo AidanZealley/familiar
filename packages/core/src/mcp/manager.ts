@@ -153,6 +153,9 @@ export async function createMcp(
     add: (input) =>
       edit(async () => {
         const server = parseServer(input)
+        if (server.transport.type === 'http') {
+          server.transport.listenForUpdates ??= false
+        }
         if (entries.has(server.name)) {
           throw new ConnectionError(`MCP server ${server.name} already exists.`)
         }
@@ -184,6 +187,27 @@ export async function createMcp(
         entries.delete(name)
       }),
     reconnect: (name) => edit(() => reconnect(name)),
+    setListenForUpdates: (name, enabled) =>
+      edit(async () => {
+        const entry = get(name)
+        if (entry.server.transport.type !== 'http') {
+          throw new ConnectionError(
+            'Only HTTP servers can listen for live updates.',
+          )
+        }
+        const server = {
+          ...entry.server,
+          transport: { ...entry.server.transport, listenForUpdates: enabled },
+        }
+        const choices = await harness.commit(async (tx) => {
+          const doc = await tx.doc(McpServers)
+          const index = doc.servers.findIndex((saved) => saved.name === name)
+          doc.servers[index] = server
+          return choicesOf(tx, name)
+        }, BACKGROUND_CONTEXT)
+        await entry.close()
+        start(server, choices)
+      }),
     setMode: (name, mode) =>
       edit(async () => {
         const entry = get(name)

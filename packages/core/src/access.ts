@@ -22,6 +22,7 @@ export type WorkspaceOperation =
   | 'mcp.remove'
   | 'mcp.reconnect'
   | 'mcp.setMode'
+  | 'mcp.setListenForUpdates'
   | 'webhooks.list'
   | 'webhooks.values'
   | 'webhooks.add'

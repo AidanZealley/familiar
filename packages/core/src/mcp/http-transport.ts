@@ -18,6 +18,15 @@ export function httpTransport(
       ) {
         throw new Error('MCP requests must use the configured endpoint.')
       }
+      // A resume request has an event ID. Leave it to the SDK even when
+      // the optional standalone listener is disabled.
+      if (
+        config.listenForUpdates === false &&
+        request.method === 'GET' &&
+        !request.headers.has('Last-Event-ID')
+      ) {
+        return new Response(null, { status: 405, headers: { Allow: 'POST' } })
+      }
       const settings: RequestInit = {
         method: request.method,
         headers: request.headers,
