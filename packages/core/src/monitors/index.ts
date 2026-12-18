@@ -23,7 +23,12 @@ import {
   type FamiliarId,
   type FamiliarRecord,
 } from '../workspace/familiars.ts'
-import { createDeliveryTask, startDelivery, type PostRoom } from './delivery.ts'
+import {
+  createDeliveryTask,
+  runsOver,
+  startDelivery,
+  type PostRoom,
+} from './delivery.ts'
 import { createEvaluator, readValue, type ResourceHealth } from './evaluator.ts'
 import {
   addMonitor,
@@ -261,15 +266,12 @@ export function createMonitors(
         return () => clearTimeout(timer)
       }),
     // One delivery per occurrence, started with its firing or not at all.
-    onFire: async (tx, monitor, occurrence) => {
-      await startDelivery(tx, delivery, monitor, { occurrence })
-    },
+    onFire: (tx, monitor, occurrence) =>
+      startDelivery(tx, delivery, monitor, { occurrence }),
     onSilent: async (tx, monitor, since) => {
       await startDelivery(tx, delivery, monitor, { silent: since })
     },
-    onRepeats: async (tx, monitor, repeats) => {
-      await startDelivery(tx, delivery, monitor, { repeats })
-    },
+    onOver: runsOver,
     report: options.report,
   })
   void harness.closed.then(() => evaluator.stop())

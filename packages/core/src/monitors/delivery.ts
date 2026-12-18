@@ -1,4 +1,10 @@
-import { defineTask, type EntryId, type Tx } from '@earendil-works/pi-durable'
+import {
+  defineSignal,
+  defineTask,
+  type EntryId,
+  type Tx,
+} from '@earendil-works/pi-durable'
+import * as schema from '@earendil-works/pi-schema'
 import type { Author } from '../conversation/message.ts'
 import { claimImages } from '../images/store.ts'
 import type { ImagesApi } from '../images/index.ts'
@@ -37,11 +43,20 @@ export type PostRoom = (
 ) => Promise<EntryId>
 
 /**
- * What to deliver, started in the commit that stores it: an occurrence, a
- * monitor's resource gone silent since `silent`, or a closed run of repeats.
+ * What to deliver, started in the commit that stores it: an occurrence, or a
+ * monitor's resource gone silent since `silent`.
  */
-type About = { occurrence: Occurrence } | { silent: number } | { repeats: Run }
+type About = { occurrence: Occurrence } | { silent: number }
 type DeliveryInput = { familiar: FamiliarId; monitor: string } & About
+
+/** An event's run is over: how many times it came, and when it last did. */
+const RunOver = defineSignal({
+  name: 'familiar.monitors.run-over',
+  version: 1,
+  schema: schema.obj({ count: schema.num(), last: schema.num() }),
+})
+/** A delivery hears of one run: its own. */
+const RUN = 'run'
 
 type Told = Extract<NotificationContext, { monitorId: string }>
 
@@ -59,16 +74,21 @@ type DeliveryStep =
   | { phase: 'deliver'; text?: string }
   /**
    * Posted, or with no room to post in: tells the host, then sleeps until
-   * the follow-up if it told of a follow-up firing, else finishes.
+   * the follow-up if it told of a follow-up firing, or until the run is over
+   * if it posted an event's notice, else finishes.
    */
   | {
       phase: 'notify'
       /** Undefined for a quiet monitor, which notifies no one. */
       tell?: Tell
       creator?: Author
+      /** Where an event's notice went, and so its count. */
+      counted?: RoomId
     }
   /** Asleep after a follow-up firing's notice: tells once more, if still due. */
   | { phase: 'follow-up'; tell: Tell; creator?: Author }
+  /** Asleep after an event's notice: posts its run's count, if it came again. */
+  | { phase: 'count'; room: RoomId }
 
 const finished = {
   status: 'terminal',
@@ -119,7 +139,7 @@ async function stillDue(tx: Tx, input: DeliveryInput, repeat = false) {
       ? monitor
       : undefined
   }
-  if (!repeat || 'repeats' in input) {
+  if (!repeat) {
     return monitor
   }
   const state = states.states[input.monitor]
@@ -140,11 +160,11 @@ async function stillDue(tx: Tx, input: DeliveryInput, repeat = false) {
  * task then sleeps, and tells once more if, when it wakes, the monitor is
  * still follow-up and this occurrence still fires. `onSilent` starts one
  * for a no-data notice the same way, with no picture and no repeat, sent
- * only while that silence lasts. `onRepeats` starts one that only posts a
- * notice's count to its room. What `stillDue` says is no longer due
- * sends nothing. A crash between
- * notifying and finishing notifies again: better twice than never, as
- * schedules.
+ * only while that silence lasts. An event's task sleeps until `runsOver`
+ * tells it of its run's end, then posts the count to the room its notice
+ * went to, whatever became of the monitor. What `stillDue` says is no
+ * longer due sends nothing. A crash between notifying and finishing
+ * notifies again: better twice than never, as schedules.
  */
 export function createDeliveryTask(options: {
   post: PostRoom
@@ -238,26 +258,6 @@ export function createDeliveryTask(options: {
 
       deliver: async (task, runtime, context) => {
         const { familiar, monitor: id } = task.input
-        if ('repeats' in task.input) {
-          const { occurrence, count, last } = task.input.repeats
-          await runtime.commit(async (tx) => {
-            const monitor = await stillDue(tx, task.input)
-            const room = monitor && (await noticeRoom(tx, monitor))
-            if (room !== undefined) {
-              await options.post(
-                tx,
-                room,
-                {
-                  kind: REPEATS_KIND,
-                  data: { familiar, monitor: id, occurrence, count, at: last },
-                },
-                `repeats:${id}:${occurrence}`,
-              )
-            }
-            return finished
-          }, context)
-          return
-        }
         const occurrence =
           'occurrence' in task.input ? task.input.occurrence : undefined
         const silent = 'silent' in task.input ? task.input.silent : undefined
@@ -361,6 +361,8 @@ export function createDeliveryTask(options: {
                 },
               }),
               ...(still.creator && { creator: still.creator }),
+              ...(still.trigger.kind === 'event' &&
+                room !== undefined && { counted: room }),
             },
           }
         }, context)
@@ -370,7 +372,7 @@ export function createDeliveryTask(options: {
       },
 
       notify: async (task, runtime, context) => {
-        const { tell, creator } = task.state.checkpoint
+        const { tell, creator, counted } = task.state.checkpoint
         if (tell) {
           await tellHost(task.input.monitor, tell, creator, runtime.report)
         }
@@ -387,7 +389,13 @@ export function createDeliveryTask(options: {
                     ...(creator && { creator }),
                   },
                 }
-              : finished,
+              : counted !== undefined
+                ? {
+                    status: 'sleeping',
+                    signals: [RunOver.key(RUN)],
+                    checkpoint: { phase: 'count', room: counted },
+                  }
+                : finished,
           context,
         )
       },
@@ -411,6 +419,32 @@ export function createDeliveryTask(options: {
         )
         await runtime.commit(() => finished, context)
       },
+
+      count: async (task, runtime, context) => {
+        const { familiar, monitor } = task.input
+        const { room } = task.state.checkpoint
+        const run = await runtime.readSignal(RunOver, RUN, context)
+        await runtime.commit(async (tx) => {
+          if (
+            run?.kind === 'value' &&
+            run.value.count > 1 &&
+            'occurrence' in task.input
+          ) {
+            const occurrence = task.input.occurrence.id
+            const { count, last } = run.value
+            await options.post(
+              tx,
+              room,
+              {
+                kind: REPEATS_KIND,
+                data: { familiar, monitor, occurrence, count, at: last },
+              },
+              `repeats:${monitor}:${occurrence}`,
+            )
+          }
+          return finished
+        }, context)
+      },
     },
     abort: (_task, runtime, context) =>
       runtime.commit(
@@ -421,6 +455,20 @@ export function createDeliveryTask(options: {
 }
 
 export type DeliveryTask = ReturnType<typeof createDeliveryTask>
+
+/**
+ * Tells the task delivering each run's notice that the run is over, in the
+ * commit that closes them. One whose notice never went out has ended, and
+ * hears nothing. All at once, as a commit can't read a task after writing
+ * another.
+ */
+export async function runsOver(tx: Tx, runs: readonly Run[]) {
+  await Promise.all(
+    runs.map(({ task, count, last }) =>
+      tx.signal(task, RunOver, RUN, { count, last }),
+    ),
+  )
+}
 
 /**
  * Starts `task` delivering `about` for `monitor`, in the commit that

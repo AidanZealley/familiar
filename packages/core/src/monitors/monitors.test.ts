@@ -671,6 +671,26 @@ test('a monitor that ends goes without a stop: after its first notice, or at its
   expect(watch.value?.removed).toEqual([])
 })
 
+test('a monitor whose end passed while Familiar was down ends without firing', async () => {
+  const clock = fakeClock(start)
+  const host = await testHost({ now: clock.now, setTimer: clock.setTimer })
+  const familiar = host.familiar()
+  const webhook = await homeWebhook(host, familiar.id)
+  await familiar.monitors.create({
+    ...tankFull(webhook.id, host.dm().id),
+    ends: start + 10 * MINUTE,
+  })
+  await webhook.send({ tank: 'full' })
+
+  // Its `for` is done too by then, at 5 minutes.
+  await host.reopen({}, async () => clock.advanceTo(start + 20 * MINUTE))
+  await host.workspace().monitors.settled()
+  expect(await host.familiar().monitors.list()).toEqual([])
+  expect((await host.dm().history({ order: 'ascending' }, 100)).items).toEqual(
+    [],
+  )
+})
+
 test('a condition keyed by its signal is refused with the test it meant, written out', () => {
   const messages = monitorProblems({
     room: 1 as never,
@@ -749,6 +769,38 @@ test('an event fires on each POST, a repeat is counted on its notice, and neithe
   await expect.poll(said).toEqual(['nas', 'blog', 3, 'nas'])
 })
 
+test("a notice's count goes to its room, though that's archived, when its monitor is stopped, and one that never went out has none", async () => {
+  const host = await testHost()
+  const familiar = host.familiar()
+  const webhook = await homeWebhook(host, familiar.id)
+  const { rooms } = host.workspace()
+  const room = await rooms.create({ name: 'Den', familiars: [familiar.id] })
+  const { monitor } = await familiar.monitors.create(down(webhook.id, room))
+  const kinds = async (id = room) =>
+    (
+      await (await rooms.get(id))!.history({ order: 'ascending' }, 100)
+    ).items.map(({ kind }) => kind)
+
+  // Two runs, which the stop closes together.
+  for (const project of ['nas', 'blog', 'nas', 'blog']) {
+    await webhook.send({ project, state: 'down' })
+  }
+  await expect
+    .poll(() => kinds())
+    .toEqual(['familiar.notice', 'familiar.notice'])
+  await rooms.archive(room)
+  await familiar.monitors.remove(monitor.id)
+  await expect
+    .poll(() => kinds())
+    .toEqual([
+      'familiar.notice',
+      'familiar.notice',
+      'familiar.repeats',
+      'familiar.repeats',
+    ])
+  expect(await kinds(host.dm().id)).toEqual([])
+})
+
 test("a subject's value is its own: a state reads one, an event hears one, and context reads another", async () => {
   const host = await testHost()
   const familiar = host.familiar()
@@ -810,6 +862,15 @@ test('two events on one webhook are different things: one watched or stopped lea
     nova.monitors.create(down(webhook.id, room, 'blog')),
   ).rejects.toThrow(/already keeps an eye on that/)
   const nas = await nova.monitors.create(down(webhook.id, room, 'nas'))
+  // The order of a match's parts makes it no other thing.
+  const reversed = down(webhook.id, room, 'blog')
+  const { trigger } = reversed
+  if (trigger.kind === 'event' && trigger.match && 'all' in trigger.match) {
+    trigger.match.all.reverse()
+  }
+  await expect(nova.monitors.create(reversed)).rejects.toThrow(
+    /already keeps an eye on that/,
+  )
   // What a stop of the one records isn't what the other watches.
   expect(watchedKeys(blog.monitor)).not.toEqual(watchedKeys(nas.monitor))
 })

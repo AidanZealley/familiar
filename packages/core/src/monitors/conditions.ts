@@ -38,20 +38,31 @@ export function signalsIn(condition: Condition): string[] {
   return [condition.signal]
 }
 
-/** `condition` with each signal's name replaced by `nameOf` it. */
-export function renamed(
+/**
+ * `condition` as what it says, for telling one from another: each signal's
+ * name replaced by `nameOf` it, and the parts of `all` and `any` sorted, as
+ * their order means nothing.
+ */
+export function normalised(
   condition: Condition,
   nameOf: (name: string) => string,
 ): Condition {
-  const rename = (node: Condition) => renamed(node, nameOf)
+  const each = (nodes: Condition[]) =>
+    nodes
+      .map((part) => {
+        const node = normalised(part, nameOf)
+        return { node, key: canonical(node) }
+      })
+      .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+      .map(({ node }) => node)
   if ('all' in condition) {
-    return { all: condition.all.map(rename) }
+    return { all: each(condition.all) }
   }
   if ('any' in condition) {
-    return { any: condition.any.map(rename) }
+    return { any: each(condition.any) }
   }
   if ('not' in condition) {
-    return { not: rename(condition.not) }
+    return { not: normalised(condition.not, nameOf) }
   }
   return { ...condition, signal: nameOf(condition.signal) }
 }

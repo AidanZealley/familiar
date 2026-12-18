@@ -106,7 +106,10 @@ export async function openHomeWorkspace(
         undefined,
         BACKGROUND_CONTEXT,
       )
-      return items.every((task) => task.state.status === 'terminal')
+      // Asleep, it has posted its notice and waits to follow up or count.
+      return items.every(({ state }) =>
+        ['terminal', 'sleeping'].includes(state.status),
+      )
     }
 
     /**

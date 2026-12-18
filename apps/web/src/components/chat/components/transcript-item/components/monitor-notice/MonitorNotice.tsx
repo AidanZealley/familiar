@@ -56,7 +56,7 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
   const error = less.error ?? undo.error ?? stop.error
   const asking = after?.kind === 'asking'
   const stopped = after?.kind === 'stopped'
-  const values = valuesLine(notice.values)
+  const values = valuesLine(notice)
 
   const seeLess = () => {
     // Quiet is the bottom: only the person stops it.
