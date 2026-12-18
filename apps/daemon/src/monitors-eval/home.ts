@@ -9,9 +9,9 @@ import { InMemoryTransport, Server } from '@modelcontextprotocol/server'
  */
 
 /** What the home's webhook is called. */
-export const HOME_WEBHOOK = 'Home'
+const HOME_WEBHOOK = 'Home'
 
-export type Entity = {
+type Entity = {
   entity_id: string
   name: string
   area: string
@@ -21,20 +21,8 @@ export type Entity = {
   options?: string[]
 }
 
-export const PRINTER_STATES = [
-  'idle',
-  'printing',
-  'paused',
-  'error',
-  'finished',
-]
-export const APPLIANCE_STATES = [
-  'idle',
-  'washing',
-  'rinsing',
-  'spinning',
-  'finished',
-]
+const PRINTER_STATES = ['idle', 'printing', 'paused', 'error', 'finished']
+const APPLIANCE_STATES = ['idle', 'washing', 'rinsing', 'spinning', 'finished']
 
 const AREAS = [
   'Living Room',
@@ -290,8 +278,6 @@ export function createHome() {
     set: (entityId: string, state: string) => {
       get(entityId).state = state
     },
-    /** A new MCP server over this home, to connect to any transport. */
-    server,
     /** A client transport to this home, for the workspace's `mcpStdio`. */
     transport: () => {
       const [client, end] = InMemoryTransport.createLinkedPair()
@@ -301,7 +287,7 @@ export function createHome() {
   }
 }
 
-export type Home = ReturnType<typeof createHome>
+type Home = ReturnType<typeof createHome>
 
 /**
  * Connects `home` to `workspace`, whose `mcpStdio` is its `transport`, for
