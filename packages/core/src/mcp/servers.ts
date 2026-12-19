@@ -75,6 +75,17 @@ export type McpConnectionInfo = Omit<PluginConnectionInfo, 'kind'> & {
   weight: number
 }
 
+export const allowsUpdates = (transport: McpServer['transport']) =>
+  transport.type === 'stdio' || transport.listenForUpdates !== false
+
+export class ConfirmMonitorRemoval extends Error {
+  readonly count: number
+  constructor(count: number) {
+    super(`Switching off live updates would remove ${count} monitors.`)
+    this.count = count
+  }
+}
+
 export type McpApi = {
   /**
    * Saves and connects a server. Rejects with a ConnectionError, saving
@@ -84,7 +95,11 @@ export type McpApi = {
   add(server: McpServer): Promise<void>
   remove(name: string): Promise<void>
   reconnect(name: string): Promise<void>
-  setListenForUpdates(name: string, enabled: boolean): Promise<void>
+  setListenForUpdates(
+    name: string,
+    enabled: boolean,
+    confirmed?: number,
+  ): Promise<void>
   /** Chooses how its tools reach the model; null lets its weight decide. */
   setMode(name: string, mode: McpMode | null): Promise<void>
 }

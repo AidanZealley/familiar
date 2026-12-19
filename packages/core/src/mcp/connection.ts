@@ -28,6 +28,7 @@ import type { FamiliarId } from '../workspace/familiars.ts'
 import { idleDeadline, type IdleDeadline } from './deadline.ts'
 import { httpTransport } from './http-transport.ts'
 import {
+  allowsUpdates,
   AUTO_CODE_TOKENS,
   type McpMode,
   type McpServer,
@@ -211,10 +212,13 @@ export function openConnection(
   let instructions: string | undefined
   // The turned-on tools' weight, as last installed.
   let weight = 0
-  // The connected period resource subscriptions live in. Written only by
-  // `reconcile`: it starts as the status becomes connected and ends as it
-  // becomes anything else.
+  // Only reconcile opens or ends subscriptions, while the connection
+  // can receive resource updates.
   let period: Period | undefined
+  const updates = allowsUpdates(server.transport)
+  // Legacy HTTP delivers changes on a standalone GET. A server may decline
+  // that stream with 405 even if it accepts resources/subscribe.
+  let legacyStream = false
   /**
    * Brings resource subscriptions in step with the status and what's
    * wanted: while connected, the period's lifetimes; otherwise every
@@ -226,7 +230,14 @@ export function openConnection(
     if (signal.aborted) {
       return
     }
-    if (status.type === 'connected') {
+    if (
+      status.type === 'connected' &&
+      updates &&
+      client.getServerCapabilities()?.resources?.subscribe &&
+      (server.transport.type === 'stdio' ||
+        client.getProtocolEra() === 'modern' ||
+        legacyStream)
+    ) {
       period ??= openPeriod(client, options.resources)
       period.reconcile()
       return
@@ -237,7 +248,10 @@ export function openConnection(
     if (status.type === 'connecting') {
       return
     }
-    const message = describeStatus(server.name, status)
+    const message =
+      status.type === 'connected'
+        ? `${server.name} isn't providing live resource updates.`
+        : describeStatus(server.name, status)
     for (const uri of options.resources.wanted()) {
       options.resources.deliver(uri, { outcome: 'failed', message })
     }
@@ -274,17 +288,19 @@ export function openConnection(
           probe: { timeoutMs: STDIO_PROBE_MS },
         }),
       },
-      listChanged: {
-        tools: {
-          onChanged: (error, changed) => {
-            if (error) {
-              failed(error)
-              return
-            }
-            install(changed ?? [])
-          },
-        },
-      },
+      listChanged: updates
+        ? {
+            tools: {
+              onChanged: (error, changed) => {
+                if (error) {
+                  failed(error)
+                  return
+                }
+                install(changed ?? [])
+              },
+            },
+          }
+        : undefined,
     },
   )
 
@@ -439,6 +455,10 @@ export function openConnection(
         return value
       },
       signal,
+      (open) => {
+        legacyStream = open
+        reconcile()
+      },
     )
   }
 
@@ -498,7 +518,7 @@ export function openConnection(
         })),
         ...(choices.mode && { mode: choices.mode }),
         effectiveMode: effectiveModeOf(choices.mode, weight),
-        pushesUpdates: period?.subscribable() ?? false,
+        pushesUpdates: !!period,
         weight,
       })
     },
@@ -514,7 +534,9 @@ export function openConnection(
     readResource: async (uri: string) =>
       period
         ? period.read(uri)
-        : { outcome: 'failed' as const, message: 'Not connected.' },
+        : status.type === 'connected' || !updates
+          ? { outcome: 'unavailable' as const }
+          : { outcome: 'failed' as const, message: 'Not connected.' },
     listResources: async () => (period ? period.list() : []),
     /** The owner changed this server's mode or tool settings. */
     configure: (next: McpChoices) => {

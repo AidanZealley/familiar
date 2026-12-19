@@ -22,12 +22,15 @@ export const RemoveMonitorsDialog = ({
     <AlertDialogContent>
       <AlertDialogHeader>
         <AlertDialogTitle>
-          Switch off {source} for {familiar}?
+          Switch off {familiar ? source : 'live updates'} for{' '}
+          {familiar ?? source}?
         </AlertDialogTitle>
         <AlertDialogDescription>
           This will permanently remove {count}{' '}
-          {count === 1 ? 'monitor' : 'monitors'}. Switching {source} back on
-          won’t restore {count === 1 ? 'it' : 'them'}.
+          {count === 1 ? 'monitor' : 'monitors'}
+          {familiar
+            ? `. Switching ${source} back on won’t restore ${count === 1 ? 'it' : 'them'}.`
+            : ` across your Familiars. You can still use ${source}’s tools.`}
         </AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>

@@ -31,6 +31,7 @@ import {
   Monitors,
   removeMonitor,
   removeReaders,
+  readsThrough,
   seeLess,
   setProactivity,
   type AddedMonitor,
@@ -267,6 +268,10 @@ export function createMonitors(
      */
     change: evaluator.change,
     removeReaders,
+    watchingUpdates: (updates: string) =>
+      evaluator
+        .monitors()
+        .filter((monitor) => readsThrough(monitor, { updates })).length,
     /** `familiar`'s monitors. */
     open: async (familiar: FamiliarId): Promise<MonitorsApi> => {
       // Others' creates read it in their duplicate condition check.

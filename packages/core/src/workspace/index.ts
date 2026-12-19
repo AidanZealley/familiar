@@ -50,7 +50,11 @@ import {
 } from './harness.ts'
 import { createUsage, type UsageApi } from '../usage/index.ts'
 import { createMcp } from '../mcp/manager.ts'
-import { McpServers } from '../mcp/servers.ts'
+import {
+  allowsUpdates,
+  ConfirmMonitorRemoval,
+  McpServers,
+} from '../mcp/servers.ts'
 import type { McpApi, McpStdioFactory } from '../mcp/servers.ts'
 import { createMemory, type MemoryApi } from '../memory/index.ts'
 import type { Notify } from '../notify.ts'
@@ -592,14 +596,6 @@ export async function openWorkspace(
       now,
       context,
     })
-    /** The MCP connections `familiar` uses, as of `tx`. */
-    const connectionsOf = async (tx: Tx, familiar: FamiliarId) => {
-      const servers = (await tx.doc(McpServers)).servers.map(({ name }) => name)
-      return capabilitiesOf(
-        await tx.doc(AgentDoc, familiar),
-        available(),
-      ).mcp.filter((connection) => servers.includes(connection))
-    }
     const monitors = createMonitors(harness, {
       tools: toolRuns,
       proactive,
@@ -613,8 +609,19 @@ export async function openWorkspace(
       live: !options.onWake,
       // Read in the commit that adds a monitor, which every removal of a
       // connection, or a Familiar's use of one, also commits through.
-      uses: async (tx, familiar, connection) =>
-        (await connectionsOf(tx, familiar)).includes(connection),
+      uses: async (tx, familiar, connection, kind) => {
+        const server = (await tx.doc(McpServers)).servers.find(
+          ({ name }) => name === connection,
+        )
+        return (
+          !!server &&
+          (kind === 'tool' || allowsUpdates(server.transport)) &&
+          capabilitiesOf(
+            await tx.doc(AgentDoc, familiar),
+            available(),
+          ).mcp.includes(connection)
+        )
+      },
       // Through the connections, which exist further down, once monitors run.
       resources: {
         subscribe: (resource, listener) =>
@@ -689,15 +696,21 @@ export async function openWorkspace(
       secrets: options.secrets,
       questions,
       // Losing a connection removes the monitors that read through it.
-      commitRemoval: (name, remove) =>
+      commitRemoval: (source, remove) =>
         monitors.change(async (tx) => {
+          if ('updates' in source) {
+            const count = monitors.watchingUpdates(source.updates)
+            if (count > source.confirmed) {
+              throw new ConfirmMonitorRemoval(count)
+            }
+          }
           const everyone = Object.keys((await tx.doc(Familiars)).familiars)
           await monitors.removeReaders(
             tx,
-            { connection: name },
+            source,
             everyone.map(Number) as FamiliarId[],
           )
-          await remove(tx)
+          return remove(tx)
         }),
     })
     registry.install(mcp.extension)

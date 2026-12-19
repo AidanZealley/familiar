@@ -5,6 +5,7 @@ import {
   KeyIcon,
 } from '@phosphor-icons/react'
 import { Badge } from '@/components/ui/badge'
+import { RemoveMonitorsDialog } from '@/components/remove-monitors-dialog'
 import { Switch } from '@/components/ui/switch'
 import { StatusDot } from '@/components/status-dot'
 import { LoadingButton } from '@/components/loading-button'
@@ -30,8 +31,14 @@ export const ConnectionDetail = ({
 
   const liveUpdates = useMutation({
     mutationKey: ['connections'],
-    mutationFn: (enabled: boolean) =>
-      workspace.mcp.setListenForUpdates(connection.name, enabled),
+    mutationFn: ({
+      enabled,
+      confirmed,
+    }: {
+      enabled: boolean
+      confirmed?: number
+    }) =>
+      workspace.mcp.setListenForUpdates(connection.name, enabled, confirmed),
   })
 
   return (
@@ -138,20 +145,34 @@ export const ConnectionDetail = ({
             <span className="flex flex-col gap-1 text-sm">
               <span className="font-medium">Listen for live updates</span>
               <span className="text-xs text-muted-foreground">
-                Keep a connection open for updates from this server, even when
-                you aren’t using its tools.
+                Allow background connections for monitors and tool changes. This
+                may increase costs on the connected service.
               </span>
             </span>
             <Switch
-              checked={
-                liveUpdates.isPending
-                  ? liveUpdates.variables
-                  : connection.transport.listenForUpdates !== false
-              }
+              checked={connection.transport.listenForUpdates !== false}
               disabled={liveUpdates.isPending}
-              onCheckedChange={(enabled) => liveUpdates.mutate(enabled)}
+              onCheckedChange={(enabled) => liveUpdates.mutate({ enabled })}
             />
           </label>
+          {!!liveUpdates.data && (
+            <RemoveMonitorsDialog
+              source={connection.title}
+              count={liveUpdates.data}
+              open
+              onOpenChange={(open) => {
+                if (!open) {
+                  liveUpdates.reset()
+                }
+              }}
+              onConfirm={() =>
+                liveUpdates.mutate({
+                  enabled: false,
+                  confirmed: liveUpdates.data,
+                })
+              }
+            />
+          )}
           {liveUpdates.error && (
             <p role="alert" className="text-sm text-destructive">
               {liveUpdates.error.message}

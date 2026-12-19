@@ -87,15 +87,11 @@ export async function createMcp(
     secrets?: SecretStore
     stdio?: McpStdioFactory
     questions?: Pick<QuestionsApi, 'ask'>
-    /**
-     * Runs the commit that removes a server, with what else losing it
-     * means, such as the monitors that read through it. Default: a plain
-     * commit.
-     */
-    commitRemoval?: (
-      name: string,
-      remove: (tx: Tx) => Promise<void>,
-    ) => Promise<void>
+    /** Remove dependent monitors in the same commit as losing their source. */
+    commitRemoval<T>(
+      source: { connection: string } | { updates: string; confirmed: number },
+      remove: (tx: Tx) => Promise<T>,
+    ): Promise<T>
   },
 ) {
   const entries = new Map<string, ReturnType<typeof openConnection>>()
@@ -181,30 +177,30 @@ export async function createMcp(
           await removeToolSettings(tx, { kind: 'mcp', name })
           doc.servers = doc.servers.filter((server) => server.name !== name)
         }
-        await (options.commitRemoval
-          ? options.commitRemoval(name, remove)
-          : harness.commit(remove, BACKGROUND_CONTEXT))
+        await options.commitRemoval({ connection: name }, remove)
         entries.delete(name)
       }),
     reconnect: (name) => edit(() => reconnect(name)),
-    setListenForUpdates: (name, enabled) =>
+    setListenForUpdates: (name, enabled, confirmed = 0) =>
       edit(async () => {
         const entry = get(name)
-        if (entry.server.transport.type !== 'http') {
-          throw new ConnectionError(
-            'Only HTTP servers can listen for live updates.',
-          )
+        const save = async (tx: Tx) => {
+          const { servers } = await tx.doc(McpServers)
+          const server = servers.find((saved) => saved.name === name)!
+          if (server.transport.type !== 'http') {
+            throw new ConnectionError(
+              'Only HTTP servers can listen for live updates.',
+            )
+          }
+          server.transport.listenForUpdates = enabled
+          return {
+            server: parseServer(server),
+            choices: await choicesOf(tx, name),
+          }
         }
-        const server = {
-          ...entry.server,
-          transport: { ...entry.server.transport, listenForUpdates: enabled },
-        }
-        const choices = await harness.commit(async (tx) => {
-          const doc = await tx.doc(McpServers)
-          const index = doc.servers.findIndex((saved) => saved.name === name)
-          doc.servers[index] = server
-          return choicesOf(tx, name)
-        }, BACKGROUND_CONTEXT)
+        const { server, choices } = enabled
+          ? await harness.commit(save, BACKGROUND_CONTEXT)
+          : await options.commitRemoval({ updates: name, confirmed }, save)
         await entry.close()
         start(server, choices)
       }),
@@ -316,15 +312,14 @@ export async function createMcp(
         throw new Error(`${uri} on ${connection} already has a listener.`)
       }
       wanted.set(connection, uris)
-      uris.set(uri, listener)
+      // Each registration owns its unsubscribe, even if a callback is reused.
+      const deliver = (read: ResourceRead) => listener(read)
+      uris.set(uri, deliver)
       entries.get(connection)?.resubscribe()
-      let listening = true
       return () => {
-        // Once only: a second call must not remove a later listener.
-        if (!listening) {
+        if (uris.get(uri) !== deliver) {
           return
         }
-        listening = false
         uris.delete(uri)
         if (uris.size === 0) {
           wanted.delete(connection)

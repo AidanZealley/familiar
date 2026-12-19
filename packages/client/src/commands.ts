@@ -159,13 +159,24 @@ export const workspaceCommands = (api: Api) => ({
       succeed(api.mcp[':name'].$delete({ param: { name } })),
     reconnect: (name: string) =>
       succeed(api.mcp[':name'].reconnect.$post({ param: { name } })),
-    setListenForUpdates: (name: string, enabled: boolean) =>
-      succeed(
-        api.mcp[':name']['live-updates'].$patch({
-          param: { name },
-          json: { enabled },
-        }),
-      ),
+    /** Returns the count to confirm if switching off would remove monitors. */
+    setListenForUpdates: async (
+      name: string,
+      enabled: boolean,
+      confirmed = 0,
+    ) => {
+      const response = await api.mcp[':name']['live-updates'].$patch({
+        param: { name },
+        json: { enabled, confirmed },
+      })
+      if (response.status === 409) {
+        return (await response.json()).count
+      }
+      if (!response.ok) {
+        throw await failed(response)
+      }
+      return 0
+    },
     /** Null lets the server's weight decide. */
     setMode: (name: string, mode: McpMode | null) =>
       succeed(api.mcp[':name'].$patch({ param: { name }, json: { mode } })),

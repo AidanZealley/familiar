@@ -4,7 +4,7 @@ import { Switch } from '@/components/ui/switch'
 import { webhooksQuery } from '@/components/webhooks'
 import { useFamiliar, workspace } from '@/lib/familiar'
 import { affectedMonitors, liveMonitors } from '../../../../affectedMonitors'
-import { RemoveMonitorsDialog } from '../../../remove-monitors-dialog'
+import { RemoveMonitorsDialog } from '@/components/remove-monitors-dialog'
 import type { WebhookSwitchProps } from './types'
 
 /** Whether a Familiar uses a webhook. While a change runs, it shows what it sets. */

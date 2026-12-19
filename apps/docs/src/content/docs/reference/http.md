@@ -190,28 +190,35 @@ Every route answers 404 when the host passes no `push`. Familiar validates the s
 
 ## Connections and MCP
 
-| Route                                                 | Operation                        | Body                   | Answers                |
-| ----------------------------------------------------- | -------------------------------- | ---------------------- | ---------------------- |
-| `GET /connections`                                    | `connections.list`               |                        | 200 `ConnectionInfo[]` |
-| `PUT /connections/:kind/:name/secrets/:secret`        | `connections.setSecret`          | `{ value }`            | 204                    |
-| `DELETE /connections/:kind/:name/secrets/:secret`     | `connections.deleteSecret`       |                        | 204                    |
-| `PATCH /connections/:kind/:name/tools/:tool/settings` | `connections.updateToolSettings` | part of `ToolSettings` | 204                    |
-| `POST /mcp`                                           | `mcp.add`                        | `McpServer`            | 201                    |
-| `DELETE /mcp/:name`                                   | `mcp.remove`                     |                        | 204                    |
-| `POST /mcp/:name/reconnect`                           | `mcp.reconnect`                  |                        | 202                    |
-| `PATCH /mcp/:name`                                    | `mcp.setMode`                    | `{ mode }`             | 204                    |
+| Route                                                 | Operation                        | Body                      | Answers                |
+| ----------------------------------------------------- | -------------------------------- | ------------------------- | ---------------------- |
+| `GET /connections`                                    | `connections.list`               |                           | 200 `ConnectionInfo[]` |
+| `PUT /connections/:kind/:name/secrets/:secret`        | `connections.setSecret`          | `{ value }`               | 204                    |
+| `DELETE /connections/:kind/:name/secrets/:secret`     | `connections.deleteSecret`       |                           | 204                    |
+| `PATCH /connections/:kind/:name/tools/:tool/settings` | `connections.updateToolSettings` | part of `ToolSettings`    | 204                    |
+| `POST /mcp`                                           | `mcp.add`                        | `McpServer`               | 201                    |
+| `DELETE /mcp/:name`                                   | `mcp.remove`                     |                           | 204                    |
+| `POST /mcp/:name/reconnect`                           | `mcp.reconnect`                  |                           | 202                    |
+| `PATCH /mcp/:name/live-updates`                       | `mcp.setListenForUpdates`        | `{ enabled, confirmed? }` | 204 or 409             |
+| `PATCH /mcp/:name`                                    | `mcp.setMode`                    | `{ mode }`                | 204                    |
 
 - `:kind` is `plugin` or `mcp`. A missing connection or server answers 404.
 - Secret values must be visible ASCII. No route returns one.
 - Tool settings are `{ enabled, askBeforeRunning }`; send either.
 - `POST /mcp` answers 400 for a malformed server and 404 for a name already taken. Any other server is saved; one that can't connect shows as `failed` in `GET /connections`.
+- `PATCH /mcp/:name/live-updates` takes `{ enabled: boolean, confirmed?: number }` for HTTP servers. Turning updates off returns 409 with `{ count }` if more monitors would be removed than confirmed (default 0). Ask the user before retrying with `confirmed` set to that count. Success returns 204.
 - `mode` is `eager` (tools offered on every request), `code` (called from code mode scripts) or `null`, which chooses code mode above `AUTO_CODE_TOKENS` (3,000) of tool declarations. `GET /connections` shows each server's `mode`, `effectiveMode` and `weight`, and in `pushesUpdates` whether monitors can watch its resources.
 
 ```ts
 type McpServer = {
   name: string // lowercase letters, digits and hyphens, up to 32
   transport:
-    | { type: 'http'; url: string; auth: { type: 'none' | 'bearer' } }
+    | {
+        type: 'http'
+        url: string
+        auth: { type: 'none' | 'bearer' }
+        listenForUpdates?: boolean
+      }
     | { type: 'stdio'; command: string; args?: string[] }
   mode?: 'eager' | 'code'
 }

@@ -282,6 +282,7 @@ export type Uses = (
   tx: Tx,
   familiar: FamiliarId,
   connection: string,
+  kind: 'resource' | 'tool',
 ) => Promise<boolean>
 
 /**
@@ -353,13 +354,17 @@ async function readSignals(
     }
     const connection =
       'tool' in ref ? mcpServerOfTool(ref.tool) : ref.connection
-    if (connection && (await uses(tx, familiar, connection))) {
+    const kind = 'tool' in ref ? 'tool' : 'resource'
+    if (connection && (await uses(tx, familiar, connection, kind))) {
       return true
     }
     add({
       code: 'access',
-      path: `${at}.${'tool' in ref ? 'tool' : 'resource'}`,
-      message: `${'tool' in ref ? ref.tool : ref.resource} isn't from a connection this Familiar uses.`,
+      path: `${at}.${kind}`,
+      message:
+        'tool' in ref
+          ? `${ref.tool} isn't from a connection this Familiar uses.`
+          : `${ref.resource} isn't from a connection this Familiar uses with live updates enabled.`,
     })
     return false
   }
@@ -709,7 +714,8 @@ export function removeMonitor(
 }
 
 /** What a monitor can lose access to: a webhook, or a connection. */
-export type Reads = { webhook: string } | { connection: string }
+export type Reads =
+  { webhook: string } | { connection: string } | { updates: string }
 
 /** Whether `monitor` reads through `reads`: its event, a signal, or its picture. */
 export const readsThrough = (
@@ -722,9 +728,14 @@ export const readsThrough = (
         (ref) => 'webhook' in ref && ref.webhook === reads.webhook,
       )
     : Object.values(signals).some(
-        (ref) => 'resource' in ref && ref.connection === reads.connection,
+        (ref) =>
+          'resource' in ref &&
+          ref.connection ===
+            ('updates' in reads ? reads.updates : reads.connection),
       ) ||
-      (!!picture && mcpServerOfTool(picture.tool) === reads.connection)
+      ('connection' in reads &&
+        !!picture &&
+        mcpServerOfTool(picture.tool) === reads.connection)
 
 /**
  * Ends the monitors of `familiars` that read through `reads`: what losing a

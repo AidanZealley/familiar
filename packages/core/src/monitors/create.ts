@@ -102,7 +102,7 @@ export function createMonitorFactory(
       // Not a connection it uses: the commit says so, and nothing is sent.
       if (
         !(await harness.commit(
-          (tx) => options.uses(tx, familiar, ref.connection),
+          (tx) => options.uses(tx, familiar, ref.connection, 'resource'),
           context,
         ))
       ) {

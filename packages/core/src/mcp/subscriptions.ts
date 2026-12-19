@@ -51,6 +51,38 @@ const pause = (ms: number, signal: AbortSignal) =>
     signal.addEventListener('abort', abort, { once: true })
   })
 
+/** Legacy subscriptions belong to the session. Modern ones own a stream. */
+async function subscribe(
+  client: Client,
+  uri: string,
+  signal: AbortSignal,
+  onEnd: () => void,
+) {
+  if (client.getProtocolEra() !== 'modern') {
+    // Not abortable: once sent, the server may hold it, so it's always
+    // followed by an unsubscribe.
+    await client.subscribeResource({ uri }, { timeout: TIMEOUT_MS })
+    return {
+      honored: true,
+      stop: () => client.unsubscribeResource({ uri }),
+    }
+  }
+  const subscription = await client.listen(
+    { resourceSubscriptions: [uri] },
+    { timeout: TIMEOUT_MS, signal },
+  )
+  void subscription.closed.then((how) => {
+    if (how !== 'local') {
+      onEnd()
+    }
+  })
+  return {
+    honored:
+      subscription.honoredFilter.resourceSubscriptions?.includes(uri) === true,
+    stop: () => subscription.close(),
+  }
+}
+
 /** One URI's subscription within a period: started by reconcile, ended by abort. */
 type Lifetime = {
   /** Its server says it changed: read it again. */
@@ -77,9 +109,6 @@ export function openPeriod(client: Client, resources: ServerResources) {
    * unsubscribe would undo it.
    */
   const ends = new Map<string, Promise<void>>()
-  const subscribable = () =>
-    client.getServerCapabilities()?.resources?.subscribe === true
-
   const read = async (
     uri: string,
     signal: AbortSignal,
@@ -116,50 +145,17 @@ export function openPeriod(client: Client, resources: ServerResources) {
     let wake: (() => void) | undefined
     signal.addEventListener('abort', () => wake?.(), { once: true })
 
-    const subscribe = async () => {
-      const options = { timeout: TIMEOUT_MS, signal }
-      if (client.getProtocolEra() !== 'modern') {
-        // Not abortable: once sent, the server may hold it, so it's always
-        // followed by an unsubscribe.
-        await client.subscribeResource({ uri }, { timeout: TIMEOUT_MS })
-        return {
-          honored: true,
-          stop: () => client.unsubscribeResource({ uri }),
-        }
-      }
-      const subscription = await client.listen(
-        { resourceSubscriptions: [uri] },
-        options,
-      )
-      void subscription.closed.then((how) => {
-        if (how !== 'local') {
-          remoteEnded = true
-          wake?.()
-        }
-      })
-      return {
-        honored:
-          subscription.honoredFilter.resourceSubscriptions?.includes(uri) ===
-          true,
-        stop: () => subscription.close(),
-      }
-    }
-
     const ended = (async () => {
       await after
-      if (!subscribable()) {
-        deliver({
-          outcome: 'failed',
-          message: "Its server doesn't let clients subscribe to resources.",
-        })
-        return
-      }
       for (let attempt = 0; !signal.aborted; attempt++) {
         let stop: (() => Promise<unknown>) | undefined
         // Before subscribing: the server may end it as soon as it's made.
         remoteEnded = false
         try {
-          const subscribed = await subscribe()
+          const subscribed = await subscribe(client, uri, signal, () => {
+            remoteEnded = true
+            wake?.()
+          })
           stop = subscribed.stop
           if (!subscribed.honored) {
             deliver({
@@ -236,6 +232,11 @@ export function openPeriod(client: Client, resources: ServerResources) {
           const lifetime = start(uri, ends.get(uri) ?? Promise.resolve())
           lifetimes.set(uri, lifetime)
           ends.set(uri, lifetime.ended)
+          void lifetime.ended.then(() => {
+            if (ends.get(uri) === lifetime.ended) {
+              ends.delete(uri)
+            }
+          })
         }
       }
     },
@@ -246,18 +247,10 @@ export function openPeriod(client: Client, resources: ServerResources) {
      * values are unknown.
      */
     end: () => period.abort(),
-    /** Whether its server lets clients subscribe to resources. */
-    subscribable,
-    /** Reads `uri` once, if it can be subscribed to: a dry run's value. */
-    read: async (
-      uri: string,
-    ): Promise<ResourceRead | { outcome: 'unavailable' }> =>
-      subscribable() ? read(uri, period.signal) : { outcome: 'unavailable' },
+    /** A dry run's current value. */
+    read: (uri: string) => read(uri, period.signal),
     /** The resources that can be subscribed to, as the server lists them now. */
     list: async (): Promise<SubscribableResource[]> => {
-      if (!subscribable()) {
-        return []
-      }
       const { resources: listed } = await client.listResources(undefined, {
         timeout: TIMEOUT_MS,
         signal: period.signal,

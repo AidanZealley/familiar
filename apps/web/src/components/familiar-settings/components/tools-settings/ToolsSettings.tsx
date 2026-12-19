@@ -8,7 +8,7 @@ import { formatTokens } from '@/lib/format'
 import { useCapabilitySource } from '../../useCapabilitySource'
 import { RemoveComputerDialog } from '../remove-computer-dialog'
 import { affectedMonitors, liveMonitors } from './affectedMonitors'
-import { RemoveMonitorsDialog } from './components/remove-monitors-dialog'
+import { RemoveMonitorsDialog } from '@/components/remove-monitors-dialog'
 import { WebhookToggles } from './components/webhook-toggles'
 import type { ToolsSettingsProps } from './types'
 
