@@ -13,6 +13,7 @@ export const CapabilitySwitch = ({
   source,
   label,
   confirmOff,
+  disableOff,
 }: CapabilitySwitchProps) => {
   const capability = useCapability(source, connection)
   const [confirming, setConfirming] = useState(false)
@@ -22,7 +23,7 @@ export const CapabilitySwitch = ({
       <Switch
         aria-label={label}
         checked={capability.on ?? false}
-        disabled={capability.busy}
+        disabled={capability.busy || (capability.on && disableOff)}
         onCheckedChange={(on) =>
           !on && confirmOff ? setConfirming(true) : capability.set(on)
         }

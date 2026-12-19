@@ -55,6 +55,8 @@ Open a notice's menu to choose **See less**, which moves it down one level and c
 
 A monitor you stop stays stopped. Neither a suggestion nor the Familiar will watch the same thing again until you ask for it again.
 
+When you switch off a connection or webhook in a Familiar’s **Tools** settings, Familiar asks you to confirm if this will remove any monitors. It shows how many that Familiar will lose. Switching the source back on won’t restore them.
+
 A monitor that ends by itself, after its first notice or at its time, isn't a stop, and neither is one removed because its connection or webhook went away.
 
 ## When a resource goes quiet

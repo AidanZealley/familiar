@@ -3,10 +3,12 @@ import { CapabilitySwitch } from '@/components/capability-switch'
 import { ConnectionToggles } from '@/components/connection-toggles'
 import { connectionsQuery } from '@/components/connections'
 import { isComputer } from '@/lib/computers'
-import { capabilitiesKey, useFamiliarStore } from '@/lib/familiar'
+import { capabilitiesKey, useFamiliar, useFamiliarStore } from '@/lib/familiar'
 import { formatTokens } from '@/lib/format'
 import { useCapabilitySource } from '../../useCapabilitySource'
 import { RemoveComputerDialog } from '../remove-computer-dialog'
+import { affectedMonitors, liveMonitors } from './affectedMonitors'
+import { RemoveMonitorsDialog } from './components/remove-monitors-dialog'
 import { WebhookToggles } from './components/webhook-toggles'
 import type { ToolsSettingsProps } from './types'
 
@@ -18,6 +20,7 @@ import type { ToolsSettingsProps } from './types'
 export const ToolsSettings = ({ familiar }: ToolsSettingsProps) => {
   const source = useCapabilitySource(familiar)
   const store = useFamiliarStore()
+  const monitors = useFamiliar(liveMonitors)
   const { data: connections } = useQuery(connectionsQuery)
   // Under its capabilities' key, so switching one refreshes it; servers'
   // modes and tool settings change elsewhere, and it's fetched again here.
@@ -36,20 +39,36 @@ export const ToolsSettings = ({ familiar }: ToolsSettingsProps) => {
       )}
       <ConnectionToggles
         connections={connections}
-        toggle={(connection) => (
-          <CapabilitySwitch
-            connection={connection}
-            source={source}
-            label={`${familiar.name} uses ${connection.title}`}
-            confirmOff={
-              isComputer(connection)
-                ? (dialog) => (
-                    <RemoveComputerDialog familiar={familiar} {...dialog} />
-                  )
-                : undefined
-            }
-          />
-        )}
+        toggle={(connection) => {
+          const count =
+            connection.kind === 'mcp' && monitors
+              ? affectedMonitors(monitors, { connection: connection.name })
+              : 0
+          return (
+            <CapabilitySwitch
+              connection={connection}
+              source={source}
+              disableOff={connection.kind === 'mcp' && !monitors}
+              label={`${familiar.name} uses ${connection.title}`}
+              confirmOff={
+                isComputer(connection)
+                  ? (dialog) => (
+                      <RemoveComputerDialog familiar={familiar} {...dialog} />
+                    )
+                  : count
+                    ? (dialog) => (
+                        <RemoveMonitorsDialog
+                          {...dialog}
+                          source={connection.title}
+                          familiar={familiar.name}
+                          count={count}
+                        />
+                      )
+                    : undefined
+              }
+            />
+          )
+        }}
       />
       <div className="mt-5">
         <WebhookToggles familiar={familiar} />
