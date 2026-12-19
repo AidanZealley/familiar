@@ -26,7 +26,7 @@ import { entriesOf } from '../pi/entries.ts'
 import { membersOf, Rooms } from '../rooms/rooms.ts'
 import { weekdayMinute } from '../time.ts'
 import { defineTool } from '../tools.ts'
-import type { ToolRunsApi } from '../tool-runs/index.ts'
+import { canRead, type ToolRunsApi } from '../tool-runs/index.ts'
 import {
   Familiars,
   familiarDoc,
@@ -270,9 +270,7 @@ export function createSetup(harness: Harness, options: SetupOptions) {
       options.tools.list(familiar),
     ])
     const listed = tools.map((tool) => {
-      const readable =
-        tool.annotations?.readOnlyHint === true && !tool.askBeforeRunning
-      const usage = readable ? 'read-only' : 'button only'
+      const usage = canRead(tool) ? 'read-only' : 'button only'
       return `${tool.name} (${usage}): ${clip(tool.description ?? '', 200)} ${clip(JSON.stringify(tool.parameters ?? {}), 300)}`
     })
     return [

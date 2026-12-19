@@ -30,6 +30,9 @@ import {
 
 export { argsProblem, type ConnectionTool } from './tools.ts'
 
+export const canRead = (tool: ConnectionTool) =>
+  tool.annotations?.readOnlyHint === true && !tool.askBeforeRunning
+
 /**
  * What became of a person's run. `ask`: the owner wants this tool approved
  * first, so nothing ran; run it again with `approved` once the person has
@@ -273,11 +276,7 @@ export function createToolRuns(
     },
     read: async (request) => {
       const found = await runnable(request)
-      if (
-        !found ||
-        found.annotations?.readOnlyHint !== true ||
-        found.askBeforeRunning
-      ) {
+      if (!found || !canRead(found)) {
         return { outcome: 'unavailable' }
       }
       try {

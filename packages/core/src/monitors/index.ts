@@ -1,27 +1,20 @@
-import type { JsonValue } from '@earendil-works/chord/json'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import {
   defineExtension,
   type Harness,
   type SetTimer,
-  type Tx,
   type WatchHandle,
 } from '@earendil-works/pi-durable'
-import type { ModelChoice } from '../conversation/models.ts'
 import type { ImagesApi } from '../images/index.ts'
-import { mcpServerOfTool } from '../mcp/connection.ts'
 import type { McpResources } from '../mcp/manager.ts'
 import type { SubscribableResource } from '../mcp/subscriptions.ts'
 import type { Notify } from '../notify.ts'
-import { WATCHING_KIND } from '../rooms/log.ts'
-import { argsProblem, type ToolRunsApi } from '../tool-runs/index.ts'
+import type { ToolRunsApi } from '../tool-runs/index.ts'
 import {
   familiarDoc,
-  Familiars,
   readFamiliarDoc,
   watchFamiliarDoc,
   type FamiliarId,
-  type FamiliarRecord,
 } from '../workspace/familiars.ts'
 import {
   createDeliveryTask,
@@ -29,69 +22,43 @@ import {
   startDelivery,
   type PostRoom,
 } from './delivery.ts'
-import { createEvaluator, readValue, type ResourceHealth } from './evaluator.ts'
+import { createEvaluator, type ResourceHealth } from './evaluator.ts'
+import { createMonitorFactory } from './create.ts'
+import { createWebhookApi, type WebhookApi } from './webhook-api.ts'
+import type { createProactive } from './proactive.ts'
 import {
-  addMonitor,
   existingMonitor,
-  MonitorError,
-  monitorProblems,
   Monitors,
-  readsThrough,
   removeMonitor,
   removeReaders,
   seeLess,
   setProactivity,
   type AddedMonitor,
-  type Monitor,
-  type MonitorAction,
-  type MonitorProblem,
+  type MonitorView,
   type MonitorsState,
+  type NewMonitor,
   type Proactivity,
-  type Reads,
   type SeeLess,
   type Uses,
-  type MonitorState,
-  type NewMonitor,
-  type MadeBy,
 } from './monitors.ts'
-import type { NoticeInput } from './proactive.ts'
-import {
-  addWebhook,
-  existingWebhook,
-  newestOf,
-  signalKey,
-  sourceKey,
-  useWebhook,
-  usesWebhook,
-  WebhookError,
-  Webhooks,
-  WebhookValues,
-  type LatestValue,
-  type Received,
-  type Webhook,
-  type WebhookMessage,
-} from './webhooks.ts'
 import { createSetup, type SetupOptions } from './setup.ts'
-import {
-  MONITORS_NAMESPACE,
-  monitorTools,
-  type ContextSignal,
-  type ReadableWebhook,
-} from './tools.ts'
+import { MONITORS_NAMESPACE, monitorTools } from './tools.ts'
 
+export type { WebhookView } from './webhook-api.ts'
 export type { Condition } from './conditions.ts'
-export type { ResourceHealth } from './evaluator.ts'
+export { REPEAT_WITHIN_MS, type ResourceHealth } from './evaluator.ts'
 export {
   MONITOR_LIMITS,
   MonitorError,
   PROACTIVITY,
-  type MonitorProblem,
   TAGS,
   type AddedMonitor,
   type Monitor,
   type MonitorAction,
   type MonitorsState,
+  type MonitorProblem,
   type MonitorState,
+  type MonitorView,
   type NewMonitor,
   type Occurrence,
   type Proactivity,
@@ -100,7 +67,6 @@ export {
   type Tag,
   type Trigger,
 } from './monitors.ts'
-export { REPEAT_WITHIN_MS } from './evaluator.ts'
 export { createProactive, MAX_PROACTIVE_CALLS } from './proactive.ts'
 export { FOLLOW_UP_AFTER_MS } from './delivery.ts'
 export {
@@ -111,18 +77,6 @@ export {
   type Webhook,
   type WebhookMessage,
 } from './webhooks.ts'
-export type { Reads } from './monitors.ts'
-
-/** A monitor with where it is now; no `state` is inactive. */
-export type MonitorView = Monitor & { state?: MonitorState }
-
-/** A webhook as its settings list it. */
-export type WebhookView = Webhook & {
-  /** When its last message came; absent before the first. */
-  last?: number
-  /** How many monitors read it, and so end with it. */
-  monitors: number
-}
 
 /** One Familiar's monitors. */
 export type MonitorsApi = {
@@ -153,34 +107,7 @@ export type MonitorsApi = {
   watch(): Promise<WatchHandle<Readonly<MonitorsState> | null>>
 }
 
-/** The workspace's webhooks, and the way in for their messages. */
-export type WorkspaceMonitorsApi = {
-  webhooks: {
-    list(): Promise<WebhookView[]>
-    /**
-     * Adds one, switched off for every Familiar. Throws a WebhookError for
-     * a bad name.
-     */
-    add(webhook: { name: string }): Promise<Webhook>
-    /**
-     * Removes it, ending the monitors that read it. Throws a WebhookError,
-     * changing nothing, when there's no such webhook.
-     */
-    remove(id: string): Promise<void>
-    /**
-     * Switches it on or off for `familiar` alone; off ends the Familiar's
-     * monitors that read it. Throws as `remove`.
-     */
-    use(id: string, familiar: FamiliarId, on: boolean): Promise<void>
-    /** Its latest value about each subject, newest first. Throws as `remove`. */
-    values(id: string): Promise<LatestValue[]>
-  }
-  /**
-   * A message to the webhook with `token`: stored and evaluated, in one
-   * commit, before this resolves to `stored`. `unknown` when no webhook has
-   * that token; `full` when it would be one subject too many.
-   */
-  receive(token: string, message: WebhookMessage): Promise<Received>
+export type WorkspaceMonitorsApi = WebhookApi & {
   /** Each resource monitors read and how it's doing, by source key. */
   health(): Record<string, ResourceHealth>
   /**
@@ -221,17 +148,11 @@ export function createMonitors(
         familiar: FamiliarId,
       ): Promise<(SubscribableResource & { connection: string })[]>
     }
-    /**
-     * A firing's words from proactive calls (see `createProactive`);
-     * undefined sends it as written.
-     */
-    judge: (input: NoticeInput) => Promise<string | undefined>
     /** What a Familiar's memory, and so its judgement turns, runs on. */
-    memoryOf: (tx: Tx, record: FamiliarRecord) => Promise<ModelChoice>
+    memoryOf: SetupOptions['memoryOf']
     /** The models automatic monitors' suggestion calls run on. */
     models: SetupOptions['models']
-    /** Admits one proactive call under the month's cap (see `createProactive`). */
-    allowance: SetupOptions['allowance']
+    proactive: ReturnType<typeof createProactive>
     timeZone: string
     now: () => number
     setTimer?: SetTimer
@@ -245,7 +166,7 @@ export function createMonitors(
     notify: options.notify,
     tools,
     images: options.images,
-    judge: options.judge,
+    judge: options.proactive.judge,
     memoryOf: options.memoryOf,
     // Declared below; only called once a notice has gone out.
     ended: () => void evaluator.refresh().catch(() => {}),
@@ -268,255 +189,10 @@ export function createMonitors(
     onOver: runsOver,
     report: options.report,
   })
-  void harness.closed.then(() => evaluator.stop())
+  void harness.closed.then(evaluator.stop)
 
-  /** Changes the webhooks through the evaluator, their copy's one writer. */
-  const changeWebhook = (
-    id: string,
-    change: (webhook: Webhook, tx: Tx) => void | Promise<void>,
-  ) =>
-    evaluator.change(async (tx) =>
-      change(existingWebhook(await tx.doc(Webhooks), id), tx),
-    )
-
-  const storedValues = async (id: string) =>
-    (await harness.snapshot(WebhookValues, id, context))?.values ?? []
-
-  const valuesOf = async (id: string) =>
-    (await storedValues(id)).toSorted((a, b) => b.at - a.at)
-
-  const allWebhooks = async () =>
-    (await harness.snapshot(Webhooks, context)) ?? { webhooks: {} }
-
-  const api: WorkspaceMonitorsApi = {
-    webhooks: {
-      list: async () => {
-        const { webhooks } = await allWebhooks()
-        return Promise.all(
-          Object.values(webhooks).map(async (webhook) => {
-            const last = newestOf(await storedValues(webhook.id))?.at
-            return {
-              ...webhook,
-              ...(last !== undefined && { last }),
-              monitors: evaluator
-                .monitors()
-                .filter((monitor) =>
-                  readsThrough(monitor, { webhook: webhook.id }),
-                ).length,
-            }
-          }),
-        )
-      },
-      add: ({ name }) =>
-        evaluator.change(async (tx) =>
-          addWebhook(await tx.doc(Webhooks), name),
-        ),
-      // Losing a webhook ends the monitors that read it.
-      remove: (id) =>
-        changeWebhook(id, async ({ familiars }, tx) => {
-          await removeReaders(tx, { webhook: id }, [...familiars])
-          await tx.retireDoc(WebhookValues, id)
-          delete (await tx.doc(Webhooks)).webhooks[id]
-        }),
-      use: (id, familiar, on) =>
-        changeWebhook(id, async (webhook, tx) => {
-          if (!Object.hasOwn((await tx.doc(Familiars)).familiars, familiar)) {
-            throw new WebhookError(`No Familiar ${familiar}.`)
-          }
-          useWebhook(webhook, familiar, on)
-          if (!on) {
-            await removeReaders(tx, { webhook: id }, [familiar])
-          }
-        }),
-      values: async (id) => {
-        existingWebhook(await allWebhooks(), id)
-        return valuesOf(id)
-      },
-    },
-    receive: async (token, message) => {
-      const { webhooks } = await allWebhooks()
-      const webhook = Object.values(webhooks).find(
-        (webhook) => webhook.token === token,
-      )
-      return webhook ? evaluator.receive(webhook.id, message) : 'unknown'
-    },
-    health: evaluator.health,
-    settled: evaluator.settled,
-  }
-
-  /**
-   * `monitor`'s actions, each marked `destructive` as its tool says
-   * (settled now, never read again), and the problems of those that don't
-   * fit a tool its Familiar has now.
-   */
-  const checkActions = async (familiar: FamiliarId, monitor: NewMonitor) => {
-    const actions = monitor.actions ?? []
-    const problems: MonitorProblem[] = []
-    if (actions.length === 0) {
-      return { actions: [] as MonitorAction[], problems }
-    }
-    const available = await tools.list(familiar)
-    const checked = actions.map(({ destructive: _, ...action }, index) => {
-      const tool = available.find(({ name }) => name === action.tool)
-      if (!tool) {
-        problems.push({
-          code: 'unknown_tool',
-          path: `actions[${index}].tool`,
-          message: `${action.tool} is not one of this Familiar's tools.`,
-        })
-        return action
-      }
-      const problem = argsProblem(tool, action.args)
-      if (problem) {
-        problems.push({
-          code: 'args',
-          path: `actions[${index}].args`,
-          message: problem,
-        })
-      }
-      return tool.annotations?.destructiveHint === true
-        ? { ...action, destructive: true as const }
-        : action
-    })
-    return { actions: checked, problems }
-  }
-
-  /**
-   * Why `monitor`'s picture can't be taken, if so: its tool is refused (not
-   * read-only, set to ask first, or args that don't fit) while its
-   * connection is up. One that's down, or a failed call, still makes a
-   * monitor; whether the Familiar may use it is checked in the commit.
-   */
-  const pictureProblems = async (
-    familiar: FamiliarId,
-    { picture }: NewMonitor,
-  ): Promise<MonitorProblem[]> => {
-    if (
-      !picture ||
-      (await tools.read({ familiar, ...picture })).outcome !== 'unavailable'
-    ) {
-      return []
-    }
-    const server = mcpServerOfTool(picture.tool)
-    const up = (await tools.list(familiar)).some(
-      ({ name }) => mcpServerOfTool(name) === server,
-    )
-    return up
-      ? [
-          {
-            code: 'access',
-            path: 'picture.tool',
-            message: `${picture.tool} can't be read: it must be one of this Familiar's read-only tools, not set to ask first, and its args must fit.`,
-          },
-        ]
-      : []
-  }
-
-  /**
-   * Reads each resource `monitor` names once, by source key: the values its
-   * paths are checked against. A connection that is
-   * down is unknown, as a failed read is, and still makes a monitor; a
-   * resource that can't be subscribed to is a problem. Only through a
-   * connection its Familiar uses, checked before anything is sent.
-   */
-  const readOnce = async (familiar: FamiliarId, monitor: NewMonitor) => {
-    const read = new Map<string, JsonValue | undefined>()
-    const problems: MonitorProblem[] = []
-    for (const [name, ref] of Object.entries(monitor.signals)) {
-      const key = sourceKey(ref)
-      if ('webhook' in ref || read.has(key)) {
-        continue
-      }
-      // Not a connection it uses: the commit says so, and nothing is sent.
-      if (
-        !(await harness.commit(
-          (tx) => options.uses(tx, familiar, ref.connection),
-          context,
-        ))
-      ) {
-        continue
-      }
-      const result = await options.resources.read({
-        connection: ref.connection,
-        uri: ref.resource,
-      })
-      if (result.outcome === 'unavailable') {
-        problems.push({
-          code: 'access',
-          path: `signals.${name}.resource`,
-          message: `${ref.resource} can't be subscribed to: ${ref.connection} must let clients subscribe to its resources.`,
-        })
-      }
-      read.set(
-        key,
-        result.outcome === 'read' ? readValue(result.text) : undefined,
-      )
-    }
-    return { read, problems }
-  }
-
-  /**
-   * Adds `monitor` for `familiar`. Refuses it with every
-   * problem found, before anything is committed: its own fields first, then
-   * what depends on the workspace. One made `by` a set-up step was never asked for, so
-   * `step` gives its ID (see `addMonitor`) and what to tell its room it's
-   * keeping an eye on, in the same commit. Nothing else is posted.
-   */
-  const create = async (
-    familiar: FamiliarId,
-    monitor: NewMonitor,
-    by: MadeBy,
-    step?: { id: string; about: string },
-  ): Promise<AddedMonitor> => {
-    if (!options.live) {
-      throw new MonitorError("This host can't run monitors.")
-    }
-    const problems = monitorProblems(monitor)
-    if (problems.length) {
-      throw new MonitorError(problems)
-    }
-    const { actions, problems: unfit } = await checkActions(familiar, monitor)
-    const unseen = await pictureProblems(familiar, monitor)
-    const { read, problems: unread } = await readOnce(familiar, monitor)
-    // In the mailbox, so no message comes between its checks and its start.
-    return evaluator.change(
-      async (tx) => {
-        const added = await addMonitor(
-          tx,
-          familiar,
-          { ...monitor, actions },
-          now(),
-          {
-            uses: options.uses,
-            resource: (ref) => read.get(sourceKey(ref)),
-            found: [...unfit, ...unseen, ...unread],
-            by,
-            ...(step && { id: step.id }),
-          },
-        )
-        if (step) {
-          await options.post(
-            tx,
-            added.monitor.room,
-            {
-              kind: WATCHING_KIND,
-              data: {
-                familiar,
-                monitor: added.monitor.id,
-                about: step.about,
-                at: now(),
-              },
-            },
-            `monitor:${added.monitor.id}`,
-          )
-        }
-        return added
-      },
-      // Unasked and already true: the person knows; tell them of the next time.
-      ({ monitor: { id, trigger }, values, holds }) =>
-        step && trigger.kind === 'state' && holds ? [{ id, values }] : [],
-    )
-  }
+  const { api, readableWebhooks } = createWebhookApi(harness, evaluator)
+  const create = createMonitorFactory(harness, evaluator, options)
 
   const list = async (familiar: FamiliarId): Promise<MonitorView[]> => {
     const doc = await readFamiliarDoc(harness, Monitors, familiar, context)
@@ -543,39 +219,25 @@ export function createMonitors(
       seeLess(existingMonitor(await familiarDoc(tx, Monitors, familiar), id)),
     )
 
-  /** The webhooks `familiar` may read, with their latest values. */
-  const readableWebhooks = async (
-    familiar: FamiliarId,
-  ): Promise<ReadableWebhook[]> => {
-    const state = await allWebhooks()
-    return Promise.all(
-      Object.values(state.webhooks)
-        .filter(({ id }) => usesWebhook(state, id, familiar))
-        .map(async ({ id, name }) => ({
-          id,
-          name,
-          values: await valuesOf(id),
-        })),
-    )
-  }
-
   const setup = createSetup(harness, {
     models: options.models,
     tools,
     memoryOf: options.memoryOf,
-    allowance: options.allowance,
+    allowance: options.proactive.allowance,
     webhooks: readableWebhooks,
     resources: options.resources.offered,
-    // Never asked for: checked against what it watches and was stopped.
-    create: (familiar, monitor, step) =>
-      create(familiar, monitor, 'step', step),
+    create,
     timeZone: options.timeZone,
     now,
     context,
   })
 
   return {
-    api,
+    api: {
+      ...api,
+      health: evaluator.health,
+      settled: evaluator.settled,
+    } satisfies WorkspaceMonitorsApi,
     /** The set-up step's extension: install it, but select it only in `watching` conversations. */
     setupExtension: setup.extension,
     extension: defineExtension({
@@ -591,50 +253,23 @@ export function createMonitors(
             list,
             remove: (familiar, id) => remove(familiar, id, 'ignore'),
             seeLess: stepDown,
-            context: async (familiar) => {
-              const health = evaluator.health()
-              const signals = new Map<string, ContextSignal>()
-              for (const monitor of await list(familiar)) {
-                for (const [name, ref] of Object.entries(monitor.signals)) {
-                  const key = signalKey(ref)
-                  const value = evaluator.valueOf(ref)
-                  const status = health[sourceKey(ref)]?.status
-                  const signal = signals.get(key) ?? {
-                    key,
-                    names: [],
-                    ...(value !== undefined && { value }),
-                    ...(status && { health: status }),
-                  }
-                  if (!signal.names.includes(name)) {
-                    signal.names.push(name)
-                  }
-                  signals.set(key, signal)
-                }
-              }
-              return [...signals.values()]
-            },
+            evaluator,
             webhooks: readableWebhooks,
             resources: options.resources.offered,
           })
         : [],
     }),
     /** Starts the evaluator from what's stored: a reconcile, not a replay. */
-    start: () => evaluator.start(),
+    start: evaluator.start,
     /**
      * Commits `commit` through the evaluator, as every change to what it
      * watches must be, such as removing a Familiar.
      */
     change: evaluator.change,
-    /**
-     * Removes, with records, the monitors of `familiars` that read through
-     * what they're losing, in the commit `tx`, which must be one of
-     * `change`'s: a connection removed, or no longer theirs.
-     */
-    removeReaders: (tx: Tx, reads: Reads, familiars: readonly FamiliarId[]) =>
-      removeReaders(tx, reads, familiars),
+    removeReaders,
     /** `familiar`'s monitors. */
     open: async (familiar: FamiliarId): Promise<MonitorsApi> => {
-      // Others' creates read it in their one-per-signal check.
+      // Others' creates read it in their duplicate condition check.
       await harness.commit(async (tx) => {
         await familiarDoc(tx, Monitors, familiar)
       }, context)

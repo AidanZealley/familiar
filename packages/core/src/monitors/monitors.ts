@@ -130,6 +130,9 @@ export type Monitor = {
   ends?: 'first' | number
 }
 
+/** An inactive monitor has no current state. */
+export type MonitorView = Monitor & { state?: MonitorState }
+
 /** What a removal leaves, so automatic creation never brings back one stopped. */
 export type RemovedMonitor = {
   id: string
@@ -565,14 +568,14 @@ export type Uses = (
 
 /**
  * How a monitor came to be made:
- * - `step`: by a set-up step, never asked for. It may not watch what this
- *   Familiar already watches for its people.
+ * - Background setup supplies a stable ID and topic for retries. It skips
+ *   conditions this Familiar already watches for the same people.
  * - `chat`: by the Familiar in chat, not asked for just now; a stop of the
  *   same thing refuses it.
  * - `asked`: a person asked for it just now (in chat or through a host),
  *   so a stop of the same thing gives way.
  */
-export type MadeBy = 'step' | 'chat' | 'asked'
+export type MadeBy = { id: string; about: string } | 'chat' | 'asked'
 
 /** What `addMonitor` learns outside its commit, from reads it can't make in one. */
 export type MonitorChecks = {
@@ -586,11 +589,6 @@ export type MonitorChecks = {
   /** Problems found before the commit, such as an action that fits no tool. */
   found: readonly MonitorProblem[]
   by: MadeBy
-  /**
-   * Its ID, fixed by the caller so a retry or a second call makes it
-   * once: refused if a monitor had it already. A new one by default.
-   */
-  id?: string
 }
 
 /**
@@ -780,13 +778,13 @@ async function conflicts(
     const stopped = mine.removed.find(({ watched }) => watched === key)
     if (stopped) {
       throw new MonitorError(
-        by === 'step'
+        typeof by === 'object'
           ? `Watching "${stopped.title}" was stopped, so don't watch it again unasked.`
           : `They stopped "${stopped.title}" before: watch it again only if they ask for it now (asked: true).`,
       )
     }
   }
-  if (by === 'step') {
+  if (typeof by === 'object') {
     const covered = Object.values(mine.monitors).find(overlaps)
     if (covered) {
       throw new MonitorError(
@@ -822,7 +820,8 @@ export async function addMonitor(
   now: number,
   checks: MonitorChecks,
 ): Promise<AddedMonitor> {
-  const { by, id = crypto.randomUUID(), found } = checks
+  const { by, found } = checks
+  const id = typeof by === 'object' ? by.id : crypto.randomUUID()
   const { trigger } = monitor
   if (typeof monitor.ends === 'number' && monitor.ends <= now) {
     throw new MonitorError([

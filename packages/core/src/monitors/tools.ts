@@ -14,17 +14,22 @@ import {
   PROACTIVITY,
   TAGS,
   type AddedMonitor,
+  type MonitorView,
   type MonitorState,
   type NewMonitor,
   type SeeLess,
   type Trigger,
 } from './monitors.ts'
-import type { ResourceHealth } from './evaluator.ts'
-import type { MonitorView } from './index.ts'
-import { signalKey, type LatestValue, type SignalRef } from './webhooks.ts'
+import type { Evaluator, ResourceHealth } from './evaluator.ts'
+import {
+  sourceKey,
+  signalKey,
+  type LatestValue,
+  type SignalRef,
+} from './webhooks.ts'
 
 /** A signal one of a Familiar's monitors reads, and its value now. */
-export type ContextSignal = {
+type ContextSignal = {
   key: string
   /** What its monitors call it. */
   names: string[]
@@ -32,6 +37,35 @@ export type ContextSignal = {
   value?: JsonValue
   /** Only a resource's. */
   health?: ResourceHealth['status']
+}
+
+function contextSignals(
+  evaluator: MonitorToolsApi['evaluator'],
+  monitors: MonitorView[],
+) {
+  const health = evaluator.health()
+  const signals = new Map<string, ContextSignal>()
+  for (const monitor of monitors) {
+    for (const [name, ref] of Object.entries(monitor.signals)) {
+      const key = signalKey(ref)
+      let signal = signals.get(key)
+      if (!signal) {
+        const value = evaluator.valueOf(ref)
+        const status = health[sourceKey(ref)]?.status
+        signal = {
+          key,
+          names: [],
+          ...(value !== undefined && { value }),
+          ...(status && { health: status }),
+        }
+        signals.set(key, signal)
+      }
+      if (!signal.names.includes(name)) {
+        signal.names.push(name)
+      }
+    }
+  }
+  return [...signals.values()]
 }
 
 /** A webhook a Familiar may read, with its latest value about each subject. */
@@ -52,7 +86,7 @@ export type MonitorToolsApi = {
   remove(familiar: FamiliarId, id: string): Promise<void>
   seeLess(familiar: FamiliarId, id: string): Promise<SeeLess>
   /** The signals its monitors read, with their values now. */
-  context(familiar: FamiliarId): Promise<ContextSignal[]>
+  evaluator: Pick<Evaluator, 'health' | 'valueOf'>
   webhooks(familiar: FamiliarId): Promise<ReadableWebhook[]>
   /** The resources its connections let it subscribe to. */
   resources(
@@ -356,7 +390,7 @@ export function monitorTools(api: MonitorToolsApi) {
     replay: 'safe',
     execute: async ({ signal }, _tool, context) => {
       const owner = await familiar(context).familiarId()
-      const signals = await api.context(owner)
+      const signals = contextSignals(api.evaluator, await api.list(owner))
       if (signal !== undefined) {
         const found = signals.find(({ key }) => key === signal)
         return text(

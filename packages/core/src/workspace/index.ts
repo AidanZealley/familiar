@@ -605,10 +605,9 @@ export async function openWorkspace(
     }
     const monitors = createMonitors(harness, {
       tools: toolRuns,
-      judge: proactive.judge,
+      proactive,
       memoryOf: settings.memoryOf,
       models: options.models,
-      allowance: proactive.allowance,
       timeZone: options.timeZone,
       images,
       post: rooms.postMonitor,

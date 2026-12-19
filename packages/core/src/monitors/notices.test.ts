@@ -57,7 +57,7 @@ test('each occurrence is delivered once, and a restart delivers none again', asy
   expect(await notices()).toHaveLength(2)
 })
 
-test("a notice's action runs once per tap and its run names the notice", async () => {
+async function printer() {
   const calls: string[] = []
   const server = new Server(
     { name: 'printer', version: '1.0.0' },
@@ -65,6 +65,11 @@ test("a notice's action runs once per tap and its run names the notice", async (
   )
   server.setRequestHandler('tools/list', () => ({
     tools: [
+      {
+        name: 'snapshot',
+        inputSchema: { type: 'object' as const },
+        annotations: { readOnlyHint: true },
+      },
       {
         name: 'cancel_print',
         inputSchema: { type: 'object' as const },
@@ -74,9 +79,28 @@ test("a notice's action runs once per tap and its run names the notice", async (
   }))
   server.setRequestHandler('tools/call', ({ params }) => {
     calls.push(params.name)
+    if (params.name === 'snapshot') {
+      return {
+        content: [
+          {
+            type: 'image',
+            mimeType: 'image/png',
+            data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+          },
+        ],
+      }
+    }
     return { content: [{ type: 'text', text: 'cancelled' }] }
   })
   const host = await testHost({
+    images: {
+      processor: {
+        prepare: async (bytes, mimeType) => ({
+          data: btoa(String.fromCharCode(...bytes)),
+          mimeType,
+        }),
+      },
+    },
     mcpStdio: () => {
       const [client, end] = InMemoryTransport.createLinkedPair()
       void server.connect(end)
@@ -98,6 +122,29 @@ test("a notice's action runs once per tap and its run names the notice", async (
   await familiar.setCapabilities({ mcp: ['printer'] })
   const webhook = await homeWebhook(host, familiar.id)
   const cancel = { tool: 'mcp__printer__cancel_print', args: {} }
+  return { calls, host, workspace, familiar, webhook, cancel }
+}
+
+test('a notice takes its picture only when it fires, and only with a read-only tool', async () => {
+  const { calls, host, familiar, webhook, cancel } = await printer()
+  const monitor = tankFull(webhook.id, host.dm().id)
+  await expect(
+    familiar.monitors.create({ ...monitor, picture: cancel }),
+  ).rejects.toThrow('picture.tool')
+  await familiar.monitors.create({
+    ...monitor,
+    picture: { tool: 'mcp__printer__snapshot', args: {} },
+  })
+  expect(calls).toEqual([])
+  await webhook.send({ tank: 'full' })
+  await expect
+    .poll(async () => (await entriesOf(host.dm(), 'familiar.notice'))[0]?.data)
+    .toMatchObject({ picture: { mimeType: 'image/png' } })
+  expect(calls).toEqual(['snapshot'])
+})
+
+test("a notice's action runs once per tap and its run names the notice", async () => {
+  const { calls, host, workspace, familiar, webhook, cancel } = await printer()
   await familiar.monitors.create({
     ...tankFull(webhook.id, host.dm().id),
     actions: [{ label: 'Cancel', done: 'Cancelled', ...cancel }],
