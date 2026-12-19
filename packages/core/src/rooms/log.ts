@@ -22,6 +22,7 @@ import {
 } from '../conversation/message.ts'
 import type { FileRef } from '../files/types.ts'
 import type { ImageRef } from '../images/types.ts'
+import type { MonitorAction } from '../monitors/monitors.ts'
 import { entriesOf } from '../pi/entries.ts'
 import {
   Familiars,
@@ -238,14 +239,7 @@ export const NOTICE_KIND = 'familiar.notice'
  * tools, fixed when the monitor was written. A person runs it with
  * `tools.run`, naming the notice in `from`.
  */
-export type NoticeAction = {
-  label: string
-  /** What the button says once it ran, in the Familiar's words, if given. */
-  done?: string
-  tool: string
-  args: JsonObject
-  /** The tool says it's destructive (`destructiveHint`), as delivered. */
-  destructive?: true
+export type NoticeAction = MonitorAction & {
   /** Only on a run: which notice, and which of its actions. */
   from?: { notice: EntryId; action: number }
 }
@@ -278,7 +272,7 @@ export type NoticeData = {
   values: Record<string, JsonValue>
   picture?: ImageRef
   /** At most two. */
-  actions: Omit<NoticeAction, 'from'>[]
+  actions: MonitorAction[]
   /** When it was posted, in ms since the epoch. */
   at: number
 }
