@@ -69,7 +69,7 @@ type Tell = {
 
 type DeliveryStep =
   /** A firing's notice, while its words may still be judged. */
-  | { phase: 'triage' }
+  | { phase: 'judge' }
   /** `text`: a judgement turn's words in place of the notice's own. */
   | { phase: 'deliver'; text?: string }
   /**
@@ -102,7 +102,7 @@ const DELIVERY_TASK = 'familiar.monitors.delivery'
  * while it's open to its Familiar, else its creator's DM, else nowhere. A
  * new DM is a write, so call it after the commit's reads.
  */
-export async function noticeRoom(tx: Tx, monitor: Monitor) {
+async function noticeRoom(tx: Tx, monitor: Monitor) {
   const made = (await tx.doc(Rooms)).rooms[monitor.room]
   const open =
     made &&
@@ -133,14 +133,14 @@ async function stillDue(tx: Tx, input: DeliveryInput, repeat = false) {
   if (!monitor) {
     return undefined
   }
+  if (!repeat && 'occurrence' in input) {
+    return monitor
+  }
   const states = await tx.doc(MonitorStates)
   if ('silent' in input) {
     return states.silences?.[input.monitor]?.since === input.silent
       ? monitor
       : undefined
-  }
-  if (!repeat) {
-    return monitor
   }
   const state = states.states[input.monitor]
   return monitor.proactivity === 'follow-up' &&
@@ -152,11 +152,9 @@ async function stillDue(tx: Tx, input: DeliveryInput, repeat = false) {
 
 /**
  * One task per occurrence, created by `onFire` in the commit that stores
- * the firing, so it starts with the firing or not at all. It triages a
- * monitor that reads context (`triage`: the notice's words, or undefined
- * for as written), checkpointing the answer so a rerun never pays twice,
- * then posts the notice to the monitor's room, keyed by monitor and occurrence,
- * then tells the host, unless the monitor is quiet. A follow-up monitor's
+ * the firing. With context, it saves the wording before posting so later
+ * phases can resume without calling the model again. It posts once per
+ * occurrence and tells the host unless the monitor is quiet. A follow-up monitor's
  * task then sleeps, and tells once more if, when it wakes, the monitor is
  * still follow-up and this occurrence still fires. `onSilent` starts one
  * for a no-data notice the same way, with no picture and no repeat, sent
@@ -171,9 +169,8 @@ export function createDeliveryTask(options: {
   notify: Notify | undefined
   tools: ToolRunsApi
   images: ImagesApi
-  now: () => number
   /** A firing's words from proactive calls; undefined sends it as written. */
-  triage: (input: NoticeInput) => Promise<string | undefined>
+  judge: (input: NoticeInput) => Promise<string | undefined>
   /** What `record`'s memory, and so its judgement turns, runs on. */
   memoryOf: (tx: Tx, record: FamiliarRecord) => Promise<ModelChoice>
   /** A monitor ended with its first notice: the evaluator reads storage again. */
@@ -213,9 +210,9 @@ export function createDeliveryTask(options: {
   return defineTask<DeliveryInput, DeliveryStep, null>({
     name: DELIVERY_TASK,
     version: 1,
-    initial: () => ({ phase: 'triage' }),
+    initial: () => ({ phase: 'judge' }),
     phases: {
-      triage: async (task, runtime, context) => {
+      judge: async (task, runtime, context) => {
         const deliver = (text?: string) =>
           ({
             status: 'running',
@@ -252,7 +249,7 @@ export function createDeliveryTask(options: {
         if (!input) {
           return
         }
-        const text = await options.triage(input).catch(() => undefined)
+        const text = await options.judge(input).catch(() => undefined)
         await runtime.commit(() => deliver(text), context)
       },
 
@@ -454,7 +451,7 @@ export function createDeliveryTask(options: {
   })
 }
 
-export type DeliveryTask = ReturnType<typeof createDeliveryTask>
+type DeliveryTask = ReturnType<typeof createDeliveryTask>
 
 /**
  * Tells the task delivering each run's notice that the run is over, in the

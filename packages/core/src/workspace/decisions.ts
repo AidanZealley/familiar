@@ -45,16 +45,12 @@ export type DecisionFor =
  * Answers to `context`'s questions from the workspace's decision model, or
  * undefined if it has none, or the call failed or took longer than
  * `timeout` ms. Never rejects. A call made is recorded in the upkeep
- * conversation of the Familiar it was `for` (see `DecisionEntry`), or as a
- * `ProactiveEntry` when it's proactive: one of monitors' triage calls,
- * made only if `admit`, asked once the model is found, says it may be.
+ * conversation of the Familiar it was `for` (see `DecisionEntry`).
  */
 export type Decide = (
   context: ClassifierContext,
   timeout: number,
   forFamiliar: DecisionFor,
-  /** Monitors' cap, for a proactive call. */
-  admit?: () => Promise<boolean>,
 ) => Promise<DecisionAnswers | undefined>
 
 /** A decision call's spend: what it ran on, when, and its usage. */
@@ -72,16 +68,8 @@ export type DecisionData = {
  */
 export const DecisionEntry = defineEntry<DecisionData>('familiar.decision')
 
-/**
- * The record of one proactive call: a monitor's triage, or a judgement
- * turn writing its notice. Like `DecisionEntry`, display-only, in the
- * upkeep of the Familiar it was for; the cap on proactive calls counts
- * these.
- */
-export const ProactiveEntry = defineEntry<ProactiveData>('familiar.proactive')
-
-/** A proactive call's spend, and which call it was. */
-export type ProactiveData = DecisionData & { call: 'triage' | 'judgement' }
+/** A notice rewrite, recorded for usage and the monthly cap. */
+export const ProactiveEntry = defineEntry<DecisionData>('familiar.proactive')
 
 /**
  * Appends a call's record to the upkeep of `familiar`, if it still has one.
@@ -90,9 +78,10 @@ export type ProactiveData = DecisionData & { call: 'triage' | 'judgement' }
 export async function recordCall(
   harness: Harness,
   familiar: FamiliarId,
-  entry:
-    | { kind: typeof DecisionEntry.kind; data: DecisionData }
-    | { kind: typeof ProactiveEntry.kind; data: ProactiveData },
+  entry: {
+    kind: typeof DecisionEntry.kind | typeof ProactiveEntry.kind
+    data: DecisionData
+  },
   context: Context,
 ) {
   const registry = await harness.snapshot(Familiars, context)
@@ -176,12 +165,11 @@ export function createDecide(
   choices: DecisionChoices,
   context: Context,
 ): Decide {
-  return async (question, timeout, forFamiliar, admit) => {
-    const proactive = admit !== undefined
+  return async (question, timeout, forFamiliar) => {
     try {
       const chosen = await harness.snapshot(ChosenDefaults, context)
       const model = choices.resolve(chosen?.decision)
-      if (!model || (admit && !(await admit()))) {
+      if (!model) {
         return undefined
       }
       const result = await models.classify(model, question, {
@@ -189,26 +177,19 @@ export function createDecide(
       })
       // An error or abort comes back as a result, not a rejection.
       const answers = result.stopReason === 'stop' ? result.answers : undefined
-      // Spend is only reported: a lost record never costs the answer. A
-      // proactive call is recorded even with no usage: the cap counts calls.
-      if (result.usage || proactive) {
+      if (result.usage) {
         const data: DecisionData = {
           provider: result.provider,
           model: result.model,
           at: result.timestamp,
-          usage: (result.usage ?? NO_USAGE) as JsonRepresentation<Usage>,
+          usage: result.usage as JsonRepresentation<Usage>,
         }
         await recordCall(
           harness,
           typeof forFamiliar === 'function'
             ? forFamiliar(answers)
             : forFamiliar,
-          proactive
-            ? {
-                kind: ProactiveEntry.kind,
-                data: { ...data, call: 'triage' as const },
-              }
-            : { kind: DecisionEntry.kind, data },
+          { kind: DecisionEntry.kind, data },
           context,
         ).catch(() => {})
       }

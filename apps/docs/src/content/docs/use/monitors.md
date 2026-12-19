@@ -68,6 +68,8 @@ If the monitor requires a condition to hold for longer than that, Familiar waits
 
 ## Proactive calls and usage
 
-Setting up a suggested monitor, and deciding how to word a notice that depends on context, take model calls. A workspace makes at most 300 of these proactive calls a calendar month. Past that, notices still go out as written, and no new monitors are suggested.
+A monitor normally sends the notice written at setup. If the Familiar chose extra signals for context, such as whether you're home, its memory model can reword the notice using their values when it fires. It has no chat history or tools for this step. If the model is unavailable or the call fails, you get the original notice.
+
+The default monthly allowance per workspace is 300 automatic setup steps and notice rewrites combined. After that, notices go out as written and automatic setup pauses. The earlier check for potential suggestions can still run and appears under **Decision** in Usage.
 
 Proactive calls show as **Proactive** on the **Usage** page.

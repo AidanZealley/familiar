@@ -276,7 +276,7 @@ export type WorkspaceOptions = {
    */
   maxSchedules?: number
   /**
-   * The most proactive model calls (monitors' triage and judgement turns)
+   * The most proactive model calls (monitor setup steps and notice rewrites)
    * the workspace makes in a calendar month in its zone; past it, notices
    * go as written. Zero makes none. Default `MAX_PROACTIVE_CALLS`, 300.
    */
@@ -589,7 +589,6 @@ export async function openWorkspace(
     const proactive = createProactive({
       harness,
       models: options.models,
-      decide,
       usage,
       cap: maxProactiveCalls,
       timeZone: options.timeZone,
@@ -606,7 +605,7 @@ export async function openWorkspace(
     }
     const monitors = createMonitors(harness, {
       tools: toolRuns,
-      triage: proactive.notice,
+      judge: proactive.judge,
       memoryOf: settings.memoryOf,
       models: options.models,
       admit: proactive.admit,

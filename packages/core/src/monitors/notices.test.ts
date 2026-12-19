@@ -1,9 +1,3 @@
-import type {
-  ClassifierApi,
-  ClassifierModel,
-  ClassifierResult,
-  Models,
-} from '@earendil-works/pi-ai'
 import { fauxAssistantMessage } from '@earendil-works/pi-ai/providers/faux'
 import { InMemoryTransport, Server } from '@modelcontextprotocol/server'
 import { expect, test } from 'vitest'
@@ -205,53 +199,9 @@ test('follow-up tells once more while still unresolved, and See less steps down 
   expect(told).toHaveLength(3)
 })
 
-/** `models` with a decision model that always chooses to judge. */
-function judging(models: Models): Models {
-  const triage = {
-    id: 'triage',
-    name: 'Triage',
-    provider: 'faux',
-    type: 'classifier',
-  } as unknown as ClassifierModel<ClassifierApi>
-  const overrides: Partial<Models> = {
-    getAvailableOfType: (async (type: string) =>
-      type === 'classifier' ? [triage] : []) as Models['getAvailableOfType'],
-    classify: async () =>
-      ({
-        provider: 'faux',
-        model: 'triage',
-        answers: {
-          notice: {
-            type: 'choice',
-            choice: 'judge',
-            probabilities: { judge: 0.9, send: 0.1 },
-            confidence: 0.9,
-          },
-        },
-        usage: {
-          input: 50,
-          output: 1,
-          cacheRead: 0,
-          cacheWrite: 0,
-          totalTokens: 51,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-        },
-        stopReason: 'stop',
-        timestamp: Date.now(),
-      }) as unknown as ClassifierResult,
-  }
-  return new Proxy(models, {
-    get: (target, key) => {
-      const value =
-        overrides[key as keyof Models] ?? Reflect.get(target, key, target)
-      return typeof value === 'function' ? value.bind(target) : value
-    },
-  })
-}
-
-test('a monitor with context is triaged and judged, charged as proactive, and goes as written past the cap', async () => {
+test('a monitor with context uses one judgement call, charged as proactive, and goes as written past the cap', async () => {
   const { faux, models } = fauxModels()
-  const host = await testHost({ models: judging(models), maxProactiveCalls: 3 })
+  const host = await testHost({ models, maxProactiveCalls: 1 })
   const workspace = host.workspace()
   const webhook = await homeWebhook(host, host.familiar().id)
   const withPresence = {
@@ -277,17 +227,18 @@ test('a monitor with context is triaged and judged, charged as proactive, and go
     await webhook.send({ tank: 'full', presence })
   }
 
-  // Triage chooses to judge; the judgement turn's words go out.
+  // The judgement model can rewrite the notice without a classifier.
   faux.setResponses([fauxAssistantMessage('The tank is full and you are out.')])
   await fire('away')
   await expect.poll(texts).toEqual(['The tank is full and you are out.'])
 
-  // The third call is triage; the judgement would pass the cap: as written.
+  // The next notice uses its original wording at the cap.
+  faux.setResponses([fauxAssistantMessage('This rewrite exceeds the cap.')])
   await fire('home')
   await expect.poll(async () => (await texts()).length).toBe(2)
   expect((await texts())[1]).toBe('The dehumidifier tank is full.')
   const kinds = (await workspace.usage.requests()).requests
     .map(({ kind }) => kind)
     .filter((kind) => kind === 'proactive')
-  expect(kinds).toHaveLength(3)
+  expect(kinds).toHaveLength(1)
 })

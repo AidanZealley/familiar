@@ -38,7 +38,7 @@ import type { FamiliarId, FamiliarsState } from '../workspace/familiars.ts'
 
 /**
  * What a call was for: a chat, memory's filing and tidying, a decision, or
- * a proactive call (a monitor's triage or judgement turn).
+ * a proactive call (a monitor's judgement turn).
  */
 export type RequestKind = 'chat' | 'memory' | 'decision' | 'proactive'
 
@@ -75,7 +75,7 @@ export type UsageRequest = Tokens & {
    */
   call?: EntryId
   /**
-   * Recorded by core itself (a decision, a triage or judgement turn), so
+   * Recorded by core itself (a decision or judgement turn), so
    * Pi's totals don't count it. A set-up step's requests are Pi's: they
    * run in the `watching` conversation, though their kind is proactive.
    */

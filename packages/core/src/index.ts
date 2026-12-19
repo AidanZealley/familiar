@@ -147,7 +147,6 @@ export {
   type RemovedMonitor,
   type SignalRef,
   type Tag,
-  type Triage,
   type Trigger,
   type LatestValue,
   type Received,

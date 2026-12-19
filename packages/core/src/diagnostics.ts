@@ -50,12 +50,7 @@ export {
   withoutRecall,
 } from './memory/recall.ts'
 export { replyTo } from './rooms/reply.ts'
-export {
-  judgementPrompt,
-  TRIAGE_TIMEOUT_MS,
-  triageOf,
-  triageQuestion,
-} from './monitors/proactive.ts'
+export { judgementPrompt } from './monitors/proactive.ts'
 export {
   candidateOf,
   messageLine,

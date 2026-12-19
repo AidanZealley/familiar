@@ -101,12 +101,7 @@ export {
   type Trigger,
 } from './monitors.ts'
 export { REPEAT_WITHIN_MS } from './evaluator.ts'
-export {
-  createProactive,
-  MAX_PROACTIVE_CALLS,
-  type Proactive,
-  type Triage,
-} from './proactive.ts'
+export { createProactive, MAX_PROACTIVE_CALLS } from './proactive.ts'
 export { FOLLOW_UP_AFTER_MS } from './delivery.ts'
 export {
   WebhookError,
@@ -230,7 +225,7 @@ export function createMonitors(
      * A firing's words from proactive calls (see `createProactive`);
      * undefined sends it as written.
      */
-    triage: (input: NoticeInput) => Promise<string | undefined>
+    judge: (input: NoticeInput) => Promise<string | undefined>
     /** What a Familiar's memory, and so its judgement turns, runs on. */
     memoryOf: (tx: Tx, record: FamiliarRecord) => Promise<ModelChoice>
     /** The models automatic monitors' suggestion calls run on. */
@@ -250,8 +245,7 @@ export function createMonitors(
     notify: options.notify,
     tools,
     images: options.images,
-    now,
-    triage: options.triage,
+    judge: options.judge,
     memoryOf: options.memoryOf,
     // Declared below; only called once a notice has gone out.
     ended: () => void evaluator.refresh().catch(() => {}),

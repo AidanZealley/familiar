@@ -19,7 +19,7 @@ The TypeScript declarations in [`packages/core/src`](https://github.com/AidanZea
 | `@familiar-ai/core/storage/memory`    | `MemoryStorage`                                                                           |
 | `@familiar-ai/core/extensions`        | Pi Durable's extension types and helpers                                                  |
 | `@familiar-ai/core/node`              | Node building blocks. See [Plugin API](/familiar/reference/plugins/#node-building-blocks) |
-| `@familiar-ai/core/diagnostics`       | Memory internals and monitor triage for evaluation tools                                  |
+| `@familiar-ai/core/diagnostics`       | Memory internals and notice wording for evaluation tools                                  |
 
 The model and extension entries re-export Pi at the exact version core depends on.
 
@@ -51,7 +51,7 @@ A workspace holds Familiars and the rooms people talk to them in. Each Familiar 
 | `contextBudget`       |          | Tokens per request before older context is compacted. Default 128,000                                    |
 | `notify`              |          | Delivers scheduled replies and plugins' notifications. See [Notifications](#notifications)               |
 | `maxSchedules`        |          | Schedules each Familiar keeps at once. Default 50                                                        |
-| `maxProactiveCalls`   |          | Monitors' model calls a month, triage and rewording; past it, notices go as written. Default 300         |
+| `maxProactiveCalls`   |          | Monthly limit for automatic setup steps and notice rewrites. Default 300                                 |
 | `people`              |          | `Author[]`: what people are called at first. Used on the first open only                                 |
 | `onWake`              |          | For evictable hosts; replaces in-process timers. See [Host on Cloudflare](/familiar/build/cloudflare/)   |
 | `now`, `setTimer`     |          | Clock and timer overrides, for tests                                                                     |
