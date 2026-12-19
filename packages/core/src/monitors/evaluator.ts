@@ -238,7 +238,7 @@ export function readValue(text: string): JsonValue {
 
 export type Evaluator = ReturnType<typeof createEvaluator>
 
-export type EvaluatorOptions = {
+type EvaluatorOptions = {
   /** Subscribes to an MCP resource until the returned function is called. */
   subscribe: McpResources['subscribe']
   now: () => number

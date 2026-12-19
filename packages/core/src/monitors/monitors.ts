@@ -15,14 +15,13 @@ import {
 } from '../workspace/familiars.ts'
 import {
   canonical,
-  conditionProblems,
   evaluate,
   isObject,
   normalised,
   pick,
-  signalsIn,
   type Condition,
 } from './conditions.ts'
+import { clip } from './lines.ts'
 import {
   newestOf,
   signalKey,
@@ -211,8 +210,6 @@ export const MONITOR_LIMITS = {
   for: 7 * 24 * 60 * 60 * 1000,
 } as const
 
-const SIGNAL_NAME = /^[a-z][a-z0-9_]{0,31}$/
-
 export type NewMonitor = Omit<
   Monitor,
   'id' | 'familiar' | 'created' | 'context' | 'actions' | 'tags'
@@ -220,283 +217,6 @@ export type NewMonitor = Omit<
   context?: string[]
   actions?: MonitorAction[]
   tags?: Tag[]
-}
-
-const text = (value: unknown, length: number) =>
-  typeof value === 'string' && !!value.trim() && value.length <= length
-
-function refProblems(name: string, ref: unknown): MonitorProblem[] {
-  const at = `signals.${name}`
-  if (!isObject(ref) || typeof ref.path !== 'string') {
-    return [
-      {
-        code: 'shape',
-        path: `${at}.path`,
-        message: "Give a path ('' for the whole value).",
-      },
-    ]
-  }
-  const problems: MonitorProblem[] = []
-  if (ref.path.length > MONITOR_LIMITS.path) {
-    problems.push({
-      code: 'limit',
-      path: `${at}.path`,
-      message: `Keep a path to ${MONITOR_LIMITS.path} characters.`,
-    })
-  }
-  // A list's order changes as things are added, so a position can come to
-  // mean another thing without anyone noticing.
-  if (ref.path.split('.').some((part) => /^\d+$/.test(part))) {
-    problems.push({
-      code: 'list_index',
-      path: `${at}.path`,
-      message:
-        'It picks a place in a list, which can come to mean something else. Read a value that names the one thing instead.',
-    })
-  }
-  const webhook =
-    typeof ref.webhook === 'string' &&
-    (ref.subject === undefined || typeof ref.subject === 'string') &&
-    !('resource' in ref)
-  const subscribed =
-    typeof ref.resource === 'string' &&
-    typeof ref.connection === 'string' &&
-    !('webhook' in ref)
-  if (!webhook && !subscribed) {
-    problems.push({
-      code: 'shape',
-      path: at,
-      message:
-        'A signal is { webhook, subject?, path } or { connection, resource, path }.',
-    })
-  }
-  return problems
-}
-
-/**
- * Whether `proactivity` would follow up an event, which is over as it
- * arrives: there is nothing still going on to tell of again.
- */
-const followsEvent = (
-  { trigger }: Pick<Monitor, 'trigger'>,
-  proactivity: Proactivity,
-) =>
-  isObject(trigger) && trigger.kind === 'event' && proactivity === 'follow-up'
-const NO_FOLLOW_UP =
-  "An event is over once it's told of, so it can't be followed up: use notify or quiet, or watch a state."
-
-/** Every way `trigger` isn't one over `known` signal names. */
-function triggerProblems(
-  trigger: unknown,
-  known: ReadonlySet<string>,
-): MonitorProblem[] {
-  if (!isObject(trigger)) {
-    return [
-      { code: 'shape', path: 'trigger', message: 'Give a state or an event.' },
-    ]
-  }
-  if (trigger.kind === 'event') {
-    const { on, match } = trigger as EventTrigger
-    const problems: MonitorProblem[] = []
-    if (
-      !isObject(on) ||
-      typeof on.webhook !== 'string' ||
-      (on.subject !== undefined && typeof on.subject !== 'string')
-    ) {
-      problems.push({
-        code: 'shape',
-        path: 'trigger.on',
-        message:
-          'An event is on { webhook, subject? }: only webhooks send them.',
-      })
-    }
-    if (match !== undefined) {
-      const wrong = conditionProblems(match, known, 'trigger.match')
-      problems.push(...wrong)
-      if (!wrong.length && signalsIn(match, 'changed').length) {
-        problems.push({
-          code: 'conflict',
-          path: 'trigger.match',
-          message:
-            'An event is a message on its own, so nothing in it has changed: test its values, or watch a state.',
-        })
-      }
-    }
-    return problems
-  }
-  if (trigger.kind !== 'state') {
-    return [
-      {
-        code: 'shape',
-        path: 'trigger.kind',
-        message: 'kind is state or event.',
-      },
-    ]
-  }
-  const { when, for: lasting, resolved } = trigger as StateTrigger
-  const problems = conditionProblems(when, known, 'trigger.when')
-  if (
-    lasting !== undefined &&
-    (!Number.isSafeInteger(lasting) ||
-      lasting < 0 ||
-      lasting > MONITOR_LIMITS.for)
-  ) {
-    problems.push({
-      code: 'limit',
-      path: 'trigger.for',
-      message: 'A whole number of ms, at most a week.',
-    })
-  } else if (lasting && !problems.length && signalsIn(when, 'changed').length) {
-    problems.push({
-      code: 'conflict',
-      path: 'trigger.for',
-      message:
-        "changed holds only at the moment of a change, so it can't hold for a while: omit the duration.",
-    })
-  }
-  if (resolved !== undefined) {
-    problems.push(...conditionProblems(resolved, known, 'trigger.resolved'))
-  }
-  return problems
-}
-
-/** The signal names `trigger` reads to fire or resolve. */
-const triggerSignals = (trigger: Trigger) =>
-  (trigger.kind === 'state'
-    ? [trigger.when, trigger.resolved]
-    : [trigger.match]
-  ).flatMap((condition) => (condition ? signalsIn(condition) : []))
-
-/**
- * Every way `monitor` can't be written as it is, from its own fields;
- * none if it can. What depends on the workspace is checked in `addMonitor`.
- */
-export function monitorProblems(monitor: NewMonitor): MonitorProblem[] {
-  const { signals, trigger, notice, people } = monitor
-  const problems: MonitorProblem[] = []
-  const add = (code: MonitorProblem['code'], path: string, message: string) =>
-    problems.push({ code, path, message })
-
-  const names = isObject(signals) ? Object.keys(signals) : []
-  if (!isObject(signals)) {
-    add('shape', 'signals', 'Give the signals it reads, by name.')
-  } else if (names.length > MONITOR_LIMITS.signals) {
-    add('limit', 'signals', `Give at most ${MONITOR_LIMITS.signals}.`)
-  }
-  for (const name of names) {
-    if (!SIGNAL_NAME.test(name)) {
-      add(
-        'name',
-        `signals.${name}`,
-        'Name signals in lower case, such as tank_level.',
-      )
-    } else {
-      problems.push(...refProblems(name, signals[name]))
-    }
-  }
-  const known = new Set(names)
-  const unfit = triggerProblems(trigger, known)
-  problems.push(...unfit)
-  const context = monitor.context ?? []
-  if (!Array.isArray(context)) {
-    add('shape', 'context', 'List names from signals.')
-  } else {
-    // Context is only read to judge a notice, never to fire or resolve one.
-    const conditions = new Set(unfit.length ? [] : triggerSignals(trigger))
-    context.forEach((name, index) => {
-      if (!known.has(name)) {
-        add(
-          'unknown_signal',
-          `context[${index}]`,
-          `${String(name)} is not one of this monitor's signals.`,
-        )
-      } else if (conditions.has(name)) {
-        add(
-          'conflict',
-          `context[${index}]`,
-          `${name} is in the trigger, so it can't be context too: context is only read to judge the notice.`,
-        )
-      }
-    })
-  }
-  if (!isObject(notice)) {
-    add('shape', 'notice', 'A notice is { title, text }.')
-  } else {
-    if (!text(notice.title, MONITOR_LIMITS.title)) {
-      add(
-        'shape',
-        'notice.title',
-        `Give a title of at most ${MONITOR_LIMITS.title} characters.`,
-      )
-    }
-    if (!text(notice.text, MONITOR_LIMITS.text)) {
-      add(
-        'shape',
-        'notice.text',
-        `Give text of at most ${MONITOR_LIMITS.text} characters.`,
-      )
-    }
-  }
-  const actions = monitor.actions ?? []
-  if (!Array.isArray(actions) || actions.length > MONITOR_LIMITS.actions) {
-    add('limit', 'actions', `Give at most ${MONITOR_LIMITS.actions} actions.`)
-  } else {
-    actions.forEach((action, index) => {
-      if (
-        !isObject(action) ||
-        !text(action.label, MONITOR_LIMITS.label) ||
-        (action.done !== undefined &&
-          !text(action.done, MONITOR_LIMITS.label)) ||
-        typeof action.tool !== 'string' ||
-        !isObject(action.args)
-      ) {
-        add(
-          'shape',
-          `actions[${index}]`,
-          `An action is { label, done?, tool, args }, labels of at most ${MONITOR_LIMITS.label} characters.`,
-        )
-      }
-    })
-  }
-  const { picture } = monitor
-  if (
-    picture !== undefined &&
-    (!isObject(picture) ||
-      typeof picture.tool !== 'string' ||
-      !isObject(picture.args))
-  ) {
-    add(
-      'shape',
-      'picture',
-      'A picture is { tool, args }: a read-only tool that returns an image.',
-    )
-  }
-  if (!PROACTIVITY.includes(monitor.proactivity)) {
-    add('shape', 'proactivity', `One of ${PROACTIVITY.join(', ')}.`)
-  } else if (followsEvent(monitor, monitor.proactivity)) {
-    add('conflict', 'proactivity', NO_FOLLOW_UP)
-  }
-  const { ends } = monitor
-  if (
-    ends !== undefined &&
-    ends !== 'first' &&
-    !(Number.isSafeInteger(ends) && ends > 0)
-  ) {
-    add('shape', 'ends', "'first', or a time in ms since the epoch.")
-  }
-  const tags = monitor.tags ?? []
-  if (!Array.isArray(tags) || tags.some((tag) => !TAGS.includes(tag))) {
-    add('shape', 'tags', `Tags come from ${TAGS.join(', ')}.`)
-  }
-  if (
-    !Array.isArray(people) ||
-    people.length === 0 ||
-    people.length > MONITOR_LIMITS.people ||
-    people.some((person) => typeof person !== 'string' || !person)
-  ) {
-    add('shape', 'people', 'Name the people it is for, by ID.')
-  }
-  return problems
 }
 
 /** The most keys a path problem names, each cut to `KEY_LENGTH`, in `HINT_LENGTH` characters. */
@@ -521,9 +241,7 @@ function someOf(names: readonly string[]) {
   const shown: string[] = []
   let length = 0
   for (const name of names.slice(0, KEYS_SHOWN)) {
-    const json = JSON.stringify(
-      name.length > KEY_LENGTH ? `${name.slice(0, KEY_LENGTH)}…` : name,
-    )
+    const json = JSON.stringify(clip(name, KEY_LENGTH))
     if (length + json.length > HINT_LENGTH) {
       break
     }
@@ -578,7 +296,7 @@ export type Uses = (
 export type MadeBy = { id: string; about: string } | 'chat' | 'asked'
 
 /** What `addMonitor` learns outside its commit, from reads it can't make in one. */
-export type MonitorChecks = {
+type MonitorChecks = {
   /** Whether `familiar` uses an MCP connection, as of the commit. */
   uses: Uses
   /**
@@ -928,13 +646,28 @@ export function seeLess(monitor: Monitor): SeeLess {
   return { outcome: 'quieter', was, now }
 }
 
+/** An event is over when it arrives, so there is nothing to follow up. */
+export function followUpProblem(
+  { trigger }: Pick<Monitor, 'trigger'>,
+  proactivity: Proactivity,
+) {
+  if (
+    isObject(trigger) &&
+    trigger.kind === 'event' &&
+    proactivity === 'follow-up'
+  ) {
+    return "An event is over once it's told of, so it can't be followed up: use notify or quiet, or watch a state."
+  }
+}
+
 /** Sets proactivity, such as undoing a step down. */
 export function setProactivity(monitor: Monitor, proactivity: Proactivity) {
   if (!PROACTIVITY.includes(proactivity)) {
     throw new MonitorError(`proactivity is one of ${PROACTIVITY.join(', ')}.`)
   }
-  if (followsEvent(monitor, proactivity)) {
-    throw new MonitorError(NO_FOLLOW_UP)
+  const problem = followUpProblem(monitor, proactivity)
+  if (problem) {
+    throw new MonitorError(problem)
   }
   monitor.proactivity = proactivity
 }

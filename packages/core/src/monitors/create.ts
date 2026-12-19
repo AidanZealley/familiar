@@ -11,13 +11,13 @@ import { readValue, type Evaluator } from './evaluator.ts'
 import {
   addMonitor,
   MonitorError,
-  monitorProblems,
   type AddedMonitor,
   type MadeBy,
   type MonitorProblem,
   type NewMonitor,
   type Uses,
 } from './monitors.ts'
+import { monitorProblems } from './validation.ts'
 import { sourceKey } from './webhooks.ts'
 
 type CreationOptions = {

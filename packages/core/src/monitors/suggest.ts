@@ -39,6 +39,7 @@ import {
   familiarDoc,
   type FamiliarId,
 } from '../workspace/familiars.ts'
+import { clip } from './lines.ts'
 
 /** How long a conversation is quiet before what was said in it is checked. */
 export const QUIET_MS = 10 * 60_000
@@ -223,9 +224,6 @@ export const candidateOf = (answer: AssistantMessage, count: number) => {
     ? { message, about: clip(words, 80) }
     : undefined
 }
-
-export const clip = (text: string, length: number) =>
-  text.length > length ? `${text.slice(0, length)}…` : text
 
 /** A read-only tool call as a call sees it: its name and the arguments that are IDs. */
 const readLine = (tool: string, args: JsonObject) =>

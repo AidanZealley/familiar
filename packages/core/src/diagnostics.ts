@@ -58,4 +58,3 @@ export {
   suggestionContext,
   watchingText,
 } from './monitors/suggest.ts'
-export { SETUP_EXTENSION, SUGGEST_TASK } from './monitors/setup.ts'

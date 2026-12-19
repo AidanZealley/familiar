@@ -4,13 +4,15 @@ import type { LatestValue } from './webhooks.ts'
 /** How much of each value is shown when a webhook tells of several things. */
 const ONE_OF_MANY = 300
 
+export const clip = (text: string, length: number) =>
+  text.length > length ? `${text.slice(0, length)}…` : text
+
 /** `value` as JSON, cut to `length`. */
 export const preview = (value: JsonValue | undefined, length: number) => {
   if (value === undefined) {
     return 'unknown'
   }
-  const json = JSON.stringify(value)
-  return json.length > length ? `${json.slice(0, length)}…` : json
+  return clip(JSON.stringify(value), length)
 }
 
 /** Whether a text mentions any word of `find`, case aside. */

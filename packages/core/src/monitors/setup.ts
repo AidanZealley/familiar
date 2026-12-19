@@ -35,7 +35,7 @@ import {
   type FamiliarId,
   type FamiliarRecord,
 } from '../workspace/familiars.ts'
-import { linesAbout, valueLines } from './lines.ts'
+import { clip, linesAbout, valueLines } from './lines.ts'
 import { Monitors, type AddedMonitor, type NewMonitor } from './monitors.ts'
 import {
   STEP_WATCH_DESCRIPTION,
@@ -46,7 +46,6 @@ import {
 } from './tools.ts'
 
 import {
-  clip,
   numberedMessages,
   observeTools,
   QUIET_MS,
@@ -82,8 +81,7 @@ import {
  *   suggestion task alone, one step at a time.
  */
 
-/** The suggestion task's name, by which evals and hosts find it. */
-export const SUGGEST_TASK = 'familiar.monitors.suggest'
+const SUGGEST_TASK = 'familiar.monitors.suggest'
 
 /** The set-up step's extension: only the `watching` conversation selects it. */
 export const SETUP_EXTENSION = 'familiar.monitors.setup'
@@ -138,7 +136,7 @@ const aborted = {
 const wait = { status: 'running', checkpoint: { phase: 'wait' } } as const
 
 /** The set-up step's instructions: fixed, so every step's start is the same. */
-export const SETUP_INSTRUCTIONS = `You set up a monitor for an assistant: a state or an event it's told of, after which it tells a person when it happens. Nobody sees what you write here.
+const SETUP_INSTRUCTIONS = `You set up a monitor for an assistant: a state or an event it's told of, after which it tells a person when it happens. Nobody sees what you write here.
 
 You're given what a person said, what to keep an eye on, and what the assistant can watch: webhooks, with their last messages, and resources. Find the one thing in them that tells this and call \`watch\` for it, choosing proactivity as they'd want it (quiet is fine at night). If a webhook has more messages than you're shown, look in it with \`read\` and \`find\`, a few words. A tool can't be watched. You can investigate with \`read\`, such as for which states a device reports (with \`find\` to see only what mentions its words; if nothing does, try other words or read it whole). If nothing you can watch tells this, or it's already watched, call nothing and answer only "Nothing to watch."
 

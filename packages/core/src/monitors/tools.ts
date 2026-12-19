@@ -76,7 +76,7 @@ export type ReadableWebhook = {
 }
 
 /** What the tools need of monitors, for the Familiar whose chat calls them. */
-export type MonitorToolsApi = {
+type MonitorToolsApi = {
   create(
     familiar: FamiliarId,
     monitor: NewMonitor,
