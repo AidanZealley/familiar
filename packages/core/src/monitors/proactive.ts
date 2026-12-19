@@ -24,25 +24,21 @@ const JUDGEMENT_MAX_TOKENS = 2_000
 /** How much of each value's JSON a proactive call sees. */
 const VALUE_CLIP = 400
 
-type Judgement = {
-  monitor: Pick<Monitor, 'notice' | 'context' | 'tags' | 'proactivity'>
+export type NoticeInput = {
+  monitor: Monitor
   occurrence: Pick<Occurrence, 'subject' | 'values' | 'firedAt'>
   name: string
   persona: string
-}
-
-export type NoticeInput = Judgement & {
-  monitor: Monitor
   memory: ModelChoice
 }
 
 /** The model only words the notice. It has no chat history, recall or tools. */
-export function judgementPrompt({
+function judgementPrompt({
   monitor,
   occurrence,
   name,
   persona,
-}: Judgement): Context {
+}: NoticeInput): Context {
   const context = new Set(monitor.context)
   const values = (keep: (name: string) => boolean) =>
     Object.fromEntries(

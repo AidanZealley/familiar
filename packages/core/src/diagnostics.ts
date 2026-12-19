@@ -50,7 +50,6 @@ export {
   withoutRecall,
 } from './memory/recall.ts'
 export { replyTo } from './rooms/reply.ts'
-export { judgementPrompt } from './monitors/proactive.ts'
 export {
   candidateOf,
   messageLine,

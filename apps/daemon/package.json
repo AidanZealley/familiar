@@ -15,7 +15,6 @@
     "eval:longmem-retrieval": "node src/memory-eval/longmem-retrieval-main.ts",
     "eval:memory-scenarios": "node src/memory-eval/scenarios-main.ts",
     "eval:monitors": "node src/monitors-eval/monitors-main.ts",
-    "eval:judgement": "node src/monitors-eval/judgement-main.ts",
     "eval:suggest": "node src/monitors-eval/suggest-main.ts",
     "eval:events": "node src/monitors-eval/events-main.ts",
     "eval:setup": "node src/monitors-eval/setup-main.ts",

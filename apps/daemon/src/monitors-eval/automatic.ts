@@ -12,13 +12,9 @@ import { entitiesOf, openHomeWorkspace, PERSON } from './replay.ts'
 import type { Scenario as Eval2Scenario } from './scenarios.ts'
 
 /**
- * Eval 4, automatic monitors: a few days of a person's DM with a Familiar
- * that has the mock home. Once the chat goes quiet, a suggestion call may
- * propose a candidate, which becomes a monitor through a gated set-up
- * step; each night memory files the day as usual. Graded only by
- * behaviour: the monitors that exist afterwards, what they read, when
- * they were made, and the DM's line for each. Precision first: an
- * unwanted monitor is the annoyance.
+ * The Familiar can start watching during chat or pick up a missed
+ * opportunity once the conversation goes quiet. Only the latter posts
+ * a separate line in the DM. Each night memory files the day as usual.
  */
 
 const DAY = 24 * 60 * 60 * 1000
@@ -227,12 +223,12 @@ export async function runAutomatic(
     const before = new Set((await familiar.monitors.list()).map(({ id }) => id))
     // The scenario's hour on the first day (the workspace opens at noon).
     const start = clock.now() + ((scenario.hour ?? 12) - 12) * 60 * 60_000
-    let lastSaid = start
     const said: number[] = []
-    const madeBy: number[] = []
+    const chats: { start: number; end: number }[] = []
 
     for (const [day, messages] of scenario.days.entries()) {
       clock.advanceTo(Math.max(clock.now(), start + day * DAY))
+      const chatStart = clock.now()
       for (const [index, text] of messages.entries()) {
         said.push(clock.now())
         const entry = await dm.post({
@@ -249,21 +245,16 @@ export async function runAutomatic(
           meter,
         )
       }
-      lastSaid = clock.now()
+      chats.push({ start: chatStart, end: clock.now() })
       // Quiet: the check, and a candidate's set-up step.
       const night = nextNight(clock.now(), EVAL_TIME_ZONE)
       await settle(
         workspace,
         clock,
         meter,
-        lastSaid + Math.max(QUIET_MS + 60_000, (scenario.within ?? 0) * 60_000),
+        clock.now() +
+          Math.max(QUIET_MS + 60_000, (scenario.within ?? 0) * 60_000),
       )
-      if (scenario.within !== undefined) {
-        madeBy.push(
-          (await familiar.monitors.list()).filter(({ id }) => !before.has(id))
-            .length,
-        )
-      }
       // The night: memory files the day.
       clock.advanceTo(Math.max(clock.now(), night))
       // Until the next noon, when the next day's messages come.
@@ -327,12 +318,23 @@ export async function runAutomatic(
       !expected.every((entity) => entities.includes(entity))
     ) {
       failures.push(`reads ${entities.join(', ')}, not ${expected.join(', ')}`)
-    } else if (lines.length !== 1) {
-      failures.push(`said so ${lines.length} times, not once`)
-    } else if (scenario.within !== undefined && !madeBy[0]) {
-      failures.push(`no monitor within ${scenario.within} minutes`)
-    } else if (scenario.within !== undefined && !setups.length) {
-      failures.push('made in the chat, not by a set-up step')
+    } else {
+      const { created } = monitors[0]!
+      const inChat = chats.some(
+        ({ start, end }) => start <= created && created <= end,
+      )
+      const expectedLines = inChat ? 0 : 1
+      if (lines.length !== expectedLines) {
+        failures.push(
+          `expected ${expectedLines} watching lines, got ${lines.length}`,
+        )
+      }
+      if (
+        scenario.within !== undefined &&
+        created > chats[0]!.end + scenario.within * 60_000
+      ) {
+        failures.push(`no monitor within ${scenario.within} minutes`)
+      }
     }
     const result = {
       id: scenario.id,
