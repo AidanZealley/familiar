@@ -527,9 +527,13 @@ export function createMonitors(
     }))
   }
 
-  const remove = async (familiar: FamiliarId, id: string) => {
+  const remove = async (
+    familiar: FamiliarId,
+    id: string,
+    missing: 'ignore' | 'error',
+  ) => {
     await evaluator.change(async (tx) =>
-      removeMonitor(await familiarDoc(tx, Monitors, familiar), id),
+      removeMonitor(await familiarDoc(tx, Monitors, familiar), id, missing),
     )
   }
 
@@ -585,7 +589,7 @@ export function createMonitors(
         ? monitorTools({
             create,
             list,
-            remove,
+            remove: (familiar, id) => remove(familiar, id, 'ignore'),
             seeLess: stepDown,
             context: async (familiar) => {
               const health = evaluator.health()
@@ -638,7 +642,7 @@ export function createMonitors(
         list: () => list(familiar),
         // A host creates only when a person asks, so a stop never refuses it.
         create: (monitor) => create(familiar, monitor, 'asked'),
-        remove: (id) => remove(familiar, id),
+        remove: (id) => remove(familiar, id, 'error'),
         seeLess: (id) => stepDown(familiar, id),
         setProactivity: (id, proactivity) =>
           evaluator.change(async (tx) =>

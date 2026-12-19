@@ -15,10 +15,9 @@ export const preview = (value: JsonValue | undefined, length: number) => {
 
 /** Whether a text mentions any word of `find`, case aside. */
 const mentions = (find: string) => {
-  const words = find
-    .toLowerCase()
-    .split(/\W+/)
-    .filter((word) => word.length > 2)
+  const terms = find.toLowerCase().match(/\w+/g) ?? []
+  const longer = terms.filter((word) => word.length > 2)
+  const words = longer.length ? longer : terms
   return (text: string) => {
     const lower = text.toLowerCase()
     return words.some((word) => lower.includes(word))
@@ -35,25 +34,19 @@ const AROUND = 2
 export const linesAbout = (text: string, find: string) => {
   const mentioned = mentions(find)
   const lines = text.split('\n')
-  const kept = new Set<number>()
-  lines.forEach((line, index) => {
-    if (mentioned(line)) {
-      for (let near = index - AROUND; near <= index + AROUND; near++) {
-        kept.add(near)
-      }
-    }
-  })
-  let last = -1
   const out: string[] = []
-  for (const index of [...kept]
-    .filter((i) => i >= 0 && i < lines.length)
-    .sort((a, b) => a - b)) {
-    if (last >= 0 && index > last + 1) {
+  let end = 0
+  lines.forEach((line, index) => {
+    if (!mentioned(line)) {
+      return
+    }
+    const start = Math.max(end, index - AROUND)
+    if (end && start > end) {
       out.push('…')
     }
-    out.push(lines[index]!)
-    last = index
-  }
+    end = index + AROUND + 1
+    out.push(...lines.slice(start, end))
+  })
   return out.join('\n')
 }
 
@@ -69,14 +62,20 @@ export function valueLines(
   only = false,
 ) {
   const mentioned = mentions(about)
-  const lines = values.map(
-    ({ subject, value }) =>
-      `${subject === undefined ? '' : `subject ${JSON.stringify(subject)}: `}${preview(value, values.length === 1 ? length : ONE_OF_MANY)}`,
-  )
-  const found = lines.filter(mentioned)
-  const wanted = only
-    ? found
-    : [...found, ...lines.filter((line) => !mentioned(line))]
+  const matches: string[] = []
+  const rest: string[] = []
+  const limit = values.length === 1 ? length : ONE_OF_MANY
+  for (const { subject, value } of values) {
+    const prefix =
+      subject === undefined ? '' : `subject ${JSON.stringify(subject)}: `
+    const line = prefix + preview(value, limit)
+    if (mentioned(line)) {
+      matches.push(line)
+    } else if (!only) {
+      rest.push(line)
+    }
+  }
+  const wanted = matches.concat(rest)
   const shown: string[] = []
   let left = length
   for (const line of wanted) {

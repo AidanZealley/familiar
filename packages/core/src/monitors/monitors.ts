@@ -348,7 +348,7 @@ function triggerProblems(
       code: 'conflict',
       path: 'trigger.for',
       message:
-        "changed holds only at the moment of a change, so it can't hold for a while: drop for.",
+        "changed holds only at the moment of a change, so it can't hold for a while: omit the duration.",
     })
   }
   if (resolved !== undefined) {
@@ -953,10 +953,18 @@ export function endMonitor(state: MonitorsState, id: string) {
 /**
  * A person stopped a monitor: removes it, leaving a record so nothing
  * brings it back unasked. Records are kept for good: a stop is never
- * forgotten. Throws a MonitorError if there's none.
+ * forgotten. A replayed stop can safely find it gone.
  */
-export function removeMonitor(state: MonitorsState, id: string) {
-  const monitor = existingMonitor(state, id)
+export function removeMonitor(
+  state: MonitorsState,
+  id: string,
+  missing: 'ignore' | 'error',
+) {
+  const monitor =
+    missing === 'ignore' ? monitorOf(state, id) : existingMonitor(state, id)
+  if (!monitor) {
+    return
+  }
   delete state.monitors[id]
   state.removed = [
     ...state.removed,
