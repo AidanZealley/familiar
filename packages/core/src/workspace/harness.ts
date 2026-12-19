@@ -17,10 +17,17 @@ export const DEFAULT_CONTEXT_BUDGET = 128_000
  * conversation: memory's filing (`file`, `tidy`) and an automatic
  * monitor's set-up step (`read`, `watch`). No chat is offered them.
  */
-export const OWN_CALLS: ReadonlySet<string> = new Set([
+const PRIVATE_EXTENSIONS: ReadonlySet<string> = new Set([
   FILING_EXTENSION,
   SETUP_EXTENSION,
 ])
+
+export function chatExtensions(registry: Registry) {
+  return registry
+    .snapshot()
+    .installed()
+    .filter(({ name }) => !PRIVATE_EXTENSIONS.has(name))
+}
 
 /** How long a model response may go silent before it fails and is retried. */
 const STREAM_TIMEOUT_MS = 180_000
@@ -97,10 +104,7 @@ export function harnessOptions(
       // extension, read each time so MCP servers added later reach chat,
       // except those for a Familiar's own calls.
       get extensions() {
-        return registry
-          .snapshot()
-          .installed()
-          .filter((extension) => !OWN_CALLS.has(extension.name))
+        return chatExtensions(registry)
       },
       compaction: base && { ...base, modelOverrides },
       // Without a limit, a stream that goes silent waits forever and blocks

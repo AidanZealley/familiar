@@ -516,6 +516,8 @@ test('a monitor needs a connection its Familiar uses, and goes with it', async (
   const { host, familiar, watch } = await withPrinter(printer)
   await watch(STATUS)
 
+  await familiar.setCapabilities({ plugins: [] })
+  expect(await familiar.monitors.list()).toHaveLength(1)
   await familiar.setCapabilities({ mcp: [] })
   expect(await familiar.monitors.list()).toEqual([])
   await expect(watch(STATUS)).rejects.toThrow(/isn't from a connection/)

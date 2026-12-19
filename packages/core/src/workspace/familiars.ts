@@ -203,8 +203,8 @@ export function change<
 }
 
 /**
- * Creates a Familiar: its chat, whose ID is its own, and memory's
- * conversation. Opening the Familiar sets its chat up; each of memory's calls, memory's.
+ * The chat's ID identifies the Familiar. Memory upkeep and automatic
+ * monitor setup each get a private conversation.
  */
 export async function createFamiliar(tx: Tx, identity: FamiliarIdentity) {
   const ownerless = { ownership: { kind: 'ownerless' } } as const
@@ -219,7 +219,7 @@ export async function createFamiliar(tx: Tx, identity: FamiliarIdentity) {
   return chat.id as FamiliarId
 }
 
-/** Gives each Familiar made before `watching` existed its conversation. */
+/** Adds missing watch conversations and returns the affected Familiar IDs. */
 export async function ensureConversations(tx: Tx) {
   const added: FamiliarId[] = []
   for (const [id, record] of Object.entries(
@@ -232,6 +232,5 @@ export async function ensureConversations(tx: Tx) {
       added.push(Number(id) as FamiliarId)
     }
   }
-  /** The Familiars that had none: older ones, given it now. */
   return added
 }

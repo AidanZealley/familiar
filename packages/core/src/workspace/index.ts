@@ -43,6 +43,7 @@ import {
   type ModelOption,
 } from '../conversation/models.ts'
 import {
+  chatExtensions,
   compactionOf,
   DEFAULT_CONTEXT_BUDGET,
   harnessOptions,
@@ -103,7 +104,6 @@ import {
   type CapabilitiesChange,
   type FamiliarCapabilities,
 } from './capabilities.ts'
-import { OWN_CALLS } from './harness.ts'
 import {
   ChosenDefaults,
   replaceModels,
@@ -533,14 +533,11 @@ export async function openWorkspace(
       context,
     )
 
-    const images = createImages(
-      harness,
-      options.images,
-      options.now ?? Date.now,
-    )
+    const now = options.now ?? Date.now
+    const images = createImages(harness, options.images, now)
     const decide = createDecide(harness, options.models, decisions, context)
     const memory = createMemory(harness, {
-      now: options.now ?? Date.now,
+      now,
       memoryModelOf: settings.memoryOf,
       timeZone: options.timeZone,
       decide,
@@ -552,7 +549,7 @@ export async function openWorkspace(
       allowTools: options.allowRoomTools,
       files: options.files,
       timeZone: options.timeZone,
-      now: options.now ?? Date.now,
+      now,
     })
     const schedules = createSchedules({
       notify: options.notify,
@@ -564,27 +561,27 @@ export async function openWorkspace(
     const questions = createQuestions(harness, {
       registry: () => registry.snapshot(),
       notify: options.notify,
-      now: options.now,
+      now,
     })
 
-    // Runs read MCP and capabilities, which exist further down, only when
-    // a person runs a tool.
+    // MCP connections are available once the workspace starts handling requests.
+    const capabilities = async (familiar: FamiliarId) =>
+      capabilitiesOf(
+        await harness.snapshot(AgentDoc, familiar, context),
+        available(),
+      )
     const toolRuns = createToolRuns(harness, {
       registry: () => registry.snapshot(),
-      capabilities: async (familiar) =>
-        capabilitiesOf(
-          await harness.snapshot(AgentDoc, familiar, context),
-          available(),
-        ),
+      capabilities,
       invoke: (input) => mcp.call(input),
       record: rooms.postToolRun,
-      now: options.now ?? Date.now,
+      now,
     })
     // Nothing runs yet, so any run still under way was cut off by a stop.
     await toolRuns.recover()
     const usage = createUsage(harness, {
       timeZone: options.timeZone,
-      now: options.now ?? Date.now,
+      now,
     })
     const proactive = createProactive({
       harness,
@@ -592,7 +589,7 @@ export async function openWorkspace(
       usage,
       cap: maxProactiveCalls,
       timeZone: options.timeZone,
-      now: options.now ?? Date.now,
+      now,
       context,
     })
     /** The MCP connections `familiar` uses, as of `tx`. */
@@ -624,10 +621,7 @@ export async function openWorkspace(
           mcp.resources.subscribe(resource, listener),
         read: (resource) => mcp.resources.read(resource),
         offered: async (familiar) => {
-          const { mcp: used } = capabilitiesOf(
-            await harness.snapshot(AgentDoc, familiar, context),
-            available(),
-          )
+          const { mcp: used } = await capabilities(familiar)
           const offered = await Promise.all(
             used.map(async (connection) =>
               (await mcp.resources.list(connection).catch(() => [])).map(
@@ -638,7 +632,7 @@ export async function openWorkspace(
           return offered.flat()
         },
       },
-      now: options.now ?? Date.now,
+      now,
       ...(options.setTimer && { setTimer: options.setTimer }),
       report: (error) =>
         options.onReport?.({
@@ -739,11 +733,7 @@ export async function openWorkspace(
     const available = (): Available => ({
       plugins: (options.plugins ?? []).map((plugin) => plugin.name),
       mcp: mcp.names(),
-      installed: registry
-        .snapshot()
-        .installed()
-        .map((extension) => extension.name)
-        .filter((name) => !OWN_CALLS.has(name)),
+      installed: chatExtensions(registry).map(({ name }) => name),
     })
     // The host's default tools, on the first open only.
     if ((await harness.snapshot(DefaultCapabilities, context)) === undefined) {
@@ -790,25 +780,19 @@ export async function openWorkspace(
         memory: await memory.open(id),
         schedules: await schedules.open(harness, id),
         monitors: await monitors.open(id),
-        capabilities: async () =>
-          capabilitiesOf(
-            await harness.snapshot(AgentDoc, id, context),
-            available(),
-          ),
+        capabilities: () => capabilities(id),
         setCapabilities: async (change) => {
-          // A connection it no longer uses takes its monitors on it along.
-          await monitors.change(async (tx) => {
-            const mcpOf = async () =>
-              capabilitiesOf(await tx.doc(AgentDoc, id), available()).mcp
-            const before = await mcpOf()
-            await setCapabilities(tx, id, available(), change)
-            const after = new Set(await mcpOf())
-            for (const connection of before.filter(
-              (name) => !after.has(name),
-            )) {
-              await monitors.removeReaders(tx, { connection }, [id])
-            }
-          })
+          const apply = (tx: Tx) => setCapabilities(tx, id, available(), change)
+          if (change.mcp === undefined) {
+            await harness.commit(apply, context)
+          } else {
+            // Revoke access and remove dependent monitors in the same commit.
+            await monitors.change(async (tx) => {
+              for (const connection of await apply(tx)) {
+                await monitors.removeReaders(tx, { connection }, [id])
+              }
+            })
+          }
           pluginUsersChanged()
         },
       }
@@ -876,8 +860,7 @@ export async function openWorkspace(
       usersOf: async (plugin) => {
         const users: FamiliarId[] = []
         for (const { id } of await list()) {
-          const agent = await harness.snapshot(AgentDoc, id, context)
-          if (capabilitiesOf(agent, available()).plugins.includes(plugin)) {
+          if ((await capabilities(id)).plugins.includes(plugin)) {
             users.push(id)
           }
         }
