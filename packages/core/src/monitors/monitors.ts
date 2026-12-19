@@ -21,7 +21,6 @@ import {
   normalised,
   pick,
   signalsIn,
-  usesChanged,
   type Condition,
 } from './conditions.ts'
 import {
@@ -311,7 +310,7 @@ function triggerProblems(
     if (match !== undefined) {
       const wrong = conditionProblems(match, known, 'trigger.match')
       problems.push(...wrong)
-      if (!wrong.length && usesChanged(match)) {
+      if (!wrong.length && signalsIn(match, 'changed').length) {
         problems.push({
           code: 'conflict',
           path: 'trigger.match',
@@ -344,7 +343,7 @@ function triggerProblems(
       path: 'trigger.for',
       message: 'A whole number of ms, at most a week.',
     })
-  } else if (lasting && !problems.length && usesChanged(when)) {
+  } else if (lasting && !problems.length && signalsIn(when, 'changed').length) {
     problems.push({
       code: 'conflict',
       path: 'trigger.for',

@@ -71,7 +71,7 @@ export const SILENT_AFTER_MS = 5 * 60_000
  * How long a monitor below follow-up must hear nothing before it's told
  * of: long enough that a device that's simply off overnight isn't news.
  */
-export const LONG_SILENCE_MS = 24 * 60 * 60_000
+const LONG_SILENCE_MS = 24 * 60 * 60_000
 
 /**
  * How long after an event's message the same one again only adds to its
@@ -91,7 +91,7 @@ const isEvent = (monitor: Monitor): monitor is EventMonitor =>
   monitor.trigger.kind === 'event'
 
 /** A monitor's silence: when it began, and whether it was told of. */
-export type Silence = { since: number; told?: true }
+type Silence = { since: number; told?: true }
 
 /** How long `monitor`'s silence must last before its no-data notice. */
 const silenceWindow = (monitor: StateMonitor) =>
@@ -139,7 +139,7 @@ const occurrenceOf = (
  * condition that reads an unknown value decides nothing, so the monitor
  * stays where it is. `changed` holds the names whose change this is.
  */
-export function step(
+function step(
   monitor: StateMonitor,
   state: MonitorState | undefined,
   valueOf: (name: string) => JsonValue | undefined,
@@ -296,7 +296,6 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
    */
   const subscriptions = new Map<string, () => void>()
   let cancelTimer: (() => void) | undefined
-  let loaded = false
   let stopped = false
   let tail = Promise.resolve()
 
@@ -331,6 +330,37 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   /** A signal's value in `held`: undefined while unknown. */
   const valueIn = (held: ReadonlyMap<string, JsonValue>, ref: SignalRef) =>
     pick(held.get(sourceKey(ref)), ref.path)
+
+  const advance = (
+    monitor: StateMonitor,
+    next: ReadonlyMap<string, JsonValue>,
+    time: number,
+  ) => {
+    const { signals, trigger, id } = monitor
+    const read = (name: string) => valueIn(next, signals[name]!)
+    const names = signalsIn(trigger.when, 'changed')
+    if (trigger.resolved) {
+      names.push(...signalsIn(trigger.resolved, 'changed'))
+    }
+    const changed = new Set(
+      names.filter((name) => {
+        const before = valueIn(values, signals[name]!)
+        const after = read(name)
+        return (
+          before !== undefined &&
+          after !== undefined &&
+          canonical(before) !== canonical(after)
+        )
+      }),
+    )
+    const first = step(monitor, states[id], read, changed, time)
+    if (!changed.size) {
+      return first
+    }
+    // A change lasts one instant. Settle the state before the next update.
+    const settled = step(monitor, first.state, read, new Set(), time)
+    return { state: settled.state, fired: first.fired ?? settled.fired }
+  }
 
   /**
    * `monitor`'s silence in `held`: undefined while every resource its
@@ -432,29 +462,9 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
       closed.push(...outcome.over)
     }
     for (const monitor of lasting.filter(isState)) {
-      const read = (name: string) => valueIn(nextValues, monitor.signals[name]!)
-      // A change is from one known value to another.
-      const changed = new Set(
-        Object.entries(monitor.signals)
-          .filter(([, ref]) => {
-            const before = valueIn(values, ref)
-            const after = valueIn(nextValues, ref)
-            return (
-              before !== undefined &&
-              after !== undefined &&
-              canonical(before) !== canonical(after)
-            )
-          })
-          .map(([name]) => name),
-      )
-      let state: MonitorState | undefined = states[monitor.id]
-      // Then once with nothing changing, so `changed` is only a moment.
-      for (const moment of [changed, new Set<string>()]) {
-        const stepped = step(monitor, state, read, moment, time)
-        state = stepped.state
-        if (stepped.fired) {
-          fired.push([monitor, stepped.fired])
-        }
+      const { state, fired: occurrence } = advance(monitor, nextValues, time)
+      if (occurrence) {
+        fired.push([monitor, occurrence])
       }
       if (state) {
         next[monitor.id] = state
@@ -521,7 +531,9 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     states = next
     silences = nextSilences
     armTimer(time)
-    reconcileSubscriptions()
+    if (ending.length) {
+      reconcileSubscriptions()
+    }
   }
 
   /**
@@ -627,11 +639,7 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     }
   }
 
-  /**
-   * Reads monitors and webhooks from storage, as they are now, then
-   * evaluates. On open it also reads the stored states and webhooks' values.
-   */
-  const reconcile = async () => {
+  const loadConfiguration = async () => {
     const registry = await harness.snapshot(Familiars, context)
     const all: Monitor[] = []
     for (const id of Object.keys(registry?.familiars ?? {})) {
@@ -645,6 +653,10 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     }
     monitors = all
     webhooks = (await harness.snapshot(Webhooks, context)) ?? { webhooks: {} }
+  }
+
+  const reconcile = async () => {
+    await loadConfiguration()
     const changes = new Map<string, JsonValue | undefined>()
     for (const key of values.keys()) {
       const [kind, id] = key.split(' ')
@@ -652,27 +664,31 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
         changes.set(key, undefined)
       }
     }
-    if (!loaded) {
-      const stored = await harness.snapshot(MonitorStates, context)
-      states = { ...stored?.states }
-      silences = { ...stored?.silences }
-      for (const webhook of Object.keys(webhooks.webhooks)) {
-        const latest = await harness.snapshot(WebhookValues, webhook, context)
-        for (const { subject, value } of latest?.values ?? []) {
-          changes.set(
-            sourceKey({ webhook, ...(subject !== undefined && { subject }) }),
-            value,
-          )
-        }
+    await evaluateAll(changes)
+    reconcileSubscriptions()
+  }
+
+  const start = async () => {
+    await loadConfiguration()
+    const changes = new Map<string, JsonValue>()
+    const stored = await harness.snapshot(MonitorStates, context)
+    states = { ...stored?.states }
+    silences = { ...stored?.silences }
+    for (const webhook of Object.keys(webhooks.webhooks)) {
+      const latest = await harness.snapshot(WebhookValues, webhook, context)
+      for (const { subject, value } of latest?.values ?? []) {
+        changes.set(
+          sourceKey({ webhook, ...(subject !== undefined && { subject }) }),
+          value,
+        )
       }
-      loaded = true
     }
     await evaluateAll(changes)
+    reconcileSubscriptions()
   }
 
   return {
-    /** Reads what's stored and evaluates: on open. */
-    start: () => send(reconcile),
+    start: () => send(start),
     /**
      * Commits a change to what's watched (monitors, webhooks, a Familiar's
      * removal) and reconciles, in one turn of the mailbox, so nothing is
@@ -724,12 +740,11 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
           return 'unknown'
         }
         const key = sourceKey({ webhook: id, ...about })
-        const full = () =>
-          [...values.keys()].filter((known) =>
-            known.startsWith(`webhook ${id}`),
-          ).length >= WEBHOOK_LIMITS.subjects
-        if (!values.has(key) && full()) {
-          return 'full'
+        if (!values.has(key)) {
+          const stored = await harness.snapshot(WebhookValues, id, context)
+          if (stored && stored.values.length >= WEBHOOK_LIMITS.subjects) {
+            return 'full'
+          }
         }
         await evaluateAll(
           new Map([[key, value]]),
@@ -776,5 +791,3 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     },
   }
 }
-
-export type Evaluator = ReturnType<typeof createEvaluator>

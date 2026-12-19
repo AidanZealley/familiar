@@ -24,18 +24,18 @@ export type Condition =
 /** How large a condition may be, counting every node. */
 export const CONDITION_NODES = 32
 
-/** The signal names `condition` reads. */
-export function signalsIn(condition: Condition): string[] {
-  if ('all' in condition) {
-    return condition.all.flatMap(signalsIn)
-  }
-  if ('any' in condition) {
-    return condition.any.flatMap(signalsIn)
+/** Names read by a condition, optionally limited to tests of a change. */
+export function signalsIn(condition: Condition, only?: 'changed'): string[] {
+  if ('all' in condition || 'any' in condition) {
+    const parts = 'all' in condition ? condition.all : condition.any
+    return parts.flatMap((part) => signalsIn(part, only))
   }
   if ('not' in condition) {
-    return signalsIn(condition.not)
+    return signalsIn(condition.not, only)
   }
-  return [condition.signal]
+  return only === 'changed' && !('changed' in condition)
+    ? []
+    : [condition.signal]
 }
 
 /**
@@ -66,16 +66,6 @@ export function normalised(
   }
   return { ...condition, signal: nameOf(condition.signal) }
 }
-
-/** Whether `condition` uses `changed` anywhere. */
-export const usesChanged = (condition: Condition): boolean =>
-  'all' in condition
-    ? condition.all.some(usesChanged)
-    : 'any' in condition
-      ? condition.any.some(usesChanged)
-      : 'not' in condition
-        ? usesChanged(condition.not)
-        : 'changed' in condition
 
 export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)

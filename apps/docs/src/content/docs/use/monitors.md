@@ -64,7 +64,7 @@ If a monitor gets no value from a resource, such as when its connection is lost,
 - a follow-up monitor after 5 minutes of silence, with a notification
 - any other monitor after 24 hours, in the room only
 
-Each silence is told of once. Webhooks have no such card, as hearing nothing from one is normal. Ask the Familiar what it's watching to see each monitor's current values and whether a resource is failing or still waiting for its first value.
+If the monitor requires a condition to hold for longer than that, Familiar waits that long before reporting missing data. Each silence is told of once. Webhooks have no such card, as hearing nothing from one is normal. Ask the Familiar what it's watching to see each monitor's current values and whether a resource is failing or still waiting for its first value.
 
 ## Proactive calls and usage
 

@@ -100,7 +100,7 @@ export {
   type Tag,
   type Trigger,
 } from './monitors.ts'
-export { REPEAT_WITHIN_MS, SILENT_AFTER_MS } from './evaluator.ts'
+export { REPEAT_WITHIN_MS } from './evaluator.ts'
 export {
   createProactive,
   MAX_PROACTIVE_CALLS,

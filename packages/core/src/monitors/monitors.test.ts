@@ -10,7 +10,7 @@ import { fauxAssistantMessage, fauxToolCall } from '../models/faux.ts'
 import { keepNothing, scriptedModels } from '../models/scripted.ts'
 import { fakeClock, homeWebhook, testHost } from '../testing.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
-import { SILENT_AFTER_MS, step } from './evaluator.ts'
+import { SILENT_AFTER_MS } from './evaluator.ts'
 import { MonitorError, monitorProblems } from './monitors.ts'
 import type { NewMonitor } from './index.ts'
 import type { NoticeData, RepeatsData } from '../rooms/log.ts'
@@ -428,43 +428,52 @@ test('one Familiar watches a firing condition for a person, checked in the commi
   await loser.monitors.create(tankFull(webhook.id, loserRoom))
 })
 
-test('a firing monitor holds while when is unknown, even if resolved holds', () => {
-  const monitor = {
+test('resolution waits for a known false trigger even when the recovery condition holds', async () => {
+  const host = await testHost()
+  const familiar = host.familiar()
+  const webhook = await homeWebhook(host, familiar.id)
+  await familiar.monitors.create({
+    ...tankFull(webhook.id, host.dm().id),
     signals: {
-      tank: { webhook: 's', path: 'tank' },
-      fan: { webhook: 's', path: 'fan' },
+      level: { webhook: webhook.id, path: 'level' },
+      fan: { webhook: webhook.id, path: 'fan' },
     },
-    trigger: {
-      kind: 'state',
-      when: { signal: 'tank', is: 'full' },
-      resolved: { signal: 'fan', is: 'off' },
-    },
-  } as unknown as Parameters<typeof step>[0]
-  const state = {
-    status: 'firing' as const,
-    occurrence: { id: 'o1', firedAt: 0, values: {} },
-  }
-  const values: Record<string, string> = { fan: 'off' }
-  expect(step(monitor, state, (name) => values[name], new Set(), 1)).toEqual({
-    state,
-  })
-})
-
-test("a firing monitor doesn't resolve while when still holds", () => {
-  const monitor = {
-    signals: { level: { webhook: 's', path: 'level' } },
     trigger: {
       kind: 'state',
       when: { signal: 'level', above: 1 },
-      resolved: { signal: 'level', below: 5 },
+      resolved: { signal: 'fan', is: 'off' },
     },
-  } as unknown as Parameters<typeof step>[0]
-  const valueOf = () => 3
-  const first = step(monitor, undefined, valueOf, new Set(['level']), 1)
-  expect(first.fired).toBeDefined()
-  expect(step(monitor, first.state, valueOf, new Set(), 2)).toEqual({
-    state: first.state,
   })
+  const state = async () => (await familiar.monitors.list())[0]?.state
+  await webhook.send({ level: 3, fan: 'on' })
+  const first = await state()
+  expect(first?.status).toBe('firing')
+  await webhook.send({ level: 3, fan: 'off' })
+  expect(await state()).toEqual(first)
+  await webhook.send({ fan: 'off' })
+  expect(await state()).toEqual(first)
+  await webhook.send({ level: 0, fan: 'off' })
+  expect(await state()).toBeUndefined()
+})
+
+test('changed fires on successive changes to a known value, once per change', async () => {
+  const host = await testHost()
+  const familiar = host.familiar()
+  const webhook = await homeWebhook(host, familiar.id)
+  await familiar.monitors.create({
+    ...tankFull(webhook.id, host.dm().id),
+    trigger: { kind: 'state', when: { signal: 'tank', changed: true } },
+  })
+  await webhook.send({ tank: 'empty' })
+  await webhook.send({ tank: 'full' })
+  await webhook.send({ tank: 'empty' })
+  await webhook.send({ tank: 'empty', fan: 'on' })
+  await webhook.send({ tank: 'empty', fan: 'on' })
+  const notices = async () =>
+    (await host.dm().history({ order: 'ascending' }, 100)).items
+      .filter(({ kind }) => kind === 'familiar.notice')
+      .map(({ data }) => (data as NoticeData).values.tank)
+  await expect.poll(notices).toEqual(['full', 'empty'])
 })
 
 test("an outside ID never reaches the prototype: __proto__ isn't a monitor", async () => {
