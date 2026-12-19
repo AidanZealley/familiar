@@ -566,7 +566,7 @@ export type Uses = (
 /**
  * How a monitor came to be made:
  * - `step`: by a set-up step, never asked for. It may not watch what this
- *   Familiar already watches for its people, and may have no actions.
+ *   Familiar already watches for its people.
  * - `chat`: by the Familiar in chat, not asked for just now; a stop of the
  *   same thing refuses it.
  * - `asked`: a person asked for it just now (in chat or through a host),
@@ -824,20 +824,9 @@ export async function addMonitor(
 ): Promise<AddedMonitor> {
   const { by, id = crypto.randomUUID(), found } = checks
   const { trigger } = monitor
-  const automatic = by === 'step'
   if (typeof monitor.ends === 'number' && monitor.ends <= now) {
     throw new MonitorError([
       { code: 'shape', path: 'ends', message: 'An end in the future.' },
-    ])
-  }
-  if (automatic && monitor.actions?.length) {
-    throw new MonitorError([
-      {
-        code: 'access',
-        path: 'actions',
-        message:
-          'A monitor nobody asked for has no buttons: leave actions out.',
-      },
     ])
   }
   // One problem per field: the first found says it.

@@ -37,11 +37,11 @@ It never makes one for:
 - a question about how something is now
 - something it already watches, or that you stopped
 
-If its condition is already true when it's made, it waits for the next time instead of telling you what you just said. A suggested monitor has no action buttons.
+If its condition is already true when it's made, it waits for the next time instead of telling you what you just said.
 
 ## Notices
 
-A notice card shows the monitor's title, what happened and the values that set it off. Some notices from monitors you asked for include action buttons, such as **Empty it**.
+A notice card shows the monitor's title, what happened and the values that set it off. Both requested and suggested monitors can include up to two action buttons, such as **Empty tank**. The action runs only when you press the button and confirm if prompted.
 
 Each monitor has a proactivity level:
 
@@ -70,6 +70,6 @@ If the monitor requires a condition to hold for longer than that, Familiar waits
 
 A monitor normally sends the notice written at setup. If the Familiar chose extra signals for context, such as whether you're home, its memory model can reword the notice using their values when it fires. It has no chat history or tools for this step. If the model is unavailable or the call fails, you get the original notice.
 
-The default monthly allowance per workspace is 300 automatic setup steps and notice rewrites combined. After that, notices go out as written and automatic setup pauses. The earlier check for potential suggestions can still run and appears under **Decision** in Usage.
+The default monthly allowance per workspace is 300 automatic setup steps and notice rewrites combined. After that, notices go out as written and automatic setup and suggestion checks pause until next month. Suggestion checks appear under **Decision** in Usage and don’t use the allowance.
 
 Proactive calls show as **Proactive** on the **Usage** page.

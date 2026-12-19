@@ -2,7 +2,7 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
 } from '@earendil-works/pi-ai/providers/faux'
-import { Suggestions } from '../monitors/setup.ts'
+import { Suggestions } from '../monitors/suggest.ts'
 import type { AssistantMessage, ToolResultMessage } from '@earendil-works/pi-ai'
 import type { EntryRecord, Storage } from '@earendil-works/pi-durable'
 import type { ImageProcessor } from '@earendil-works/pi-durable/tools'

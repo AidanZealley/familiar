@@ -68,6 +68,7 @@ function home() {
 const watchTank = (webhook: string) => ({
   title: 'Dehumidifier tank',
   text: 'The tank is full.',
+  actions: [{ label: 'Empty tank', tool: 'mcp__home__drain', args: {} }],
   signals: { tank: { webhook, path: 'full' } },
   trigger: { kind: 'state', when: { signal: 'tank', is: true } },
   proactivity: 'notify',
@@ -101,6 +102,7 @@ test('once the chat goes quiet, a candidate becomes a monitor, said in one line,
     now: clock.now,
     setTimer: clock.setTimer,
     mcpStdio: transport,
+    maxProactiveCalls: 4,
     models: scriptedModels((request) => {
       const input = said(request.context)
       if (input.includes('You look out for')) {
@@ -118,11 +120,11 @@ test('once the chat goes quiet, a candidate becomes a monitor, said in one line,
             { stopReason: 'toolUse' },
           )
         }
-        // Tries the drain it wasn't given, then watches the tank twice in
+        // Tries to drain through read, then watches the tank twice in
         // one answer: Pi runs the whole round.
         return fauxAssistantMessage(
           [
-            fauxToolCall('mcp__home__drain', {}),
+            fauxToolCall('read', { tool: 'mcp__home__drain' }),
             fauxToolCall('watch', watchTank(tankWebhook)),
             ...(plan === 'both'
               ? [fauxToolCall('watch', watchLevel(tankWebhook))]
@@ -162,14 +164,17 @@ test('once the chat goes quiet, a candidate becomes a monitor, said in one line,
     await vi.waitFor(() => expect(host.workspace().wake().active).toBe(false))
   }
   const dm = async () =>
-    (await host.dm().history({ order: 'ascending' }, 100)).items.map(
-      ({ kind, data }) =>
+    (await host.dm().history({ order: 'ascending' }, 100)).items
+      .filter(
+        ({ kind }) => kind !== 'familiar.message' && kind !== 'familiar.reply',
+      )
+      .map(({ kind, data }) =>
         kind === 'familiar.notice'
           ? (data as NoticeData).text
           : kind === 'familiar.watching'
             ? `watching ${(data as WatchingData).about}`
             : kind,
-    )
+      )
   const requests = async (kind: string) =>
     (await host.workspace().usage.requests()).requests.filter(
       (request) => request.kind === kind,
@@ -210,27 +215,17 @@ test('once the chat goes quiet, a candidate becomes a monitor, said in one line,
   expect(candidates[0]).not.toContain('Open the vent')
   expect(candidates[0]).toContain('Can read: webhooks Home.')
 
-  // Only one line shows. The step was never offered the drain,
-  // and calling it anyway ran nothing.
+  // Setup can offer a drain button but cannot run the drain itself.
   const [monitor] = await host.familiar().monitors.list()
-  expect(monitor).toMatchObject({ notice: { title: 'Dehumidifier tank' } })
+  expect(monitor).toMatchObject({
+    notice: { title: 'Dehumidifier tank' },
+    actions: [{ ...watchTank(tankWebhook).actions[0], destructive: true }],
+  })
   expect(setupTools[0]).toEqual(['read', 'watch'])
   expect(calls).toContain('fan')
   expect(calls).toContain('vent')
   expect(calls).not.toContain('drain')
-  expect(await dm()).toEqual([
-    'familiar.message',
-    'familiar.reply',
-    'familiar.message',
-    'familiar.reply',
-    'familiar.message',
-    'familiar.reply',
-    'familiar.message',
-    'familiar.reply',
-    'familiar.message',
-    'familiar.reply',
-    'watching the dehumidifier tank',
-  ])
+  expect(await dm()).toEqual(['watching the dehumidifier tank'])
   // The step is one proactive call, apart from the chat's, however many
   // requests it took: the cap counts calls.
   const step = await requests('proactive')
@@ -263,9 +258,9 @@ test('once the chat goes quiet, a candidate becomes a monitor, said in one line,
     'firing',
   )
 
-  // Stopped: worded differently, the step runs, but its write is refused.
+  // A similar title can reach setup. The same stopped condition still can't be created.
   await host.familiar().monitors.remove(monitor!.id)
-  about = 'the spare room tank'
+  about = 'the dehumidifier tank overnight'
   plan = 'tank'
   await host.say('The tank was full again.')
   await idle()
@@ -300,4 +295,12 @@ test('once the chat goes quiet, a candidate becomes a monitor, said in one line,
   await idle()
   expect(candidates).toHaveLength(4)
   expect(candidates[3]).not.toContain('Looked for before')
+
+  // Four setup attempts spent the allowance. Even the suggestion call now pauses.
+  expect(setupTools).toHaveLength(4)
+  await host.say('The tank was full again this morning.')
+  await idle()
+  clock.advanceTo(timeAt('2026-03-06 11:00'))
+  await idle()
+  expect(candidates).toHaveLength(4)
 })

@@ -231,7 +231,7 @@ export function createMonitors(
     /** The models automatic monitors' suggestion calls run on. */
     models: SetupOptions['models']
     /** Admits one proactive call under the month's cap (see `createProactive`). */
-    admit: () => Promise<boolean>
+    allowance: SetupOptions['allowance']
     timeZone: string
     now: () => number
     setTimer?: SetTimer
@@ -559,7 +559,7 @@ export function createMonitors(
     models: options.models,
     tools,
     memoryOf: options.memoryOf,
-    admit: options.admit,
+    allowance: options.allowance,
     webhooks: readableWebhooks,
     resources: options.resources.offered,
     // Never asked for: checked against what it watches and was stopped.

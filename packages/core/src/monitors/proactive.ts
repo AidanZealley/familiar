@@ -93,20 +93,15 @@ export function createProactive(options: ProactiveOptions) {
   /** Admissions so far, each after the one before it. */
   let admitting = Promise.resolve()
   /**
-   * This month's proactive calls. Written only by `admit`, the one writer
+   * This month's proactive calls. Written only by `allowance`, the one writer
    * of the `proactive` usage kind, so the ledger is read only when the
    * month changes, as after a restart; from then on it counts here.
    */
   let month: { start: number; used: number } | undefined
 
-  /**
-   * Whether a call may be made: true while this month's calls are under
-   * the cap, counting it. Asked only once a call has its model, just
-   * before it's made, so "no model" never uses the cap; one admitted
-   * counts whether or not it succeeds or is recorded. Serial; admitted
-   * calls run at once.
-   */
-  const admit = () => {
+  // A suggestion checks without reserving a slot. Setup and notice rewrites
+  // spend one before starting, even if the request later fails.
+  const allowance = (mode: 'check' | 'spend') => {
     const admitted = admitting.then(async () => {
       const start = monthStart(now(), timeZone)
       if (month?.start !== start) {
@@ -115,7 +110,9 @@ export function createProactive(options: ProactiveOptions) {
       if (month.used >= cap) {
         return false
       }
-      month.used++
+      if (mode === 'spend') {
+        month.used++
+      }
       return true
     })
     admitting = admitted.then(
@@ -129,7 +126,7 @@ export function createProactive(options: ProactiveOptions) {
   const judge = async (input: NoticeInput) => {
     const { model, thinkingLevel } = input.memory
     const found = models.getModel(model.provider, model.modelId)
-    if (!found || !(await admit())) {
+    if (!found || !(await allowance('spend'))) {
       return undefined
     }
     const message = await models.completeSimple(found, judgementPrompt(input), {
@@ -163,5 +160,5 @@ export function createProactive(options: ProactiveOptions) {
     return text ? text.slice(0, MONITOR_LIMITS.text) : undefined
   }
 
-  return { admit, judge }
+  return { allowance, judge }
 }

@@ -608,7 +608,7 @@ export async function openWorkspace(
       judge: proactive.judge,
       memoryOf: settings.memoryOf,
       models: options.models,
-      admit: proactive.admit,
+      allowance: proactive.allowance,
       timeZone: options.timeZone,
       images,
       post: rooms.postMonitor,

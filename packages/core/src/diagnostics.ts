@@ -55,8 +55,7 @@ export {
   candidateOf,
   messageLine,
   QUIET_MS,
-  SETUP_EXTENSION,
-  SUGGEST_TASK,
   suggestionContext,
   watchingText,
-} from './monitors/setup.ts'
+} from './monitors/suggest.ts'
+export { SETUP_EXTENSION, SUGGEST_TASK } from './monitors/setup.ts'
