@@ -218,19 +218,3 @@ export async function createFamiliar(tx: Tx, identity: FamiliarIdentity) {
   }
   return chat.id as FamiliarId
 }
-
-/** Adds missing watch conversations and returns the affected Familiar IDs. */
-export async function ensureConversations(tx: Tx) {
-  const added: FamiliarId[] = []
-  for (const [id, record] of Object.entries(
-    (await tx.doc(Familiars)).familiars,
-  )) {
-    if (record.watching === undefined) {
-      record.watching = (
-        await tx.createConversation({ ownership: { kind: 'ownerless' } })
-      ).id
-      added.push(Number(id) as FamiliarId)
-    }
-  }
-  return added
-}
