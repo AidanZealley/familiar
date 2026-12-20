@@ -23,6 +23,10 @@ export type WorkspaceOperation =
   | 'mcp.reconnect'
   | 'mcp.setMode'
   | 'mcp.setListenForUpdates'
+  | 'webhooks.list'
+  | 'webhooks.values'
+  | 'webhooks.add'
+  | 'webhooks.remove'
   | 'familiars.list'
   | 'familiars.create'
   | 'defaults.get'
@@ -49,6 +53,11 @@ export type FamiliarOperation =
   | 'schedules.cancel'
   | 'schedules.pause'
   | 'schedules.resume'
+  | 'webhooks.use'
+  | 'monitors.list'
+  | 'monitors.remove'
+  | 'monitors.seeLess'
+  | 'monitors.setProactivity'
   | 'model.options'
   | 'model.set'
   | 'model.setThinkingLevel'
@@ -58,6 +67,7 @@ export type FamiliarOperation =
   | 'events.model'
   | 'events.memory'
   | 'events.schedules'
+  | 'events.monitors'
 
 /**
  * A plugin's routes, all named by the plugin, as `plugins.<name>`, and

@@ -8,6 +8,7 @@ import {
   type ModelRef,
   type SessionEnd,
   type Storage,
+  type Tx,
   type Wake,
   type WatchHandle,
 } from '@earendil-works/pi-durable'
@@ -42,12 +43,18 @@ import {
   type ModelOption,
 } from '../conversation/models.ts'
 import {
+  chatExtensions,
   compactionOf,
   DEFAULT_CONTEXT_BUDGET,
   harnessOptions,
 } from './harness.ts'
 import { createUsage, type UsageApi } from '../usage/index.ts'
 import { createMcp } from '../mcp/manager.ts'
+import {
+  allowsUpdates,
+  ConfirmMonitorRemoval,
+  McpServers,
+} from '../mcp/servers.ts'
 import type { McpApi, McpStdioFactory } from '../mcp/servers.ts'
 import { createMemory, type MemoryApi } from '../memory/index.ts'
 import type { Notify } from '../notify.ts'
@@ -81,6 +88,7 @@ import {
   change,
   checkIdentity,
   createFamiliar,
+  ensureConversations,
   Familiars,
   familiarRecord,
   type FamiliarId,
@@ -100,7 +108,6 @@ import {
   type CapabilitiesChange,
   type FamiliarCapabilities,
 } from './capabilities.ts'
-import { MEMORY_WRITERS } from './harness.ts'
 import {
   ChosenDefaults,
   replaceModels,
@@ -117,6 +124,14 @@ import {
   type DecisionOption,
 } from './decisions.ts'
 import { createToolRuns, type ToolRunsApi } from '../tool-runs/index.ts'
+import {
+  createMonitors,
+  createProactive,
+  MAX_PROACTIVE_CALLS,
+  type MonitorsApi,
+  type WorkspaceMonitorsApi,
+} from '../monitors/index.ts'
+import { checkFromNow } from '../monitors/setup.ts'
 
 export type { FamiliarId, FamiliarIdentity } from './familiars.ts'
 export type {
@@ -249,9 +264,11 @@ export type WorkspaceOptions = {
   contextBudget?: number
   /**
    * Delivers a notification: each scheduled run's reply, or its prompt if
-   * it went unanswered, and whatever plugins send. A run that stayed quiet
-   * notifies no one. Without it, schedules still run in the chat. Scheduled runs pass a `NotificationContext` with the
-   * schedule's ID and stored creator; the host chooses who sees it and how,
+   * it went unanswered, each monitor's notice unless the monitor is quiet,
+   * and whatever plugins send. A run that stayed quiet notifies no one.
+   * Without it, schedules still run in the chat and notices are still
+   * posted. Scheduled runs and notices pass a `NotificationContext` with
+   * the schedule's or monitor's ID and stored creator; the host chooses who sees it and how,
    * such as Web Push or its own notification system. Familiar never picks
    * recipients, and the creator isn't one by default.
    */
@@ -262,6 +279,12 @@ export type WorkspaceOptions = {
    * `DEFAULT_MAX_SCHEDULES`, 50.
    */
   maxSchedules?: number
+  /**
+   * The most proactive model calls (monitor setup steps and notice rewrites)
+   * the workspace makes in a calendar month in its zone; past it, notices
+   * go as written. Zero makes none. Default `MAX_PROACTIVE_CALLS`, 300.
+   */
+  maxProactiveCalls?: number
   now?: HarnessOptions['now']
   setTimer?: HarnessOptions['setTimer']
   /**
@@ -272,7 +295,8 @@ export type WorkspaceOptions = {
    * `resume()` when it fires. Called after the commit that changed the value,
    * so arm a recovery wakeup before opening and before each call that can
    * start work. Must not block. Without it, an in-process timer resumes
-   * sleeping work, as in the daemon.
+   * sleeping work, as in the daemon. With it, Familiars can't create
+   * monitors, whose evaluator needs a process that stays up.
    */
   onWake?: (wake: Wake) => void
   /**
@@ -297,6 +321,8 @@ export type WorkspaceFamiliar = ConversationApi & {
   setModel(model: ModelRef): Promise<void>
   memory: MemoryApi
   schedules: SchedulesApi
+  /** What it keeps an eye on for people. */
+  monitors: MonitorsApi
   /**
    * Which of the workspace's plugins and MCP connections it uses. It opts
    * in: one added to the workspace later is off until it's turned on here.
@@ -447,6 +473,8 @@ export type Workspace = {
   mcp: McpApi
   /** A Familiar's connection tools, run by a person with no model. */
   tools: ToolRunsApi
+  /** The webhooks Familiars can watch, and the way in for their messages. */
+  monitors: WorkspaceMonitorsApi
   /** Questions for the person while Familiars work, which the chat shows. */
   questions: Pick<QuestionsApi, 'answer'>
   /** The plugins it was opened with, whose routes `createHttpApi` mounts. */
@@ -492,6 +520,10 @@ export async function openWorkspace(
   settings.check(options.memoryModel ?? options.chatModel)
   // Checked before storage opens, like the zone.
   const maxSchedules = checkMaxSchedules(options.maxSchedules)
+  const maxProactiveCalls = options.maxProactiveCalls ?? MAX_PROACTIVE_CALLS
+  if (!Number.isSafeInteger(maxProactiveCalls) || maxProactiveCalls < 0) {
+    throw new Error('maxProactiveCalls must be a whole number.')
+  }
   const account =
     options.account && (await createAccount(options.models, options.account))
 
@@ -505,14 +537,11 @@ export async function openWorkspace(
       context,
     )
 
-    const images = createImages(
-      harness,
-      options.images,
-      options.now ?? Date.now,
-    )
+    const now = options.now ?? Date.now
+    const images = createImages(harness, options.images, now)
     const decide = createDecide(harness, options.models, decisions, context)
     const memory = createMemory(harness, {
-      now: options.now ?? Date.now,
+      now,
       memoryModelOf: settings.memoryOf,
       timeZone: options.timeZone,
       decide,
@@ -524,7 +553,7 @@ export async function openWorkspace(
       allowTools: options.allowRoomTools,
       files: options.files,
       timeZone: options.timeZone,
-      now: options.now ?? Date.now,
+      now,
     })
     const schedules = createSchedules({
       notify: options.notify,
@@ -536,24 +565,89 @@ export async function openWorkspace(
     const questions = createQuestions(harness, {
       registry: () => registry.snapshot(),
       notify: options.notify,
-      now: options.now,
+      now,
     })
 
-    // Runs read MCP and capabilities, which exist further down, only when
-    // a person runs a tool.
+    // MCP connections are available once the workspace starts handling requests.
+    const capabilities = async (familiar: FamiliarId) =>
+      capabilitiesOf(
+        await harness.snapshot(AgentDoc, familiar, context),
+        available(),
+      )
     const toolRuns = createToolRuns(harness, {
       registry: () => registry.snapshot(),
-      capabilities: async (familiar) =>
-        capabilitiesOf(
-          await harness.snapshot(AgentDoc, familiar, context),
-          available(),
-        ),
+      capabilities,
       invoke: (input) => mcp.call(input),
       record: rooms.postToolRun,
-      now: options.now ?? Date.now,
+      now,
     })
     // Nothing runs yet, so any run still under way was cut off by a stop.
     await toolRuns.recover()
+    const usage = createUsage(harness, {
+      timeZone: options.timeZone,
+      now,
+    })
+    const proactive = createProactive({
+      harness,
+      models: options.models,
+      usage,
+      cap: maxProactiveCalls,
+      timeZone: options.timeZone,
+      now,
+      context,
+    })
+    const monitors = createMonitors(harness, {
+      tools: toolRuns,
+      proactive,
+      memoryOf: settings.memoryOf,
+      models: options.models,
+      timeZone: options.timeZone,
+      images,
+      post: rooms.postMonitor,
+      notify: options.notify,
+      // A host that can be evicted can't keep an evaluator running.
+      live: !options.onWake,
+      // Read in the commit that adds a monitor, which every removal of a
+      // connection, or a Familiar's use of one, also commits through.
+      uses: async (tx, familiar, connection, kind) => {
+        const server = (await tx.doc(McpServers)).servers.find(
+          ({ name }) => name === connection,
+        )
+        return (
+          !!server &&
+          (kind === 'tool' || allowsUpdates(server.transport)) &&
+          capabilitiesOf(
+            await tx.doc(AgentDoc, familiar),
+            available(),
+          ).mcp.includes(connection)
+        )
+      },
+      // Through the connections, which exist further down, once monitors run.
+      resources: {
+        subscribe: (resource, listener) =>
+          mcp.resources.subscribe(resource, listener),
+        read: (resource) => mcp.resources.read(resource),
+        offered: async (familiar) => {
+          const { mcp: used } = await capabilities(familiar)
+          const offered = await Promise.all(
+            used.map(async (connection) =>
+              (await mcp.resources.list(connection).catch(() => [])).map(
+                (resource) => ({ connection, ...resource }),
+              ),
+            ),
+          )
+          return offered.flat()
+        },
+      },
+      now,
+      ...(options.setTimer && { setTimer: options.setTimer }),
+      report: (error) =>
+        options.onReport?.({
+          kind: 'extension_error',
+          extension: 'familiar.monitors',
+          error,
+        }),
+    })
 
     const plugins = createPlugins({
       plugins: options.plugins ?? [],
@@ -578,6 +672,7 @@ export async function openWorkspace(
         boundToolImages(options.images),
         ...memory.extensions,
         schedules.extension,
+        monitors.extension,
         rooms.extension,
         questions.extension,
         createCodemodeExtension({
@@ -600,8 +695,27 @@ export async function openWorkspace(
       stdio: options.mcpStdio,
       secrets: options.secrets,
       questions,
+      monitorCount: (connection) => monitors.countReaders({ connection }),
+      // Losing a connection removes the monitors that read through it.
+      commitRemoval: (source, remove) =>
+        monitors.change(async (tx) => {
+          if ('updates' in source) {
+            const count = monitors.countReaders(source)
+            if (count > source.confirmed) {
+              throw new ConfirmMonitorRemoval(count)
+            }
+          }
+          const everyone = Object.keys((await tx.doc(Familiars)).familiars)
+          await monitors.removeReaders(
+            tx,
+            source,
+            everyone.map(Number) as FamiliarId[],
+          )
+          return remove(tx)
+        }),
     })
     registry.install(mcp.extension)
+    registry.install(monitors.setupExtension)
 
     // What people are called, on the first open only, as with the default
     // tools below.
@@ -613,7 +727,9 @@ export async function openWorkspace(
     }
     // The registries exist from the first open, so watches attach to them.
     await harness.commit(async (tx) => {
-      await tx.doc(Familiars)
+      for (const familiar of await ensureConversations(tx)) {
+        await checkFromNow(tx, familiar)
+      }
       await tx.doc(Rooms)
       await tx.doc(Shown)
       await questions.clear(tx)
@@ -631,11 +747,7 @@ export async function openWorkspace(
     const available = (): Available => ({
       plugins: (options.plugins ?? []).map((plugin) => plugin.name),
       mcp: mcp.names(),
-      installed: registry
-        .snapshot()
-        .installed()
-        .map((extension) => extension.name)
-        .filter((name) => !MEMORY_WRITERS.has(name)),
+      installed: chatExtensions(registry).map(({ name }) => name),
     })
     // The host's default tools, on the first open only.
     if ((await harness.snapshot(DefaultCapabilities, context)) === undefined) {
@@ -681,16 +793,20 @@ export async function openWorkspace(
         },
         memory: await memory.open(id),
         schedules: await schedules.open(harness, id),
-        capabilities: async () =>
-          capabilitiesOf(
-            await harness.snapshot(AgentDoc, id, context),
-            available(),
-          ),
+        monitors: await monitors.open(id),
+        capabilities: () => capabilities(id),
         setCapabilities: async (change) => {
-          await harness.commit(
-            (tx) => setCapabilities(tx, id, available(), change),
-            context,
-          )
+          const apply = (tx: Tx) => setCapabilities(tx, id, available(), change)
+          if (change.mcp === undefined) {
+            await harness.commit(apply, context)
+          } else {
+            // Revoke access and remove dependent monitors in the same commit.
+            await monitors.change(async (tx) => {
+              for (const connection of await apply(tx)) {
+                await monitors.removeReaders(tx, { connection }, [id])
+              }
+            })
+          }
           pluginUsersChanged()
         },
       }
@@ -736,6 +852,8 @@ export async function openWorkspace(
     for (const { id } of await list()) {
       await open(id)
     }
+    // From what's stored: pushed values, and states with their windows.
+    await monitors.start()
 
     const close = async () => {
       account?.close()
@@ -756,8 +874,7 @@ export async function openWorkspace(
       usersOf: async (plugin) => {
         const users: FamiliarId[] = []
         for (const { id } of await list()) {
-          const agent = await harness.snapshot(AgentDoc, id, context)
-          if (capabilitiesOf(agent, available()).plugins.includes(plugin)) {
+          if ((await capabilities(id)).plugins.includes(plugin)) {
             users.push(id)
           }
         }
@@ -807,7 +924,7 @@ export async function openWorkspace(
         },
         update,
         remove: async (id) => {
-          await removeFamiliar(harness, id, context)
+          await removeFamiliar(harness, id, context, monitors.change)
           opened.delete(id)
           pluginUsersChanged()
           // Last: if it fails, the Familiar is still removed, and the next
@@ -846,6 +963,7 @@ export async function openWorkspace(
       account: account?.api,
       mcp: mcp.api,
       tools: toolRuns,
+      monitors: monitors.api,
       connections: allConnections(
         plugins.api,
         mcp.connections,
@@ -854,10 +972,7 @@ export async function openWorkspace(
       ),
       questions: { answer: questions.answer },
       plugins: options.plugins ?? [],
-      usage: createUsage(harness, {
-        timeZone: options.timeZone,
-        now: options.now ?? Date.now,
-      }),
+      usage,
       // Settles once plugins have closed too, so hosts never cut their
       // clean-up short. A failed clean-up is reported by `dismiss()`.
       closed: harness.closed.then(async (end) => {

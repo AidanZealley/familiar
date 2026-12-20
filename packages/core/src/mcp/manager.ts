@@ -20,6 +20,7 @@ import {
   type McpChoices,
   type McpInvocation,
 } from './connection.ts'
+import type { ResourceRead, SubscribableResource } from './subscriptions.ts'
 import { unavailableTools } from './unavailable.ts'
 import {
   McpServers,
@@ -48,6 +49,35 @@ async function choicesOf(tx: Tx, name: string): Promise<McpChoices> {
   }
 }
 
+/** One resource on a connection. */
+export type ResourceRef = { connection: string; uri: string }
+
+/**
+ * Subscriptions to servers' resources, for every connection. What's wanted
+ * outlives each connection, so the next one subscribes to the same.
+ */
+export type McpResources = {
+  /**
+   * Hears `resource`'s reads, and why it's unknown when it is, until the
+   * returned function is called: the server is subscribed to while it
+   * listens, through each connection to it. One listener per resource:
+   * a second throws until the first unsubscribes.
+   */
+  subscribe(
+    resource: ResourceRef,
+    listener: (read: ResourceRead) => void,
+  ): () => void
+  /**
+   * Reads it once: failed while its server isn't connected; `unavailable`
+   * if there's no such server, or it's connected but can't subscribe.
+   */
+  read(
+    resource: ResourceRef,
+  ): Promise<ResourceRead | { outcome: 'unavailable' }>
+  /** The resources `connection` lets clients subscribe to now. */
+  list(connection: string): Promise<SubscribableResource[]>
+}
+
 /** Owns saved declarations and serializes owner edits, never network startup. */
 export async function createMcp(
   harness: Harness,
@@ -57,9 +87,20 @@ export async function createMcp(
     secrets?: SecretStore
     stdio?: McpStdioFactory
     questions?: Pick<QuestionsApi, 'ask'>
+    monitorCount(name: string): number
+    /** Remove dependent monitors in the same commit as losing their source. */
+    commitRemoval<T>(
+      source: { connection: string } | { updates: string; confirmed: number },
+      remove: (tx: Tx) => Promise<T>,
+    ): Promise<T>
   },
 ) {
   const entries = new Map<string, ReturnType<typeof openConnection>>()
+  /**
+   * What's wanted of each server's resources: the listener by server and
+   * URI. Written only by `resources.subscribe` and what it returns.
+   */
+  const wanted = new Map<string, Map<string, (read: ResourceRead) => void>>()
   const lifetime = new AbortController()
   // Only owner edits serialize. Servers connect independently in the background.
   let edits = Promise.resolve()
@@ -84,6 +125,10 @@ export async function createMcp(
   const start = (server: McpServer, choices: McpChoices) => {
     const entry = openConnection(server, choices, registry, {
       ...options,
+      resources: {
+        wanted: () => new Set(wanted.get(server.name)?.keys()),
+        deliver: (uri, read) => wanted.get(server.name)?.get(uri)?.(read),
+      },
       expired: () => {
         void edit(async () => {
           if (entries.get(server.name) === entry) {
@@ -102,6 +147,7 @@ export async function createMcp(
     start(entry.server, await committedChoices(name))
   }
   const api: McpApi = {
+    monitorCount: options.monitorCount,
     add: (input) =>
       edit(async () => {
         const server = parseServer(input)
@@ -128,32 +174,35 @@ export async function createMcp(
         const entry = get(name)
         await entry.close()
         await options.secrets?.delete({ kind: 'mcp', name }, 'token')
-        await harness.commit(async (tx) => {
+        const remove = async (tx: Tx) => {
           const doc = await tx.doc(McpServers)
           await removeToolSettings(tx, { kind: 'mcp', name })
           doc.servers = doc.servers.filter((server) => server.name !== name)
-        }, BACKGROUND_CONTEXT)
+        }
+        await options.commitRemoval({ connection: name }, remove)
         entries.delete(name)
       }),
     reconnect: (name) => edit(() => reconnect(name)),
-    setListenForUpdates: (name, enabled) =>
+    setListenForUpdates: (name, enabled, confirmed = 0) =>
       edit(async () => {
         const entry = get(name)
-        if (entry.server.transport.type !== 'http') {
-          throw new ConnectionError(
-            'Only HTTP servers can listen for live updates.',
-          )
+        const save = async (tx: Tx) => {
+          const { servers } = await tx.doc(McpServers)
+          const server = servers.find((saved) => saved.name === name)!
+          if (server.transport.type !== 'http') {
+            throw new ConnectionError(
+              'Only HTTP servers can listen for live updates.',
+            )
+          }
+          server.transport.listenForUpdates = enabled
+          return {
+            server: parseServer(server),
+            choices: await choicesOf(tx, name),
+          }
         }
-        const server = {
-          ...entry.server,
-          transport: { ...entry.server.transport, listenForUpdates: enabled },
-        }
-        const choices = await harness.commit(async (tx) => {
-          const doc = await tx.doc(McpServers)
-          const index = doc.servers.findIndex((saved) => saved.name === name)
-          doc.servers[index] = server
-          return choicesOf(tx, name)
-        }, BACKGROUND_CONTEXT)
+        const { server, choices } = enabled
+          ? await harness.commit(save, BACKGROUND_CONTEXT)
+          : await options.commitRemoval({ updates: name, confirmed }, save)
         await entry.close()
         start(server, choices)
       }),
@@ -258,9 +307,39 @@ export async function createMcp(
     BACKGROUND_CONTEXT,
   )
   saved.forEach(({ server, choices }) => start(server, choices))
+  const resources: McpResources = {
+    subscribe: ({ connection, uri }, listener) => {
+      const uris = wanted.get(connection) ?? new Map()
+      if (uris.has(uri)) {
+        throw new Error(`${uri} on ${connection} already has a listener.`)
+      }
+      wanted.set(connection, uris)
+      // Each registration owns its unsubscribe, even if a callback is reused.
+      const deliver = (read: ResourceRead) => listener(read)
+      uris.set(uri, deliver)
+      entries.get(connection)?.resubscribe()
+      return () => {
+        if (uris.get(uri) !== deliver) {
+          return
+        }
+        uris.delete(uri)
+        if (uris.size === 0) {
+          wanted.delete(connection)
+        }
+        entries.get(connection)?.resubscribe()
+      }
+    },
+    read: async ({ connection, uri }) =>
+      (await entries.get(connection)?.readResource(uri)) ?? {
+        outcome: 'unavailable',
+      },
+    list: async (connection) =>
+      (await entries.get(connection)?.listResources()) ?? [],
+  }
   return {
     api,
     connections,
+    resources,
     /** Answers calls to MCP tool names that aren't there (see unavailable.ts). */
     extension: unavailableTools(registry, () => [...entries.keys()]),
     /** Every configured server's name, connected or not. */

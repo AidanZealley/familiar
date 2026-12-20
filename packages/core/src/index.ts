@@ -84,6 +84,9 @@ export {
 export type { MemoryApi } from './memory/index.ts'
 export {
   MAX_DEPTH,
+  NOTICE_KIND,
+  REPEATS_KIND,
+  WATCHING_KIND,
   REPLY_KIND,
   RoomError,
   type HandoffData,
@@ -101,6 +104,10 @@ export {
   type RoomSummary,
   type RoomActivity,
   type TurnActivity,
+  type NoticeAction,
+  type NoticeData,
+  type RepeatsData,
+  type WatchingData,
   type RoomListing,
   type RoomPreview,
   type RoomsState,
@@ -119,6 +126,36 @@ export {
   SCHEDULE_LIMITS,
   type SchedulesApi,
 } from './schedules/index.ts'
+export {
+  MONITOR_LIMITS,
+  MonitorError,
+  PROACTIVITY,
+  TAGS,
+  MAX_PROACTIVE_CALLS,
+  REPEAT_WITHIN_MS,
+  WebhookError,
+  type Condition,
+  type AddedMonitor,
+  type Monitor,
+  type MonitorAction,
+  type MonitorsApi,
+  type MonitorState,
+  type MonitorView,
+  type NewMonitor,
+  type Occurrence,
+  type Proactivity,
+  type RemovedMonitor,
+  type SignalRef,
+  type Tag,
+  type Trigger,
+  type LatestValue,
+  type Received,
+  type ResourceHealth,
+  type Webhook,
+  type WebhookMessage,
+  type WebhookView,
+  type WorkspaceMonitorsApi,
+} from './monitors/index.ts'
 export type { Notification, NotificationContext, Notify } from './notify.ts'
 export { localMinute } from './time.ts'
 

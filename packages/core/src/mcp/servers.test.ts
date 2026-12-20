@@ -4,6 +4,7 @@ import {
   fauxToolCall,
 } from '@earendil-works/pi-ai/providers/faux'
 import {
+  createMcpHandler,
   Server,
   WebStandardStreamableHTTPServerTransport,
   type CallToolRequest,
@@ -21,7 +22,13 @@ import {
   type PluginFetch,
 } from '../index.ts'
 import { createHttpApi } from '../http/index.ts'
-import { offeredTools, replyTo, testHost, type TestHost } from '../testing.ts'
+import {
+  homeWebhook,
+  offeredTools,
+  replyTo,
+  testHost,
+  type TestHost,
+} from '../testing.ts'
 
 // Familiar saves any well-formed server and connects through the transport
 // the host passed. Which protocols, destinations and commands are allowed is
@@ -94,8 +101,18 @@ function mcpServer() {
     if (!session) {
       const server = new Server(
         { name: 'test', version: '1.0.0' },
-        { capabilities: { tools: { listChanged: true } } },
+        {
+          capabilities: {
+            tools: { listChanged: true },
+            resources: { subscribe: true },
+          },
+        },
       )
+      server.setRequestHandler('resources/subscribe', () => ({}))
+      server.setRequestHandler('resources/unsubscribe', () => ({}))
+      server.setRequestHandler('resources/read', ({ params }) => ({
+        contents: [{ uri: params.uri, text: '{"state":"ok"}' }],
+      }))
       server.setRequestHandler('tools/list', ({ params }) =>
         params?.cursor
           ? { tools: state.tools }
@@ -370,6 +387,123 @@ test('a connection waits for its token, persists, follows tool changes and is cl
   expect(await familiar.connections.list()).toEqual([])
 })
 
+test('live updates off prevents modern background streams even for tool changes', async () => {
+  const handler = createMcpHandler(() => {
+    const server = new Server(
+      { name: 'modern', version: '1' },
+      {
+        capabilities: {
+          tools: { listChanged: true },
+          resources: { subscribe: true },
+        },
+      },
+    )
+    server.setRequestHandler('tools/list', () => ({ tools: [echo] }))
+    return server
+  })
+  onTestFinished(() => handler.close())
+  const methods: string[] = []
+  const host = await testHost({
+    mcpFetch: async (url, init) => {
+      const request = new Request(url, init)
+      methods.push(
+        request.method === 'POST'
+          ? (await request.clone().json()).method
+          : request.method,
+      )
+      return handler.fetch(request)
+    },
+  })
+  const workspace = host.workspace()
+  await workspace.mcp.add({
+    ...home,
+    transport: { ...home.transport, auth: { type: 'none' } },
+  })
+  await expect.poll(() => status(workspace)).toBe('connected')
+  expect(methods).not.toContain('subscriptions/listen')
+  expect((await info(workspace)).pushesUpdates).toBe(false)
+  await workspace.mcp.setListenForUpdates('test', true)
+  await expect.poll(() => status(workspace)).toBe('connected')
+  expect(methods).toContain('subscriptions/listen')
+  expect((await info(workspace)).pushesUpdates).toBe(true)
+})
+
+test('a legacy server declining the background stream still offers tools, without push', async () => {
+  const server = mcpServer()
+  const host = await connected(
+    server,
+    async (url, init) =>
+      init?.method === 'GET'
+        ? new Response(null, { status: 405 })
+        : server.fetch(url, init),
+    true,
+  )
+  expect((await info(host.workspace())).pushesUpdates).toBe(false)
+  expect(
+    await callTool(host, 'mcp__test__echo', { message: { text: 'hello' } }),
+  ).toMatchObject({
+    isError: false,
+  })
+})
+
+test('switching off live updates confirms resource monitors across Familiars and keeps tool access', async () => {
+  const server = mcpServer()
+  server.state.tools = [{ ...echo, annotations: { readOnlyHint: true } }]
+  const host = await connected(server, server.fetch, true)
+  const workspace = host.workspace()
+  const ada = host.familiar()
+  const bo = await workspace.familiars.create({ name: 'Bo' })
+  await bo.setCapabilities({ mcp: ['test'] })
+  const watch = async (familiar: typeof ada, id: string) =>
+    familiar.monitors.create({
+      room: await workspace.rooms.dm(familiar.id, 'aidan'),
+      people: ['aidan'],
+      signals: {
+        status: { connection: 'test', resource: `test://${id}`, path: 'state' },
+      },
+      trigger: { kind: 'state', when: { signal: 'status', is: 'error' } },
+      notice: { title: 'Error', text: 'Error detected.' },
+      proactivity: 'notify',
+    })
+  await watch(ada, 'first')
+  const api = createHttpApi(workspace, {
+    allow: () => true,
+    authenticate: () => ({ id: 'owner', name: 'Owner' }),
+  })
+  const off = (confirmed?: number) =>
+    api.request('/mcp/test/live-updates', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: false, confirmed }),
+    })
+  const first = await off()
+  expect(first.status).toBe(409)
+  expect(await first.json()).toEqual({ count: 1 })
+  await watch(bo, 'second')
+  const webhook = await homeWebhook(host, ada.id)
+  const tool = { tool: 'mcp__test__echo', args: { message: { text: 'hello' } } }
+  const { monitor } = await ada.monitors.create({
+    room: host.dm().id,
+    people: ['aidan'],
+    signals: {},
+    trigger: { kind: 'event', on: { webhook: webhook.id } },
+    notice: { title: 'Door', text: 'Doorbell rang.' },
+    proactivity: 'notify',
+    picture: tool,
+    actions: [{ label: 'Echo', ...tool }],
+  })
+  expect(await (await off(1)).json()).toEqual({ count: 2 })
+  expect(await ada.monitors.list()).toHaveLength(2)
+  expect((await off(2)).status).toBe(204)
+  expect((await ada.monitors.list()).map((m) => m.id)).toEqual([monitor.id])
+  expect(await bo.monitors.list()).toEqual([])
+  await expect.poll(() => status(workspace)).toBe('connected')
+  await expect(watch(ada, 'third')).rejects.toThrow(/live updates/)
+  expect(await callTool(host, 'mcp__test__echo', tool.args)).toMatchObject({
+    isError: false,
+  })
+})
+
 test('a new declaration cannot reuse an orphaned token for a different endpoint', async () => {
   const server = mcpServer()
   const secrets = memorySecrets()
@@ -427,6 +561,7 @@ test("a light server's tools are offered, checked against nested schemas and rea
   ).toMatchObject({ $defs: { message: { type: 'object' } } })
   expect(await info(host.workspace())).toMatchObject({
     effectiveMode: 'eager',
+    pushesUpdates: false,
     weight: expect.any(Number),
   })
   expect(lastResult(requests[1])).toMatchObject({

@@ -66,8 +66,24 @@ export type McpConnectionInfo = Omit<PluginConnectionInfo, 'kind'> & {
   mode?: McpMode
   /** The mode in effect: `mode`, or code above `AUTO_CODE_TOKENS`. */
   effectiveMode: McpMode
+  /**
+   * Connected, and lets clients subscribe to its resources, so monitors
+   * can watch them.
+   */
+  pushesUpdates: boolean
   /** Estimated tokens its turned-on tools' declarations cost each request when eager. */
   weight: number
+}
+
+export const allowsUpdates = (transport: McpServer['transport']) =>
+  transport.type === 'stdio' || transport.listenForUpdates !== false
+
+export class ConfirmMonitorRemoval extends Error {
+  readonly count: number
+  constructor(count: number) {
+    super(`Switching off live updates would remove ${count} monitors.`)
+    this.count = count
+  }
 }
 
 export type McpApi = {
@@ -77,9 +93,14 @@ export type McpApi = {
    * transport the host passed; a missing or failing one shows as `failed`.
    */
   add(server: McpServer): Promise<void>
+  monitorCount(name: string): number
   remove(name: string): Promise<void>
   reconnect(name: string): Promise<void>
-  setListenForUpdates(name: string, enabled: boolean): Promise<void>
+  setListenForUpdates(
+    name: string,
+    enabled: boolean,
+    confirmed?: number,
+  ): Promise<void>
   /** Chooses how its tools reach the model; null lets its weight decide. */
   setMode(name: string, mode: McpMode | null): Promise<void>
 }

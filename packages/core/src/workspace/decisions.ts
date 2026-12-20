@@ -68,6 +68,32 @@ export type DecisionData = {
  */
 export const DecisionEntry = defineEntry<DecisionData>('familiar.decision')
 
+/** A notice rewrite, recorded for usage and the monthly cap. */
+export const ProactiveEntry = defineEntry<DecisionData>('familiar.proactive')
+
+/**
+ * Appends a call's record to the upkeep of `familiar`, if it still has one.
+ * Only `kind` and `data`, so Pi appends it at once, even mid-run.
+ */
+export async function recordCall(
+  harness: Harness,
+  familiar: FamiliarId,
+  entry: {
+    kind: typeof DecisionEntry.kind | typeof ProactiveEntry.kind
+    data: DecisionData
+  },
+  context: Context,
+) {
+  const registry = await harness.snapshot(Familiars, context)
+  const upkeep = registry?.familiars[familiar]?.upkeep
+  if (upkeep === undefined) {
+    return
+  }
+  await (
+    await harness.conversation(upkeep, context)
+  )?.submit({ type: 'write', entry }, context)
+}
+
 /**
  * The decision models `models` offers now, with a credential for each.
  * Read once at open, like the chat models.
@@ -122,6 +148,16 @@ export function decisionChoices(
 
 export type DecisionChoices = ReturnType<typeof decisionChoices>
 
+/** A call's usage when its service reported none. */
+export const NO_USAGE: Usage = {
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  totalTokens: 0,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+}
+
 /** `Decide` on the decision model the workspace has chosen now. */
 export function createDecide(
   harness: Harness,
@@ -129,22 +165,6 @@ export function createDecide(
   choices: DecisionChoices,
   context: Context,
 ): Decide {
-  /** Appends the call's record to the upkeep of `familiar`, if it still has one. */
-  const record = async (familiar: FamiliarId, data: DecisionData) => {
-    const registry = await harness.snapshot(Familiars, context)
-    const upkeep = registry?.familiars[familiar]?.upkeep
-    if (upkeep === undefined) {
-      return
-    }
-    // Only `kind` and `data`, so Pi appends it at once, even mid-run.
-    await (
-      await harness.conversation(upkeep, context)
-    )?.submit(
-      { type: 'write', entry: { kind: DecisionEntry.kind, data } },
-      context,
-    )
-  }
-
   return async (question, timeout, forFamiliar) => {
     try {
       const chosen = await harness.snapshot(ChosenDefaults, context)
@@ -157,18 +177,20 @@ export function createDecide(
       })
       // An error or abort comes back as a result, not a rejection.
       const answers = result.stopReason === 'stop' ? result.answers : undefined
-      // Spend is only reported: a lost record never costs the answer.
       if (result.usage) {
-        await record(
+        const data: DecisionData = {
+          provider: result.provider,
+          model: result.model,
+          at: result.timestamp,
+          usage: result.usage as JsonRepresentation<Usage>,
+        }
+        await recordCall(
+          harness,
           typeof forFamiliar === 'function'
             ? forFamiliar(answers)
             : forFamiliar,
-          {
-            provider: result.provider,
-            model: result.model,
-            at: result.timestamp,
-            usage: result.usage as JsonRepresentation<Usage>,
-          },
+          { kind: DecisionEntry.kind, data },
+          context,
         ).catch(() => {})
       }
       return answers

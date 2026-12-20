@@ -8,14 +8,26 @@ import type {
 import { modelKey, type ModelChoice } from '../conversation/models.ts'
 import type { WorkspaceOptions } from './index.ts'
 import { FILING_EXTENSION } from '../memory/filing/task.ts'
+import { SETUP_EXTENSION } from '../monitors/setup.ts'
 
 export const DEFAULT_CONTEXT_BUDGET = 128_000
 
 /**
- * Memory's own calls' extensions: only memory's conversation selects them,
- * one call at a time, so no other conversation is offered `file` or `tidy`.
+ * Extensions for a Familiar's own calls, each selected only by its own
+ * conversation: memory's filing (`file`, `tidy`) and an automatic
+ * monitor's set-up step (`read`, `watch`). No chat is offered them.
  */
-export const MEMORY_WRITERS: ReadonlySet<string> = new Set([FILING_EXTENSION])
+const PRIVATE_EXTENSIONS: ReadonlySet<string> = new Set([
+  FILING_EXTENSION,
+  SETUP_EXTENSION,
+])
+
+export function chatExtensions(registry: Registry) {
+  return registry
+    .snapshot()
+    .installed()
+    .filter(({ name }) => !PRIVATE_EXTENSIONS.has(name))
+}
 
 /** How long a model response may go silent before it fails and is retried. */
 const STREAM_TIMEOUT_MS = 180_000
@@ -90,12 +102,9 @@ export function harnessOptions(
     settings: {
       // What a conversation gets unless it chooses: every installed
       // extension, read each time so MCP servers added later reach chat,
-      // except memory's writers, which only memory's conversation selects.
+      // except those for a Familiar's own calls.
       get extensions() {
-        return registry
-          .snapshot()
-          .installed()
-          .filter((extension) => !MEMORY_WRITERS.has(extension.name))
+        return chatExtensions(registry)
       },
       compaction: base && { ...base, modelOverrides },
       // Without a limit, a stream that goes silent waits forever and blocks

@@ -1,6 +1,10 @@
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { authorizedFetch, type PluginFetch } from '../connections/index.ts'
-import { tokenDeclaration, type McpHttpTransport } from './servers.ts'
+import {
+  allowsUpdates,
+  tokenDeclaration,
+  type McpHttpTransport,
+} from './servers.ts'
 
 /** Only this owner-chosen endpoint may use the host's private-network access. */
 export function httpTransport(
@@ -8,6 +12,7 @@ export function httpTransport(
   fetch: PluginFetch,
   token: () => Promise<string>,
   signal: AbortSignal,
+  onStream: (open: boolean) => void,
 ) {
   return new StreamableHTTPClientTransport(new URL(config.url), {
     fetch: async (input, init) => {
@@ -20,11 +25,9 @@ export function httpTransport(
       }
       // A resume request has an event ID. Leave it to the SDK even when
       // the optional standalone listener is disabled.
-      if (
-        config.listenForUpdates === false &&
-        request.method === 'GET' &&
-        !request.headers.has('Last-Event-ID')
-      ) {
+      const standalone =
+        request.method === 'GET' && !request.headers.has('Last-Event-ID')
+      if (standalone && !allowsUpdates(config)) {
         return new Response(null, { status: 405, headers: { Allow: 'POST' } })
       }
       const settings: RequestInit = {
@@ -39,15 +42,20 @@ export function httpTransport(
         // refuse 'error'.
         redirect: 'manual',
       }
-      return config.auth.type === 'bearer'
-        ? await authorizedFetch(
-            fetch,
-            tokenDeclaration(config),
-            token,
-            request.url,
-            settings,
-          )
-        : await fetch(request.url, settings)
+      const response =
+        config.auth.type === 'bearer'
+          ? await authorizedFetch(
+              fetch,
+              tokenDeclaration(config),
+              token,
+              request.url,
+              settings,
+            )
+          : await fetch(request.url, settings)
+      if (standalone) {
+        onStream(response.ok && response.body !== null)
+      }
+      return response
     },
   })
 }

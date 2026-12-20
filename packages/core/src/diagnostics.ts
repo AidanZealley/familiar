@@ -50,3 +50,10 @@ export {
   withoutRecall,
 } from './memory/recall.ts'
 export { replyTo } from './rooms/reply.ts'
+export {
+  candidateOf,
+  messageLine,
+  QUIET_MS,
+  suggestionContext,
+  watchingText,
+} from './monitors/suggest.ts'

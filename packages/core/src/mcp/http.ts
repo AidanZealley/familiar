@@ -2,7 +2,12 @@ import { Hono } from 'hono'
 import { validator } from 'hono/validator'
 import { can, type AccessEnv } from '../access.ts'
 import { ConnectionError } from '../connections/index.ts'
-import { McpConfigError, parseMode, parseServer } from './servers.ts'
+import {
+  ConfirmMonitorRemoval,
+  McpConfigError,
+  parseMode,
+  parseServer,
+} from './servers.ts'
 import type { McpApi } from './servers.ts'
 
 /**
@@ -56,22 +61,41 @@ export const mcpRoutes = (mcp: McpApi) =>
       '/:name/live-updates',
       can('mcp.setListenForUpdates'),
       validator('json', (body, c) => {
-        const enabled = (body as { enabled?: unknown } | null)?.enabled
-        if (typeof enabled !== 'boolean') {
+        const { enabled, confirmed = 0 } = (body ?? {}) as {
+          enabled?: unknown
+          confirmed?: unknown
+        }
+        if (
+          typeof enabled !== 'boolean' ||
+          typeof confirmed !== 'number' ||
+          !Number.isSafeInteger(confirmed) ||
+          confirmed < 0
+        ) {
           return c.json(
-            { error: 'Choose whether to listen for live updates.' },
+            {
+              error:
+                'Choose whether to listen for live updates and how many monitors to remove.',
+            },
             400,
           )
         }
-        return { enabled }
+        return { enabled, confirmed }
       }),
       async (c) => {
-        await mcp.setListenForUpdates(
-          c.req.param('name'),
-          c.req.valid('json').enabled,
-        )
+        const { enabled, confirmed } = c.req.valid('json')
+        try {
+          await mcp.setListenForUpdates(c.req.param('name'), enabled, confirmed)
+        } catch (error) {
+          if (error instanceof ConfirmMonitorRemoval) {
+            return c.json({ count: error.count }, 409)
+          }
+          throw error
+        }
         return c.body(null, 204)
       },
+    )
+    .get('/:name/monitor-count', can('mcp.remove'), (c) =>
+      c.json({ count: mcp.monitorCount(c.req.param('name')) }, 200),
     )
     .delete('/:name', can('mcp.remove'), async (c) => {
       await mcp.remove(c.req.param('name'))

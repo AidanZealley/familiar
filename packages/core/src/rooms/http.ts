@@ -330,20 +330,25 @@ export function roomRoutes(
         can('tools.run'),
         validator('json', (body, c) => {
           const run = toolRequest(body)
-          const { approved, requestId } = (body ?? {}) as Record<
+          const { approved, requestId, from } = (body ?? {}) as Record<
             string,
             unknown
           >
+          const { notice, action } = (from ?? {}) as Record<string, unknown>
           if (
             !run ||
             (approved !== undefined && typeof approved !== 'boolean') ||
+            (from !== undefined &&
+              !(
+                Number.isSafeInteger(notice) && Number.isSafeInteger(action)
+              )) ||
             typeof requestId !== 'string' ||
             requestId.length > MESSAGE_LIMITS.requestId
           ) {
             return c.json(
               {
                 error:
-                  'familiar, tool, args (an object) and requestId are required; approved is a boolean',
+                  'familiar, tool, args (an object) and requestId are required; approved is a boolean; from is { notice, action }',
               },
               400,
             )
@@ -352,6 +357,9 @@ export function roomRoutes(
             ...run,
             requestId,
             ...(approved === true && { approved: true }),
+            ...(from !== undefined && {
+              from: { notice: notice as EntryId, action: action as number },
+            }),
           }
         }),
         (c) =>

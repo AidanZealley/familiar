@@ -1,3 +1,4 @@
+import type { JsonValue } from '@earendil-works/chord/json'
 import type { Message } from '@earendil-works/pi-ai'
 import {
   defineDoc,
@@ -21,6 +22,7 @@ import {
 } from '../conversation/message.ts'
 import type { FileRef } from '../files/types.ts'
 import type { ImageRef } from '../images/types.ts'
+import type { MonitorAction } from '../monitors/monitors.ts'
 import { entriesOf } from '../pi/entries.ts'
 import {
   Familiars,
@@ -225,7 +227,96 @@ export type ToolRunData = {
   at: number
   /** The request that ran it, so a client knows its own. */
   requestId: string
+  /** The notice whose action it was, by its entry and the action's index. */
+  from?: NoticeAction['from']
 }
+
+/** The entry kind a monitor's notice is posted as. */
+export const NOTICE_KIND = 'familiar.notice'
+
+/**
+ * One of a notice's buttons: a pre-filled call of one of its Familiar's
+ * tools, fixed when the monitor was written. A person runs it with
+ * `tools.run`, naming the notice in `from`.
+ */
+export type NoticeAction = MonitorAction & {
+  /** Only on a run: which notice, and which of its actions. */
+  from?: { notice: EntryId; action: number }
+}
+
+/**
+ * What a Familiar's monitor tells people: a snapshot, never changed once
+ * posted. A run of one of its actions is a tool-run entry naming it, from
+ * which a host shows the button's result. No one replies to it.
+ */
+export type NoticeData = {
+  familiar: FamiliarId
+  /** The monitor, by its ID. */
+  monitor: string
+  /** The occurrence it tells of; absent on a no-data notice. */
+  occurrence?: string
+  /** What an event's message was about, if its monitor hears every subject. */
+  subject?: string
+  /**
+   * Only on a no-data notice: since when a resource its monitor fires on
+   * has had no value. It has no occurrence and no actions.
+   */
+  silent?: number
+  title: string
+  /** The Familiar's words, as written with the monitor; empty on a no-data notice. */
+  text: string
+  /**
+   * Each signal's value when it fired, by the monitor's names for them;
+   * null where unknown.
+   */
+  values: Record<string, JsonValue>
+  picture?: ImageRef
+  /** At most two. */
+  actions: MonitorAction[]
+  /** When it was posted, in ms since the epoch. */
+  at: number
+}
+
+/** The entry kind posted when an event came again after its notice. */
+export const REPEATS_KIND = 'familiar.repeats'
+
+/**
+ * How many times an event came in quick succession, told of once by the
+ * notice with its `occurrence`, which hosts show the count on.
+ */
+export type RepeatsData = {
+  familiar: FamiliarId
+  /** The monitor, by its ID. */
+  monitor: string
+  occurrence: string
+  /** Two or more: the notice's own is the first. */
+  count: number
+  /** When it last came, in ms since the epoch. */
+  at: number
+}
+
+/** The entry kind posted when a Familiar sets up a monitor nobody asked for. */
+export const WATCHING_KIND = 'familiar.watching'
+
+/**
+ * Says a Familiar now keeps an eye on something, unasked. Hosts word it and
+ * may offer to stop the monitor, if it's still there.
+ */
+export type WatchingData = {
+  familiar: FamiliarId
+  /** The monitor, by its ID. */
+  monitor: string
+  /** What it keeps an eye on, in a few words, such as "the dehumidifier tank". */
+  about: string
+  /** When it was posted, in ms since the epoch. */
+  at: number
+}
+
+/** What monitors post: a notice, its repeats, or that one was set up unasked. */
+export type MonitorEntry =
+  | { kind: typeof NOTICE_KIND; data: NoticeData }
+  | { kind: typeof REPEATS_KIND; data: RepeatsData }
+  | { kind: typeof WATCHING_KIND; data: WatchingData }
 
 /** A room's record of a reminder falling due; a turn answers it like a message. */
 export type RoomScheduledData = {
@@ -246,6 +337,7 @@ export type RoomEntry =
   | { kind: typeof HANDOFF_KIND; data: HandoffData }
   | { kind: typeof NOTE_KIND; data: NoteData }
   | { kind: typeof TOOL_RUN_KIND; data: ToolRunData }
+  | MonitorEntry
 
 /** What a reply says, without its tool calls: what a room shows of it. */
 export const replyText = (reply: ReplyData) =>
@@ -296,10 +388,11 @@ export type RoomPreview = {
     }
   | {
       /**
-       * A handoff, from `familiar`, or `familiar`'s reminder falling due;
-       * `reminder` only in previews stored before they stopped counting.
+       * A handoff, from `familiar`, `familiar`'s notice, or its reminder
+       * falling due; `reminder` only in previews stored before they
+       * stopped counting.
        */
-      kind: 'handoff' | 'reminder'
+      kind: 'handoff' | 'reminder' | 'notice'
       familiar: FamiliarId
       /** Its name at the time. */
       name: string
@@ -352,9 +445,29 @@ function previewOf(
         name: nameOf(from),
       }
     }
+    case NOTICE_KIND: {
+      const { familiar, title, text, at } = entry.data
+      return {
+        entry: id,
+        at,
+        // A no-data notice has no words of its own: as its notification says.
+        text: excerpt(
+          entry.data.silent !== undefined
+            ? `${title}: no data`
+            : `${title}: ${text}`,
+        ),
+        kind: 'notice',
+        familiar,
+        name: nameOf(familiar),
+      }
+    }
     // Its run's reply or failure is what's worth showing, if it has one.
     case SCHEDULED_KIND:
     case TOOL_RUN_KIND:
+      return undefined
+    // Asides, which don't make a room unread.
+    case REPEATS_KIND:
+    case WATCHING_KIND:
       return undefined
     case NOTE_KIND:
       return {
@@ -564,6 +677,9 @@ function recipients(
     case NOTE_KIND:
     case HANDOFF_KIND:
     case TOOL_RUN_KIND:
+    case NOTICE_KIND:
+    case REPEATS_KIND:
+    case WATCHING_KIND:
       return []
     case SCHEDULED_KIND:
       return [{ familiar: entry.data.familiar, addressed: 'schedule' }]
@@ -645,13 +761,16 @@ export async function postAll(
   if (!record) {
     throw new RoomError(`No room ${room}.`)
   }
-  // A turn or tool run that was under way still files its record, which
-  // goes no further.
+  // A turn or tool run that was under way still files its record, and a
+  // notice its count, which go no further.
   const closed = await closedTo(tx, record)
   if (
     closed &&
     fresh.some(
-      ({ entry }) => entry.kind !== REPLY_KIND && entry.kind !== TOOL_RUN_KIND,
+      ({ entry }) =>
+        entry.kind !== REPLY_KIND &&
+        entry.kind !== TOOL_RUN_KIND &&
+        entry.kind !== REPEATS_KIND,
     )
   ) {
     throw new RoomError(closed)

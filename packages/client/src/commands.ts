@@ -26,6 +26,13 @@ import type {
   DecisionOption,
   ModelOption,
   ModelSetting,
+  LatestValue,
+  MonitorView,
+  Webhook,
+  WebhookView,
+  Proactivity,
+  SeeLess,
+  NoticeAction,
   ToolSettings,
   Question,
   PageState,
@@ -147,18 +154,32 @@ export const workspaceCommands = (api: Api) => ({
       ),
   },
   mcp: {
+    monitorCount: async (name: string): Promise<number> =>
+      (await read(api.mcp[':name']['monitor-count'].$get({ param: { name } })))
+        .count,
     add: (server: McpServer) => succeed(api.mcp.$post({ json: server })),
     remove: (name: string) =>
       succeed(api.mcp[':name'].$delete({ param: { name } })),
     reconnect: (name: string) =>
       succeed(api.mcp[':name'].reconnect.$post({ param: { name } })),
-    setListenForUpdates: (name: string, enabled: boolean) =>
-      succeed(
-        api.mcp[':name']['live-updates'].$patch({
-          param: { name },
-          json: { enabled },
-        }),
-      ),
+    /** Returns the count to confirm if switching off would remove monitors. */
+    setListenForUpdates: async (
+      name: string,
+      enabled: boolean,
+      confirmed = 0,
+    ) => {
+      const response = await api.mcp[':name']['live-updates'].$patch({
+        param: { name },
+        json: { enabled, confirmed },
+      })
+      if (response.status === 409) {
+        return (await response.json()).count
+      }
+      if (!response.ok) {
+        throw await failed(response)
+      }
+      return 0
+    },
     /** Null lets the server's weight decide. */
     setMode: (name: string, mode: McpMode | null) =>
       succeed(api.mcp[':name'].$patch({ param: { name }, json: { mode } })),
@@ -204,6 +225,65 @@ export const workspaceCommands = (api: Api) => ({
           }),
         )
       ).room,
+  },
+  /** URLs other apps call to tell Familiars what happened. */
+  webhooks: {
+    list: (): Promise<WebhookView[]> => read(api.monitors.webhooks.$get()),
+    /** Switched off for every Familiar until `use`. */
+    add: (name: string): Promise<Webhook> =>
+      read(api.monitors.webhooks.$post({ json: { name } })),
+    /** Ends the monitors that read it. */
+    remove: (id: string) =>
+      succeed(api.monitors.webhooks[':id'].$delete({ param: { id } })),
+    /** Its latest value about each subject, newest first. */
+    values: (id: string): Promise<LatestValue[]> =>
+      read(api.monitors.webhooks[':id'].values.$get({ param: { id } })),
+    /** Switches it on or off for one Familiar; off ends its monitors on it. */
+    use: (familiar: number, id: string, on: boolean) =>
+      succeed(
+        api.familiars[':familiar'].webhooks[':id'].$put({
+          param: { familiar: String(familiar), id },
+          json: { on },
+        }),
+      ),
+  },
+  /** What Familiars watch for, to tell people with a notice. */
+  monitors: {
+    list: (familiar: number): Promise<MonitorView[]> =>
+      read(
+        api.familiars[':familiar'].monitors.$get({
+          param: { familiar: String(familiar) },
+        }),
+      ),
+    /** Stops watching: the monitor is gone, and its notices stay. */
+    remove: (familiar: number, monitor: string) =>
+      succeed(
+        api.familiars[':familiar'].monitors[':id'].$delete({
+          param: { familiar: String(familiar), id: monitor },
+        }),
+      ),
+    /**
+     * One step down in proactivity, with the level it was for undo; at
+     * quiet, nothing changes and the answer says to ask whether to stop.
+     */
+    seeLess: (familiar: number, monitor: string): Promise<SeeLess> =>
+      read(
+        api.familiars[':familiar'].monitors[':id']['see-less'].$post({
+          param: { familiar: String(familiar), id: monitor },
+        }),
+      ),
+    /** Sets its proactivity, such as undoing See less. */
+    setProactivity: (
+      familiar: number,
+      monitor: string,
+      proactivity: Proactivity,
+    ) =>
+      succeed(
+        api.familiars[':familiar'].monitors[':id'].proactivity.$put({
+          param: { familiar: String(familiar), id: monitor },
+          json: { proactivity },
+        }),
+      ),
   },
   /**
    * The plugins and MCP connections a new Familiar uses by default, and the
@@ -476,16 +556,28 @@ export const roomCommands = (
       /**
        * Runs `tool` for `familiar`, recorded in the room. Resolves to `ask`
        * when the owner wants it approved: show the person the call, then
-       * run it again with `approved`.
+       * run it again with `approved`. For a notice's action, `from` names
+       * it, so the run is recorded as that button's.
        */
       run: (
         familiar: number,
-        call: { tool: string; args: JsonObject; approved?: boolean },
+        call: {
+          tool: string
+          args: JsonObject
+          approved?: boolean
+          from?: { notice: number; action: number }
+        },
       ): Promise<ToolRun> =>
         read(
           room.tools.run.$post({
             param,
-            json: { familiar, ...call, requestId: createRequestId() },
+            json: {
+              familiar,
+              ...call,
+              // Core brands the notice's entry ID.
+              from: call.from as NoticeAction['from'],
+              requestId: createRequestId(),
+            },
           }),
         ),
       /** A read-only tool's text, for `familiar`; never recorded. */

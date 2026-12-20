@@ -56,7 +56,7 @@ const kinds = Object.keys(extensionNames) as (keyof FamiliarCapabilities)[]
  * extension a Familiar's chat could select, which is core's and theirs.
  */
 export type Available = FamiliarCapabilities & {
-  /** Installed extensions a chat may select, by name: all but upkeep's. */
+  /** Installed extensions a chat may select, by name. */
   installed: string[]
 }
 
@@ -95,8 +95,9 @@ function chosenBy(
   if (!Array.isArray(agent?.extensions)) {
     return []
   }
+  const assigned = assignable(available)
   const core = new Set(
-    available.installed.filter((name) => !assignable(available).has(name)),
+    available.installed.filter((name) => !assigned.has(name)),
   )
   // Names no longer installed, such as a removed connection's, are kept, so
   // it's on again should it come back; Pi selects nothing by them meanwhile.
@@ -134,7 +135,8 @@ export function capabilitiesOf(
 
 /**
  * Sets what `familiar` uses, of `available`, from its next request. Throws
- * a CapabilityError for a name that isn't available.
+ * a CapabilityError for a name that isn't available. Returns the MCP
+ * connections the Familiar stopped using.
  */
 export async function setCapabilities(
   tx: Tx,
@@ -153,6 +155,13 @@ export async function setCapabilities(
     ...chosen.filter((name) => !replaced.has(name)),
     ...kinds.flatMap((kind) => (change[kind] ?? []).map(extensionNames[kind])),
   ])
+  const { mcp } = change
+  return mcp === undefined
+    ? []
+    : available.mcp.filter(
+        (name) =>
+          chosen.includes(mcpExtensionName(name)) && !mcp.includes(name),
+      )
 }
 
 /**

@@ -17,6 +17,9 @@ import type { RemoveServerProps } from './types'
 
 export const RemoveServer = ({ connection }: RemoveServerProps) => {
   const { name, transport } = connection
+  const count = useMutation({
+    mutationFn: () => workspace.mcp.monitorCount(name),
+  })
   const remove = useMutation({
     mutationKey: ['connections'],
     // Once it's gone from the list, Connections shows the list again.
@@ -24,7 +27,15 @@ export const RemoveServer = ({ connection }: RemoveServerProps) => {
   })
 
   return (
-    <AlertDialog>
+    <AlertDialog
+      onOpenChange={(open) => {
+        if (open) {
+          count.mutate()
+        } else {
+          count.reset()
+        }
+      }}
+    >
       <AlertDialogTrigger render={<Button variant="destructive" />}>
         <TrashIcon />
         Remove
@@ -39,8 +50,17 @@ export const RemoveServer = ({ connection }: RemoveServerProps) => {
               : transport.auth.type === 'bearer' &&
                 ', and its token is deleted'}
             . To use it again, add it again.
+            {count.data
+              ? ` This also removes ${count.data} ${count.data === 1 ? 'monitor' : 'monitors'} across your Familiars.`
+              : null}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {count.error && (
+          <p role="alert">
+            Couldn’t check which monitors use this connection. Reopen this
+            dialog to try again.
+          </p>
+        )}
         {remove.error && (
           <p className="text-sm text-destructive">{remove.error.message}</p>
         )}
@@ -48,7 +68,8 @@ export const RemoveServer = ({ connection }: RemoveServerProps) => {
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <LoadingButton
             variant="destructive"
-            isLoading={remove.isPending}
+            disabled={!count.isSuccess}
+            isLoading={remove.isPending || count.isPending}
             onClick={() => remove.mutate()}
           >
             Remove

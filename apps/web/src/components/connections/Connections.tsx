@@ -3,10 +3,10 @@ import { PlusIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { HourglassSpinner } from '@/components/hourglass-spinner'
+import { SettingsDrawer } from '@/components/settings-drawer'
 import { useDialogPage, useDialogs } from '@/lib/dialogs'
 import { AddServerForm } from './components/add-server-form'
 import { ConnectionDetail } from './components/connection-detail'
-import { ConnectionDrawer } from './components/connection-drawer'
 import { ConnectionList } from './components/connection-list'
 import { ConnectionsError } from './components/connections-error'
 import { CredentialsForm } from './components/credentials-form'
@@ -73,7 +73,7 @@ export const Connections = () => {
           />
         </div>
       )}
-      <ConnectionDrawer
+      <SettingsDrawer
         open={drawer?.type === 'add'}
         onClose={() => setDrawer(undefined)}
         title="Add an MCP server"
@@ -90,9 +90,9 @@ export const Connections = () => {
             )
           }}
         />
-      </ConnectionDrawer>
+      </SettingsDrawer>
       {editing && (
-        <ConnectionDrawer
+        <SettingsDrawer
           key={idOf(editing)}
           open={drawer?.type === 'edit'}
           onClose={() => setDrawer(undefined)}
@@ -104,7 +104,7 @@ export const Connections = () => {
             error={drawer?.type === 'edit' ? drawer.error : undefined}
             onDone={() => setDrawer(undefined)}
           />
-        </ConnectionDrawer>
+        </SettingsDrawer>
       )}
     </>
   )

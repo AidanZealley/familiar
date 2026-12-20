@@ -5,6 +5,7 @@ import { accountRoutes } from '../account/http.ts'
 import type { Author } from '../conversation/message.ts'
 import { IMAGE_LIMITS } from '../images/types.ts'
 import { mcpRoutes } from '../mcp/http.ts'
+import { receiveRoutes, webhookRoutes } from '../monitors/http.ts'
 import { pluginRoutes } from '../plugins/http.ts'
 import { isWebSocketUpgrade } from '../plugins/websocket.ts'
 import { connectionRoutes } from '../connections/http.ts'
@@ -78,6 +79,8 @@ const routes = (workspace: Workspace, push: PushHost | undefined) =>
     .route('/push', pushRoutes(push))
     .route('/connections', connectionRoutes(workspace.connections))
     .route('/mcp', mcpRoutes(workspace.mcp))
+    // Not at /webhooks, where hosts let anyone in (see `createWebhookApi`).
+    .route('/monitors/webhooks', webhookRoutes(workspace.monitors))
     .route('/familiars', familiarRoutes(workspace))
     .route('/defaults', defaultRoutes(workspace))
     .route(
@@ -130,6 +133,15 @@ const routes = (workspace: Workspace, push: PushHost | undefined) =>
         },
       ]),
     )
+
+/**
+ * Where other apps send webhooks their messages, as a fetch handler: POST
+ * or PUT `/:token` with a CloudEvent or plain JSON. Mount it outside
+ * `createHttpApi`, whose authentication a webhook's sender can't pass:
+ * each webhook's token is its only check.
+ */
+export const createWebhookApi = (workspace: Workspace) =>
+  receiveRoutes(workspace.monitors)
 
 /** Familiar's HTTP API, for Hono's typed client: `hc<HttpApi>(baseUrl)`. */
 export type HttpApi = ReturnType<typeof routes>

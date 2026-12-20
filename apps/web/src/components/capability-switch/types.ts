@@ -18,6 +18,8 @@ export type CapabilitySwitchProps = {
   source: CapabilitySource
   /** Says whose it is, such as `Atlas uses Home Assistant`. */
   label: string
+  /** Keep an enabled switch on until the consequences of disabling it are known. */
+  disableOff?: boolean
   /** Asks before switching it off, such as when that deletes something. */
   confirmOff?: (dialog: ConfirmDialogProps) => ReactNode
 }

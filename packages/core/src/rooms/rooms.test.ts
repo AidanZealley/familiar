@@ -2,6 +2,7 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
 } from '@earendil-works/pi-ai/providers/faux'
+import { Suggestions } from '../monitors/suggest.ts'
 import type { AssistantMessage, ToolResultMessage } from '@earendil-works/pi-ai'
 import type { EntryRecord, Storage } from '@earendil-works/pi-durable'
 import type { ImageProcessor } from '@earendil-works/pi-durable/tools'
@@ -1166,6 +1167,13 @@ test("removing a Familiar stops its turns and schedules, retires its memory, ope
       await harness.snapshot(Schedules, String(ada), context),
     ).toBeUndefined()
     expect(await harness.snapshot(Memory, String(bo), context)).toBeDefined()
+    // Its monitor suggestions too, which Bo's answer started for Bo.
+    expect(
+      await harness.snapshot(Suggestions, String(ada), context),
+    ).toBeUndefined()
+    expect(
+      await harness.snapshot(Suggestions, String(bo), context),
+    ).toBeDefined()
   })
 })
 
