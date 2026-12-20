@@ -19,7 +19,7 @@ import {
   replyTo,
   testSandbox,
 } from '../testing.ts'
-import { createFamiliar, type FamiliarId } from './familiars.ts'
+import { createFamiliar, Familiars, type FamiliarId } from './familiars.ts'
 import {
   CapabilityError,
   openWorkspace,
@@ -56,6 +56,11 @@ test('Familiars in one workspace each keep their own chat, memory, schedules, mo
         },
         'Has a cat called Miso',
       )
+      // Simulate a workspace saved before monitors existed.
+      const { familiars } = await tx.doc(Familiars)
+      for (const id of [ada, bo]) {
+        Reflect.deleteProperty(familiars[id]!, 'watching')
+      }
       return { ada, bo }
     }, BACKGROUND_CONTEXT),
   )

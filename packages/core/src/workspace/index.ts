@@ -88,7 +88,6 @@ import {
   change,
   checkIdentity,
   createFamiliar,
-  ensureConversations,
   Familiars,
   familiarRecord,
   type FamiliarId,
@@ -727,8 +726,18 @@ export async function openWorkspace(
     }
     // The registries exist from the first open, so watches attach to them.
     await harness.commit(async (tx) => {
-      for (const familiar of await ensureConversations(tx)) {
-        await checkFromNow(tx, familiar)
+      const missingWatches = Object.entries(
+        (await tx.doc(Familiars)).familiars,
+      ).filter(([, record]) => record.watching === undefined)
+      // Scan every chat before creating any conversation. The first table
+      // write prevents further scans in this transaction.
+      for (const [id] of missingWatches) {
+        await checkFromNow(tx, Number(id) as FamiliarId)
+      }
+      for (const [, record] of missingWatches) {
+        record.watching = (
+          await tx.createConversation({ ownership: { kind: 'ownerless' } })
+        ).id
       }
       await tx.doc(Rooms)
       await tx.doc(Shown)
