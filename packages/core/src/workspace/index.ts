@@ -695,11 +695,12 @@ export async function openWorkspace(
       stdio: options.mcpStdio,
       secrets: options.secrets,
       questions,
+      monitorCount: (connection) => monitors.countReaders({ connection }),
       // Losing a connection removes the monitors that read through it.
       commitRemoval: (source, remove) =>
         monitors.change(async (tx) => {
           if ('updates' in source) {
-            const count = monitors.watchingUpdates(source.updates)
+            const count = monitors.countReaders(source)
             if (count > source.confirmed) {
               throw new ConfirmMonitorRemoval(count)
             }

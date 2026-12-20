@@ -94,6 +94,9 @@ export const mcpRoutes = (mcp: McpApi) =>
         return c.body(null, 204)
       },
     )
+    .get('/:name/monitor-count', can('mcp.remove'), (c) =>
+      c.json({ count: mcp.monitorCount(c.req.param('name')) }, 200),
+    )
     .delete('/:name', can('mcp.remove'), async (c) => {
       await mcp.remove(c.req.param('name'))
       return c.body(null, 204)

@@ -154,6 +154,9 @@ export const workspaceCommands = (api: Api) => ({
       ),
   },
   mcp: {
+    monitorCount: async (name: string): Promise<number> =>
+      (await read(api.mcp[':name']['monitor-count'].$get({ param: { name } })))
+        .count,
     add: (server: McpServer) => succeed(api.mcp.$post({ json: server })),
     remove: (name: string) =>
       succeed(api.mcp[':name'].$delete({ param: { name } })),

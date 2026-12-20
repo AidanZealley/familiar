@@ -87,6 +87,7 @@ export async function createMcp(
     secrets?: SecretStore
     stdio?: McpStdioFactory
     questions?: Pick<QuestionsApi, 'ask'>
+    monitorCount(name: string): number
     /** Remove dependent monitors in the same commit as losing their source. */
     commitRemoval<T>(
       source: { connection: string } | { updates: string; confirmed: number },
@@ -146,6 +147,7 @@ export async function createMcp(
     start(entry.server, await committedChoices(name))
   }
   const api: McpApi = {
+    monitorCount: options.monitorCount,
     add: (input) =>
       edit(async () => {
         const server = parseServer(input)

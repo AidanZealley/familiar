@@ -506,8 +506,6 @@ async function conflicts(
           : `They stopped "${stopped.title}" before: watch it again only if they ask for it now (asked: true).`,
       )
     }
-  }
-  if (typeof by === 'object') {
     const covered = Object.values(mine.monitors).find(overlaps)
     if (covered) {
       throw new MonitorError(

@@ -93,6 +93,7 @@ export type McpApi = {
    * transport the host passed; a missing or failing one shows as `failed`.
    */
   add(server: McpServer): Promise<void>
+  monitorCount(name: string): number
   remove(name: string): Promise<void>
   reconnect(name: string): Promise<void>
   setListenForUpdates(

@@ -524,6 +524,7 @@ test('a monitor needs a connection its Familiar uses, and goes with it', async (
 
   await familiar.setCapabilities({ mcp: ['printer'] })
   await watch(STATUS)
+  expect(host.workspace().mcp.monitorCount('printer')).toBe(1)
   await host.workspace().mcp.remove('printer')
   expect(await familiar.monitors.list()).toEqual([])
 })
