@@ -20,7 +20,7 @@ If nothing can tell it what you ask about, it says so and offers a webhook or a 
 
 The Familiar picks how to watch it from how you ask:
 
-- "**When** a build fails" is an event: you get a notice each time. The same thing again within a minute adds to that notice, which then says **5 times**.
+- "**When** a build fails" is an event: you get a notice each time. Repeats less than a minute apart share one notice. If the doorbell rings five times, the card updates to **5 times** a minute after the last ring.
 - "**If** the freezer is above -10 °C" is a state: you get one notice when it becomes true, and the next once it has stopped and started again.
 
 Two Familiars can watch the same sensor for different conditions. Quill can tell you when the washing machine finishes and Moss can tell you when it reports an error. If both would alert you for the same condition after the same length of time, only the first Familiar sets it up.
@@ -29,7 +29,9 @@ A monitor can stop by itself. Say "just this once" to end it after its first not
 
 ## Suggested monitors
 
-A Familiar can also set up a monitor without being asked, if it has a webhook that has had a message or a connection that offers resources. Ten minutes after a conversation goes quiet, it looks at what people said since its last look. If someone clearly cares about something it can watch, such as a tank that keeps filling overnight, it sets up a monitor and leaves one line in the room, such as "Spool is keeping an eye on the dehumidifier tank", with a **Stop** button.
+A Familiar can start watching during a conversation without an explicit request. For example, you might mention that the dehumidifier tank keeps filling overnight. The Familiar needs a webhook that has received a message or a connection that offers a resource it can watch.
+
+Ten minutes after the conversation goes quiet, the Familiar checks for anything it missed. If it sets up a monitor then, it leaves a line in the room such as "Spool is keeping an eye on the dehumidifier tank" with a **Stop** button.
 
 It never makes one for:
 
@@ -37,7 +39,7 @@ It never makes one for:
 - a question about how something is now
 - something it already watches, or that you stopped
 
-If its condition is already true when it's made, it waits for the next time instead of telling you what you just said.
+If a condition is already true when the quiet-time check sets up a monitor, the Familiar waits for the next occurrence before telling you.
 
 ## Notices
 

@@ -238,15 +238,7 @@ export function toRoomTranscript(
       .filter((entry) => entry.kind === REPLY_KIND)
       .map((entry) => (entry.data as unknown as ReplyData).cause),
   )
-  const runs = noticeRuns(entries)
-  const counts = new Map(
-    entries
-      .filter((entry) => entry.kind === REPEATS_KIND)
-      .map((entry) => {
-        const { occurrence, count } = entry.data as unknown as RepeatsData
-        return [occurrence, count]
-      }),
-  )
+  const notices = noticeUpdates(entries)
   const replying: ReplyingFamiliar[] = []
   for (const turn of Object.values(turns)) {
     if (turn.status !== 'running') {
@@ -275,14 +267,7 @@ export function toRoomTranscript(
       if (row.entry.kind === SCHEDULED_KIND && !answered.has(row.entry.id)) {
         continue
       }
-      items.push(
-        ...toItems(
-          row.entry,
-          retryable.has(row.entry.id),
-          runs.get(row.entry.id) ?? {},
-          counts,
-        ),
-      )
+      items.push(...toItems(row.entry, retryable.has(row.entry.id), notices))
     } else if (row.kind === 'gap') {
       items.push({
         type: 'gap',
@@ -323,10 +308,16 @@ function retryableIn(entries: readonly EntryRecord[], turns: RoomActivity) {
   )
 }
 
-/** Each notice's runs, by its entry ID, from the room's tool-run entries. */
-function noticeRuns(entries: readonly EntryRecord[]) {
-  const notices = new Map<number, NoticeRuns>()
+/** Runs reference the notice entry. Repeat counts reference its occurrence. */
+function noticeUpdates(entries: readonly EntryRecord[]) {
+  const byNotice = new Map<number, NoticeRuns>()
+  const counts = new Map<string, number>()
   for (const entry of entries) {
+    if (entry.kind === REPEATS_KIND) {
+      const { occurrence, count } = entry.data as unknown as RepeatsData
+      counts.set(occurrence, count)
+      continue
+    }
     if (entry.kind !== TOOL_RUN_KIND) {
       continue
     }
@@ -334,20 +325,19 @@ function noticeRuns(entries: readonly EntryRecord[]) {
     if (!from) {
       continue
     }
-    const runs = notices.get(from.notice) ?? {}
-    notices.set(from.notice, runs)
+    const runs = byNotice.get(from.notice) ?? {}
+    byNotice.set(from.notice, runs)
     if (runs[from.action]?.outcome !== 'done') {
       runs[from.action] = { outcome, ...(message && { message }) }
     }
   }
-  return notices
+  return { byNotice, counts }
 }
 
 function toItems(
   entry: EntryRecord,
   retryable: boolean,
-  runs: NoticeRuns,
-  counts: ReadonlyMap<string | undefined, number>,
+  notices: ReturnType<typeof noticeUpdates>,
 ): TranscriptItem[] {
   const id = `entry:${entry.id}`
   switch (entry.kind) {
@@ -399,14 +389,14 @@ function toItems(
     }
     case NOTICE_KIND: {
       const notice = entry.data as unknown as NoticeData
-      const count = counts.get(notice.occurrence)
+      const count = notice.occurrence && notices.counts.get(notice.occurrence)
       return [
         {
           ...notice,
           type: 'notice',
           id,
           entry: entry.id,
-          runs,
+          runs: notices.byNotice.get(entry.id) ?? {},
           ...(count && { count }),
         },
       ]

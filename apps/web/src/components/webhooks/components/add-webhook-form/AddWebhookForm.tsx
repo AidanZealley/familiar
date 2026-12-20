@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { LoadingButton } from '@/components/loading-button'
 import { Button } from '@/components/ui/button'
@@ -17,15 +17,11 @@ import type { AddWebhookFormProps } from './types'
 
 export const AddWebhookForm = ({ onAdded }: AddWebhookFormProps) => {
   const id = useId()
-  const client = useQueryClient()
   const [name, setName] = useState('')
   const add = useMutation({
+    mutationKey: webhooksQuery.queryKey,
     mutationFn: () => workspace.webhooks.add(name),
-    onSuccess: async (webhook) => {
-      // Its page shows only once the list has it.
-      await client.invalidateQueries({ queryKey: webhooksQuery.queryKey })
-      onAdded(webhook.id)
-    },
+    onSuccess: (webhook) => onAdded(webhook.id),
   })
 
   return (

@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Switch } from '@/components/ui/switch'
 import { webhooksQuery } from '@/components/webhooks'
@@ -13,13 +13,10 @@ export const WebhookSwitch = ({ familiar, webhook }: WebhookSwitchProps) => {
   const monitors = useFamiliar(liveMonitors)
   const count = monitors && affectedMonitors(monitors, { webhook: webhook.id })
   const enabled = webhook.familiars.includes(familiar.id)
-  const client = useQueryClient()
   const use = useMutation({
+    mutationKey: webhooksQuery.queryKey,
     mutationFn: (on: boolean) =>
       workspace.webhooks.use(familiar.id, webhook.id, on),
-    // Returned, so it's pending until the list has the change.
-    onSettled: () =>
-      client.invalidateQueries({ queryKey: webhooksQuery.queryKey }),
   })
 
   return (

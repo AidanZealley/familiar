@@ -18,9 +18,9 @@ export const NoticeAfter = ({
 }: NoticeAfterProps) => (
   <Marker>
     <MarkerIcon>
-      {after.kind === 'stopped' ? <EyeSlashIcon /> : <BellSlashIcon />}
+      {after.outcome === 'stopped' ? <EyeSlashIcon /> : <BellSlashIcon />}
     </MarkerIcon>
-    <MarkerContent>{WORDS[after.kind]}</MarkerContent>
+    <MarkerContent>{WORDS[after.outcome]}</MarkerContent>
     {canUndo && (
       <Button
         variant="link"

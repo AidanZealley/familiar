@@ -37,12 +37,7 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
   const { familiar, monitor: id } = notice
   const less = useMutation({
     mutationFn: () => workspace.monitors.seeLess(familiar, id),
-    onSuccess: (stepped) =>
-      setAfter(
-        stepped.outcome === 'quieter'
-          ? { kind: 'quieter', was: stepped.was, now: stepped.now }
-          : { kind: 'asking' },
-      ),
+    onSuccess: setAfter,
   })
   const undo = useMutation({
     mutationFn: (was: Proactivity) =>
@@ -51,21 +46,12 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
   })
   const stop = useMutation({
     mutationFn: () => workspace.monitors.remove(familiar, id),
-    onSuccess: () => setAfter({ kind: 'stopped' }),
+    onSuccess: () => setAfter({ outcome: 'stopped' }),
   })
   const error = less.error ?? undo.error ?? stop.error
-  const asking = after?.kind === 'asking'
-  const stopped = after?.kind === 'stopped'
+  const asking = after?.outcome === 'ask'
+  const stopped = after?.outcome === 'stopped'
   const values = valuesLine(notice)
-
-  const seeLess = () => {
-    // Quiet is the bottom: only the person stops it.
-    if (monitor?.proactivity === 'quiet') {
-      setAfter({ kind: 'asking' })
-    } else {
-      less.mutate()
-    }
-  }
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
@@ -91,7 +77,10 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
           </CardTitle>
           {monitor && !asking && !stopped && (
             <CardAction>
-              <NoticeMenu title={notice.title} onSeeLess={seeLess} />
+              <NoticeMenu
+                title={notice.title}
+                onSeeLess={() => less.mutate()}
+              />
             </CardAction>
           )}
         </CardHeader>
@@ -137,7 +126,7 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
                   disabled={stop.isPending}
                   onClick={() => {
                     stop.reset()
-                    setAfter({ kind: 'kept' })
+                    setAfter({ outcome: 'kept' })
                   }}
                 >
                   Keep, quietly
@@ -150,14 +139,17 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
               {error.message}
             </p>
           )}
-          {after && after.kind !== 'asking' && (
+          {after && after.outcome !== 'ask' && (
             <NoticeAfter
               after={after}
               canUndo={
-                after.kind === 'quieter' && monitor?.proactivity === after.now
+                after.outcome === 'quieter' &&
+                monitor?.proactivity === after.now
               }
               undoing={undo.isPending}
-              onUndo={() => after.kind === 'quieter' && undo.mutate(after.was)}
+              onUndo={() =>
+                after.outcome === 'quieter' && undo.mutate(after.was)
+              }
             />
           )}
         </CardContent>
