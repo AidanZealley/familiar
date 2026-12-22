@@ -1,4 +1,9 @@
-import type { ImageRef, Transcript, TranscriptItem } from '@familiar-ai/client'
+import type {
+  ImageRef,
+  Question,
+  Transcript,
+  TranscriptItem,
+} from '@familiar-ai/client'
 import type { Spec } from 'gencn'
 import { shownCard } from '../components/chat/components/live-card/shown'
 
@@ -82,6 +87,13 @@ function* posted(
   }
 }
 
+/** What `familiar` has waited longest for the person to answer, if anything. */
+export const waitingQuestion = (
+  { replying }: Pick<Transcript, 'replying'>,
+  familiar: number,
+): Question | undefined =>
+  replying.find((reply) => reply.familiar === familiar)?.questions?.[0]
+
 /**
  * The newest thing `familiar` said in `transcript`: a reply being written, else
  * its last reply or notice with anything to show. While it thinks, that's
@@ -93,13 +105,6 @@ export const latestMessage = (
 ): LatestMessage | undefined => {
   const messages = posted(items, familiar)
   const now = replying.find((reply) => reply.familiar === familiar)
-  if (now?.questions?.length) {
-    return {
-      id: 'question',
-      after: messages.next().value?.id,
-      text: 'I have a question for you in the app.',
-    }
-  }
   if (now?.text) {
     return {
       id: 'live',

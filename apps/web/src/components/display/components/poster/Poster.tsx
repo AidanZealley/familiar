@@ -1,10 +1,15 @@
 import { RoomProvider } from '@familiar-ai/client/react'
 import { useMemo, useState } from 'react'
-import { latestMessage, type Media } from '@/lib/latest-message'
+import {
+  latestMessage,
+  waitingQuestion,
+  type Media,
+} from '@/lib/latest-message'
 import { useChat } from '../../chat'
 import type { Mood } from '../../types'
 import { MediaPage } from '../media-page'
 import { MessagePage } from '../message-page'
+import { QuestionPage } from '../question-page'
 import type { PosterProps } from './types'
 
 const nameOf = (media: Media) =>
@@ -17,7 +22,7 @@ const nameOf = (media: Media) =>
 /**
  * One Familiar, filling the screen with its own colour: its face and the newest
  * thing it said in the person's chat with it, as it's written, or what that
- * showed.
+ * showed. A question it's waiting on is in front of either.
  */
 export const Poster = ({ character, onHome }: PosterProps) => {
   const { familiar } = character
@@ -26,6 +31,7 @@ export const Poster = ({ character, onHome }: PosterProps) => {
     () => transcript && latestMessage(transcript, familiar.id),
     [transcript, familiar.id],
   )
+  const question = transcript && waitingQuestion(transcript, familiar.id)
   /**
    * The message opened over what it showed. By its ID, so anything newer is in
    * front by itself.
@@ -43,7 +49,7 @@ export const Poster = ({ character, onHome }: PosterProps) => {
     <div className="relative h-full">
       {room && media && (
         // It carries on behind the message, so going back is instant.
-        <div className="h-full" inert={isReading}>
+        <div className="h-full" inert={isReading || !!question}>
           <RoomProvider store={room}>
             <MediaPage
               character={character}
@@ -57,7 +63,7 @@ export const Poster = ({ character, onHome }: PosterProps) => {
         </div>
       )}
       {isReading && (
-        <div className="absolute inset-0">
+        <div className="absolute inset-0" inert={!!question}>
           <MessagePage
             character={character}
             mood={mood}
@@ -69,6 +75,18 @@ export const Poster = ({ character, onHome }: PosterProps) => {
             onReturn={() => setReading(undefined)}
             onHome={onHome}
           />
+        </div>
+      )}
+      {room && question && (
+        <div className="absolute inset-0">
+          <RoomProvider store={room}>
+            <QuestionPage
+              key={question.id}
+              character={character}
+              question={question}
+              onHome={onHome}
+            />
+          </RoomProvider>
         </div>
       )}
     </div>

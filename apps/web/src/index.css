@@ -187,6 +187,17 @@
   }
 }
 
+/* A button that arrives by itself can't be hit by a tap meant for what was there. */
+@theme {
+  --animate-safe-arrival: safe-arrival 700ms;
+  @keyframes safe-arrival {
+    from,
+    99% {
+      visibility: hidden;
+    }
+  }
+}
+
 /* The hourglass spinner shows one of its frames at a time, in turn. */
 @theme {
   --animate-hourglass: hourglass 1500ms step-end infinite;

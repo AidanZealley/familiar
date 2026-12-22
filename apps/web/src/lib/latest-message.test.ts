@@ -1,7 +1,7 @@
-import type { Transcript, TranscriptItem } from '@familiar-ai/client'
+import type { Question, Transcript, TranscriptItem } from '@familiar-ai/client'
 import { expect, test, vi } from 'vitest'
 import { SHOW_CARD } from '../cards/catalog'
-import { latestMessage } from './latest-message'
+import { latestMessage, waitingQuestion } from './latest-message'
 
 // Opens the workspace's stream as it loads.
 vi.mock('./familiar', () => ({}))
@@ -83,4 +83,15 @@ test('a reply follows the same message while it is written and once it is posted
   const done = said([before, reply('entry:2:0', ''), reply('entry:2:1', 'Now')])
   expect(live?.after).toBe('entry:1')
   expect(done).toMatchObject({ id: 'entry:2', after: 'entry:1' })
+})
+
+test('a question waits beside the last message, oldest first and only its own', () => {
+  const [first, second] = ['q1', 'q2'].map((id) => ({ id }) as Question)
+  const replying = [
+    { familiar: 2, questions: [second!] },
+    { familiar: 1, questions: [first!, second!] },
+  ]
+  expect(waitingQuestion({ replying }, 1)).toBe(first)
+  expect(waitingQuestion({ replying: [{ familiar: 1 }] }, 1)).toBeUndefined()
+  expect(said([reply('a', 'Before')], replying)?.text).toBe('Before')
 })
