@@ -6,7 +6,7 @@ import { defineConfig } from 'vite'
 
 // PORT moves the web app, and the demo daemon to the port after it, so demos
 // from several worktrees can run at once.
-const { PORT, FAMILIAR_DEMO_PORT, FAMILIAR_API } = process.env
+const { PORT, FAMILIAR_DEMO_PORT, FAMILIAR_API, RELEASE_VERSION } = process.env
 const demoPort = FAMILIAR_DEMO_PORT ?? (PORT ? Number(PORT) + 1 : 4318)
 
 export default defineConfig({
@@ -15,6 +15,13 @@ export default defineConfig({
     react(),
     tailwindcss(),
   ],
+  define: {
+    // The release this build is packaged as, as the daemon's bundle names it;
+    // empty for any other build. See `reloadFor`.
+    'import.meta.env.FAMILIAR_VERSION': JSON.stringify(
+      (RELEASE_VERSION ?? '').replace(/^v/, ''),
+    ),
+  },
   resolve: {
     alias: {
       '@': resolve(import.meta.dirname, './src'),

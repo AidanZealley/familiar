@@ -56,17 +56,16 @@ async function fetchInfo(signal?: AbortSignal): Promise<UpdateInfo | null> {
   return (await response.json()) as UpdateInfo
 }
 
-/** The version the daemon ran when this page loaded, which its code is. */
-let pageVersion: string | undefined
-
 /**
- * The version to reload for, once the daemon runs another than this page
- * was loaded from.
+ * The version to reload for, once the daemon runs another than this page's
+ * code, whose version is built in. Undefined where either has none: a source
+ * checkout, the demo, or a host that updates itself.
  */
-export const reloadFor = (info: UpdateInfo) =>
-  info.installed && pageVersion && info.installed.version !== pageVersion
-    ? info.installed.version
-    : undefined
+export const reloadFor = (info: UpdateInfo | null) => {
+  const page = import.meta.env.FAMILIAR_VERSION
+  const running = info?.installed?.version
+  return page && running && running !== page ? running : undefined
+}
 
 /**
  * The installation's version and its current or last update. Null where
@@ -76,11 +75,7 @@ export const reloadFor = (info: UpdateInfo) =>
  */
 export const updateQuery = queryOptions({
   queryKey: ['update'],
-  queryFn: async () => {
-    const info = await fetchInfo()
-    pageVersion ??= info?.installed?.version
-    return info
-  },
+  queryFn: () => fetchInfo(),
   retry: false,
   refetchInterval: (query) =>
     isUpdating(query.state.data?.last) ? 1000 : false,

@@ -9,6 +9,7 @@ import { useComputerView } from '@/lib/computer-view'
 import { connectionProblems } from '@/lib/connection-problems'
 import { dialogSearch } from '@/lib/dialogs'
 import { useWorkspace } from '@/lib/familiar'
+import { useReloadNotice } from '@/lib/reload-notice'
 import { useTheme } from '@/lib/theme'
 
 // Below a conversation's header, clear of the composer on a phone.
@@ -24,6 +25,7 @@ const Shell = () => {
   const { theme } = useTheme()
   const home = useMatch({ from: '/', shouldThrow: false }) !== undefined
   const fullScreen = useComputerView().view === 'full'
+  useReloadNotice()
 
   return (
     <div className="flex h-(--app-height) overflow-hidden">
