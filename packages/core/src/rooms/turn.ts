@@ -82,7 +82,7 @@ type ChatInput =
   | {
       kind: typeof MESSAGE_KIND
       data: MessageData &
-        Required<Omit<MessageData, 'images' | 'files' | 'note'>>
+        Required<Omit<MessageData, 'images' | 'files' | 'note' | 'forwardedBy'>>
     }
   | { kind: typeof SCHEDULED_KIND; data: ScheduledData & Required<InRoom> }
   | { kind: typeof RELAY_KIND; data: RelayData & Required<InRoom> }
@@ -159,10 +159,15 @@ const deliveryHandlers = new Map<string, PrepareInput>([
   [
     MESSAGE_KIND,
     (cause, where) => {
-      const { author, text, note, images, files } =
+      const { author, text, note, forwardedBy, images, files } =
         cause.data as RoomMessageData
       return {
-        input: formatMessage({ author, note, text: withFiles(text, files) }),
+        input: formatMessage({
+          author,
+          note,
+          forwardedBy,
+          text: withFiles(text, files),
+        }),
         query: text,
         entry: {
           kind: MESSAGE_KIND,
@@ -170,6 +175,7 @@ const deliveryHandlers = new Map<string, PrepareInput>([
             author,
             text,
             ...(note !== undefined && { note }),
+            ...(forwardedBy && { forwardedBy }),
             ...(images?.length && { images: images.length }),
             ...(files && { files }),
             ...where,

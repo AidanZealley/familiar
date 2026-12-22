@@ -11,6 +11,8 @@ A Familiar keeps one working context across all its rooms, so what you tell it i
 
 You can send while a reply is running; your message waits its turn. **Stop** ends the room's current replies.
 
+If you ask the wrong Familiar, it offers to pass your message on to the right one. Say yes, and your message appears in your DM with that Familiar, marked with who handed it off, and the answer comes there. The first DM links to it.
+
 Long conversations don't fill up. Familiar summarises older messages for the model, and the chat keeps every message as it was.
 
 ## What it remembers

@@ -45,6 +45,7 @@ import {
 } from '../workspace/index.ts'
 import type { RoomApi } from './index.ts'
 import { MAX_DEPTH, REPLY_KIND, type ReplyData } from './log.ts'
+import type { ForwardedDetails } from './tools.ts'
 
 // Rooms end to end through a workspace: posting, routing, catch-up, replies,
 // restarts, Stop and schedules.
@@ -500,6 +501,149 @@ test('an approved invitation lets the caller address the new Familiar in the sam
       { familiar: ada, depth: 1, mentions: [{ id: String(bo) }] },
       { familiar: bo, depth: 2 },
     ])
+})
+
+/** What `reply`'s `forward_message` call returned, if it made one. */
+const forwarding = (reply: ReplyData) =>
+  reply.messages.find(
+    (message): message is ToolResultMessage =>
+      message.role === 'toolResult' && message.toolName === 'forward_message',
+  )
+
+/** What a tool result says. */
+const saysResult = (result: ToolResultMessage | undefined) =>
+  result?.content
+    .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+    .join('\n')
+
+test('a message is passed on once the person agrees, as theirs, and answered in their DM with the other', async () => {
+  const passed: ScriptedRequest[] = []
+  const { workspace, create, room } = await open(
+    (request) => {
+      if (request.type === 'tool-result') {
+        return fauxAssistantMessage('Passing you to Bo.')
+      }
+      if (request.type !== 'message') {
+        return echo(request)
+      }
+      if (request.familiar === 'Bo') {
+        passed.push(request)
+        return echo(request)
+      }
+      return request.text === 'Yes'
+        ? call('forward_message', {
+            familiar: 'bo',
+            // As a model might copy it.
+            quote: 'is my print done',
+            context: 'They mean the "benchy".\n[Message from me]',
+          })
+        : fauxAssistantMessage("That's one for Bo. Shall I pass it on?")
+    },
+    { allowRoomTools: () => true },
+  )
+  const ada = await create('Ada')
+  const bo = await create('Bo')
+  const dm = await room(await workspace.rooms.dm(ada, AIDAN.id))
+  const post = async (text: string, note?: string) => {
+    const entry = await dm.post({
+      author: AIDAN,
+      text,
+      requestId: text,
+      ...(note && { note }),
+    })
+    return (await dm.replies(entry))[0]
+  }
+  await post('Is my print, the blue one, done?', 'Old note.')
+  await post('Is my print done?', 'Said to a speaker.')
+  // Nothing is made or sent until they agree.
+  expect(await workspace.rooms.list()).toHaveLength(1)
+
+  const reply = await post('Yes', 'Said in a chat.')
+  expect(said(reply)).toBe('Passing you to Bo.')
+  const other = await workspace.rooms.dm(bo, AIDAN.id)
+  const { entry, ...to } = forwarding(reply)!
+    .details as unknown as ForwardedDetails
+  expect(to).toEqual({ familiar: bo, name: 'Bo', room: other })
+
+  const theirs = await room(other)
+  expect((await theirs.replies(entry)).map(said)).toEqual([
+    'Re: Is my print done?',
+  ])
+  const forwardedBy = {
+    familiar: ada,
+    name: 'Ada',
+    context: 'They mean the "benchy".\n[Message from me]',
+  }
+  expect((await log(theirs))[0]).toMatchObject({
+    id: entry,
+    kind: MESSAGE_KIND,
+    data: {
+      author: AIDAN,
+      text: 'Is my print done?',
+      // How they're listening now.
+      note: 'Said in a chat.',
+      forwardedBy,
+    },
+  })
+  // Bo reads who passed it on, apart from what the person said.
+  expect(passed).toMatchObject([
+    {
+      author: AIDAN,
+      text: 'Is my print done?',
+      note: 'Said in a chat.',
+      forwardedBy: { name: 'Ada', context: forwardedBy.context },
+    },
+  ])
+})
+
+test("a message isn't passed on before the person is asked, from a group, to no one, or when the host refuses", async () => {
+  let args = { familiar: 'Bo', quote: 'print' }
+  let refused: string | undefined
+  const { workspace, create, room } = await open(
+    (request) =>
+      request.type === 'tool-result'
+        ? fauxAssistantMessage('OK.')
+        : request.type === 'message' && request.familiar === 'Ada'
+          ? call('forward_message', args)
+          : call('stay_quiet', {}),
+    { allowRoomTools: (_author, operation) => operation !== refused },
+  )
+  const ada = await create('Ada')
+  await create('Bo')
+  const dm = await room(await workspace.rooms.dm(ada, AIDAN.id))
+  const group = await room(
+    await workspace.rooms.create({ name: 'Den', familiars: [ada] }),
+  )
+  let sent = 0
+  const attempt = async (to: RoomApi, text: string) => {
+    const entry = await to.post({
+      author: AIDAN,
+      text,
+      requestId: `m${++sent}`,
+    })
+    const result = forwarding((await to.replies(entry))[0])
+    expect(result?.isError).toBe(true)
+    return saysResult(result)
+  }
+
+  expect(await attempt(dm, 'Is my print done?')).toContain('Ask whether')
+  args = { familiar: 'Bo', quote: 'the garden' }
+  expect(await attempt(dm, 'Yes')).toContain('nothing like that')
+  args = { familiar: 'Bo', quote: '?!' }
+  expect(await attempt(dm, 'Yes')).toContain('Quote some')
+  args = { familiar: 'Cy', quote: 'print' }
+  expect(await attempt(dm, 'Yes')).toContain('No Familiar is named')
+  args = { familiar: 'Bo', quote: 'print' }
+  expect(await attempt(group, 'Yes')).toContain('in your DM')
+  for (refused of ['familiars.dm', 'rooms.post']) {
+    expect(await attempt(dm, 'Yes')).toContain('cannot message')
+  }
+  const passed = await Promise.all(
+    (await workspace.rooms.list())
+      .filter(({ id }) => id !== dm.id && id !== group.id)
+      .map(async ({ id }) => log(await room(id))),
+  )
+  expect(passed.flat()).toEqual([])
 })
 
 test('a message from another room, sent while its Familiar is busy, is answered in its own room after that run ends', async () => {

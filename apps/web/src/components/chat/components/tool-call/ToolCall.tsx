@@ -4,7 +4,9 @@ import { useFamiliars } from '@/lib/workspace'
 import { useComputerControl, useHandBack } from '@/lib/computer-control'
 import { partNames } from '@/lib/computers'
 import { Activity } from '../activity'
+import { ForwardedTo } from './components/forwarded-to'
 import { NestedCalls } from './components/nested-calls'
+import { forwardedTo } from './forwarded'
 import { toolLabel } from './label'
 import type { ToolCallProps } from './types'
 
@@ -23,6 +25,7 @@ export const ToolCall = ({ call, familiar }: ToolCallProps) => {
       : 'desktop'
   const held = useComputerControl(id, part) === 'held'
   const handBack = useHandBack()
+  const forwarded = forwardedTo(call)
   // A script reads as itself, not as JSON with its newlines escaped.
   const script =
     call.name === 'codemode' && typeof call.arguments.code === 'string'
@@ -62,6 +65,7 @@ export const ToolCall = ({ call, familiar }: ToolCallProps) => {
           </Button>
         )}
       </div>
+      {forwarded && <ForwardedTo to={forwarded} />}
       {call.calls && <NestedCalls calls={call.calls} />}
     </div>
   )

@@ -17,6 +17,7 @@ import type {
 } from '@earendil-works/pi-durable/codemode'
 import type {
   Author,
+  ForwardedBy,
   HANDOFF_KIND as CoreHandoffKind,
   TOOL_RUN_KIND as CoreToolRunKind,
   ToolRunData,
@@ -108,6 +109,8 @@ export type TranscriptItem =
       at: number
       /** Whom it addresses, by span of the text. */
       mentions?: Mention[]
+      /** The Familiar that passed it on here from its own DM, if one did. */
+      forwardedBy?: ForwardedBy
     }
   | {
       type: 'reply'
@@ -344,7 +347,7 @@ function toItems(
   const id = `entry:${entry.id}`
   switch (entry.kind) {
     case MESSAGE_KIND: {
-      const { author, text, images, files, at, mentions } =
+      const { author, text, images, files, at, mentions, forwardedBy } =
         entry.data as unknown as RoomMessageData
       return [
         {
@@ -360,6 +363,7 @@ function toItems(
           ...(files?.length && { files }),
           at,
           ...(mentions && { mentions }),
+          ...(forwardedBy && { forwardedBy }),
         },
       ]
     }

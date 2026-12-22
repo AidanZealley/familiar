@@ -99,6 +99,7 @@ export {
   WATCHING_KIND,
 } from './log.ts'
 export { RoomError } from './rooms.ts'
+export { FORWARD_MESSAGE, type ForwardedDetails } from './tools.ts'
 export type { Room, RoomChange, RoomId, RoomSetup } from './rooms.ts'
 export type { RoomListing, RoomsState, RoomTurn } from './listing.ts'
 export type { RoomActivity, TurnActivity } from './activity.ts'

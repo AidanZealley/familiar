@@ -19,6 +19,17 @@ export type Author = {
 }
 
 /**
+ * That a Familiar passed a person's message on from its own DM, once they
+ * agreed: who, by ID and by name then, and what it added for the one it
+ * went to. The message stays the person's, in their own words.
+ */
+export type ForwardedBy = {
+  familiar: ConversationId
+  name: string
+  context?: string
+}
+
+/**
  * A person's message as stored, without parsing the model's copy. `images`
  * counts what it carried: the model's copy has the images themselves, and a
  * line for each of its `files`. `note` is the host's context for it, such as
@@ -28,6 +39,7 @@ export type MessageData = {
   author: Author
   text: string
   note?: string
+  forwardedBy?: ForwardedBy
   images?: number
   files?: FileRef[]
 } & InRoom
@@ -253,45 +265,62 @@ export function admitNote(note: { text: string; requestId: string }) {
   return { text, requestId: `note:${JSON.stringify(requestId)}` }
 }
 
-/**
- * An author, or just a name, as JSON that stays on one line even when a host
- * supplies control characters.
- */
-export const formatAuthor = (author: Author | string) =>
-  JSON.stringify(author).replace(
+/** `value` as JSON that stays on one line whatever its strings hold. */
+const oneLine = (value: object | string) =>
+  JSON.stringify(value).replace(
     /[\u007f-\u009f\u2028\u2029]/g,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
   )
 
 /**
+ * An author, or just a name, as JSON that stays on one line even when a host
+ * supplies control characters.
+ */
+export const formatAuthor = (author: Author | string) => oneLine(author)
+
+/** What the model's copy of a person's message says. */
+type MessageLines = Pick<MessageData, 'author' | 'text' | 'note'> & {
+  forwardedBy?: Pick<ForwardedBy, 'name' | 'context'>
+}
+
+/**
  * What the model sees for a person's message: a first line naming the author,
- * a line with the host's note if it has one, then their words unchanged. The
- * author and note are JSON strings, with Unicode line breaks escaped too, so
- * neither can end its line or the quotes early.
+ * a line saying which Familiar passed it on, if one did, a line with the
+ * host's note if it has one, then their words unchanged. What each line holds
+ * is JSON, with Unicode line breaks escaped too, so none can end its line or
+ * the quotes early.
  */
 export const formatMessage = ({
   author,
   text,
   note,
-}: Pick<MessageData, 'author' | 'text' | 'note'>) =>
+  forwardedBy,
+}: MessageLines) =>
   `[Message from ${formatAuthor(author)}]\n${
-    note === undefined ? '' : `[Note: ${formatAuthor(note)}]\n`
-  }${text}`
+    forwardedBy === undefined
+      ? ''
+      : `[Handed off by ${oneLine({
+          name: forwardedBy.name,
+          ...(forwardedBy.context && { context: forwardedBy.context }),
+        })}]\n`
+  }${note === undefined ? '' : `[Note: ${formatAuthor(note)}]\n`}${text}`
 
 /** `formatMessage` read back, or undefined for text it didn't write. */
-export const readMessage = (
-  text: string,
-): Pick<MessageData, 'author' | 'text' | 'note'> | undefined => {
-  const match = /^\[Message from (.*)\]\n(?:\[Note: (.*)\]\n)?([\s\S]*)$/.exec(
-    text,
-  )
+export const readMessage = (text: string): MessageLines | undefined => {
+  const match =
+    /^\[Message from (.*)\]\n(?:\[Handed off by (.*)\]\n)?(?:\[Note: (.*)\]\n)?([\s\S]*)$/.exec(
+      text,
+    )
   return match
     ? {
         author: JSON.parse(match[1]) as Author,
         ...(match[2] !== undefined && {
-          note: JSON.parse(match[2]) as string,
+          forwardedBy: JSON.parse(match[2]) as MessageLines['forwardedBy'],
         }),
-        text: match[3],
+        ...(match[3] !== undefined && {
+          note: JSON.parse(match[3]) as string,
+        }),
+        text: match[4],
       }
     : undefined
 }

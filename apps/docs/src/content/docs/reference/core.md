@@ -122,6 +122,7 @@ Each `RoomApi` has:
 - **Mentions** are `{ kind: 'familiar' | 'person', id, start, end }`, spanning an `@Name` in the text. A mention of a Familiar outside the room throws `MessageError`.
 - **Request IDs.** A repeated `requestId` from the same author posts once and returns the first entry. It's stored in the entry's data, so a client can match a pending message to it.
 - **Familiars talking to each other.** A reply goes to the other Familiars it mentions, or all of them. A chain stops being delivered at depth 10 since a person last spoke.
+- **Passing a message on.** With `allowRoomTools`, a Familiar in a DM can offer to pass a person's message to another with `forward_message`. Core posts the person's stored message in their DM with that Familiar, with `forwardedBy` in its data, and refuses the message being answered, so the person is asked first. `allow` is asked for `familiars.list`, `familiars.dm` and `rooms.post`.
 - **One input at a time.** Each Familiar handles one input at a time across all its rooms. A reply, with its tool calls, is posted once its run ends.
 - An archived room, or a removed Familiar's DM, throws `RoomError` on `post`.
 

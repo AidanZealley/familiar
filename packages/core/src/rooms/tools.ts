@@ -1,11 +1,15 @@
 import * as schema from '@earendil-works/pi-schema'
-import type { ToolRegistration } from '@earendil-works/pi-durable'
 import type { Allow, Operation, Resource } from '../access.ts'
+import { declineWaiting } from '../questions/index.ts'
 import {
+  MESSAGE_KIND,
   MESSAGE_LIMITS,
   type Author,
   type InRoom,
+  type MessageData,
 } from '../conversation/message.ts'
+import type { EntryId, ToolRegistration, Tx } from '@earendil-works/pi-durable'
+import { entriesOf } from '../pi/entries.ts'
 import { callInput, defineTool, toolAuthor } from '../tools.ts'
 import {
   Familiars,
@@ -16,11 +20,21 @@ import {
 import {
   appendPosting,
   mentionTokens,
+  post,
   REPLY_KIND,
   textMessages,
   type ReplyData,
+  type RoomMessageData,
 } from './log.ts'
-import { createRoom, Rooms, RoomError, updateRoom } from './rooms.ts'
+import {
+  createRoom,
+  dmWith,
+  Rooms,
+  RoomError,
+  updateRoom,
+  type RoomId,
+} from './rooms.ts'
+import { replyingIn } from './status.ts'
 import type { TurnTask } from './turn.ts'
 
 /** The tool a Familiar ends a turn with when it has nothing to say. */
@@ -54,6 +68,76 @@ function resolveNames(
     throw new RoomError('Name at least one other Familiar.')
   }
   return others
+}
+
+/** The tool a Familiar passes a person's message on to another with. */
+export const FORWARD_MESSAGE = 'forward_message'
+
+/**
+ * What a `forward_message` call did, as its result's details: whom the
+ * message went to, by ID and by name then, and the entry it was posted as
+ * in their DM. A host follows the answer from it.
+ */
+export type ForwardedDetails = {
+  familiar: FamiliarId
+  name: string
+  room: RoomId
+  entry: EntryId
+}
+
+/** How far back in a DM a message to pass on is looked for, in entries. */
+const FORWARD_REACH = 200
+
+/** `text` as its words alone, so a quote matches whatever its punctuation. */
+const wordsOf = (text: string) =>
+  ` ${text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .join(' ')} `
+
+/**
+ * The newest message by `author` in `room` that says `quote`, posted before
+ * `before`. Throws a RoomError the model can act on if there's none.
+ */
+async function quotedMessage(
+  tx: Tx,
+  room: RoomId,
+  author: Author,
+  quote: string,
+  before: EntryId,
+) {
+  const words = wordsOf(quote)
+  if (!words.trim()) {
+    throw new RoomError('Quote some of the words of the message to pass on.')
+  }
+  let answering = false
+  let read = 0
+  for await (const entry of entriesOf(tx, {
+    conversationId: room,
+    maxEntryId: before,
+  })) {
+    if (++read > FORWARD_REACH) {
+      break
+    }
+    const data = entry.data as unknown as RoomMessageData
+    if (
+      entry.kind !== MESSAGE_KIND ||
+      data.author.id !== author.id ||
+      !wordsOf(data.text).includes(words)
+    ) {
+      continue
+    }
+    if (entry.id !== before) {
+      return data
+    }
+    answering = true
+  }
+  throw new RoomError(
+    answering
+      ? "That's the message you're answering now. Ask whether to pass it on, end your turn, and call this once they agree."
+      : 'They said nothing like that here recently. Quote a few words of their message exactly.',
+  )
 }
 
 const namesParameter = () =>
@@ -208,5 +292,114 @@ export function roomTools(turn: TurnTask, allow?: Allow): ToolRegistration[] {
     },
   })
 
-  return [stayQuiet, create, add]
+  const forward = defineTool({
+    name: FORWARD_MESSAGE,
+    description:
+      "Pass on a message the person sent you in this DM to another Familiar, who answers it in their own DM with the person. The message goes in the person's own words, with its images and files. Ask first and end your turn: this can't pass on the message you're answering now, only one from before it.",
+    annotations: { destructiveHint: false },
+    parameters: schema.obj({
+      familiar: schema.str({ description: 'The Familiar’s full name' }),
+      quote: schema.str({
+        minLength: 1,
+        maxLength: MESSAGE_LIMITS.text,
+        description:
+          'Words copied exactly from the message to pass on, enough to tell it from others',
+      }),
+      context: schema.opt(
+        schema.str({
+          maxLength: MESSAGE_LIMITS.note,
+          description:
+            "What the other Familiar needs to know that the message doesn't say, in your words. They see nothing else of this conversation.",
+        }),
+      ),
+    }),
+    // A rerun finds the message already posted, by its request ID.
+    replay: 'safe',
+    execute: async ({ familiar, quote, context: added }, api, context) => {
+      const found = await api.commit(async (tx) => {
+        const input = await callInput(tx, api.taskId)
+        const { room, entry } = (input?.data ?? {}) as InRoom
+        const record =
+          room === undefined ? undefined : (await tx.doc(Rooms)).rooms[room]
+        if (
+          input?.kind !== MESSAGE_KIND ||
+          record?.kind !== 'dm' ||
+          entry === undefined
+        ) {
+          throw new RoomError(
+            'You can only pass on a message while answering someone in your DM.',
+          )
+        }
+        const { author, note } = input.data as MessageData
+        const caller = await familiarFor(tx, api.conversationId)
+        const registry = (await tx.doc(Familiars)).familiars
+        const [to] = resolveNames(registry, [familiar], caller)
+        const message = await quotedMessage(
+          tx,
+          room as RoomId,
+          author,
+          quote,
+          entry,
+        )
+        return {
+          to,
+          toName: registry[to].name,
+          from: { familiar: caller, name: registry[caller].name },
+          author,
+          message,
+          // How they're listening now, not when they first said it.
+          note,
+        }
+      }, context)
+      const { to, toName, from, author, message, note } = found
+      if (!(await mayInvite(author, 'familiars.dm', { familiar: to }))) {
+        throw new RoomError('The requester cannot message that Familiar.')
+      }
+      // Its own commit: making a DM writes, and posting reads first.
+      const room = await api.commit((tx) => dmWith(tx, to, author.id), context)
+      if (!(await mayInvite(author, 'rooms.post', { room }))) {
+        throw new RoomError('The requester cannot message that Familiar.')
+      }
+      const at = api.now()
+      const { entry } = await api.commit(async (tx) => {
+        // As when the person sends it: a Familiar waiting on them there
+        // gets this instead.
+        await declineWaiting(tx, await replyingIn(tx, room, [to]))
+        return post(
+          tx,
+          turn,
+          room,
+          {
+            kind: MESSAGE_KIND,
+            data: {
+              author,
+              text: message.text,
+              ...(note !== undefined && { note }),
+              forwardedBy: {
+                ...from,
+                ...(added?.trim() && { context: added.trim() }),
+              },
+              ...(message.images && { images: message.images }),
+              ...(message.files && { files: message.files }),
+              at,
+            },
+          },
+          `forward:${api.taskId}`,
+        )
+      }, context)
+      return {
+        ...text(
+          `Passed on to ${toName}, who answers in their own DM. Say so in a few words, and leave the answer to them.`,
+        ),
+        details: {
+          familiar: to,
+          name: toName,
+          room,
+          entry,
+        } satisfies ForwardedDetails,
+      }
+    },
+  })
+
+  return [stayQuiet, create, add, forward]
 }
