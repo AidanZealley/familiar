@@ -606,6 +606,23 @@ export async function openWorkspace(
         const timer = setTimeout(fire, delay)
         return () => clearTimeout(timer)
       })
+    // Through the connections, which exist further down, once anything reads.
+    const resources: Parameters<typeof createLive>[0]['resources'] = {
+      subscribe: (resource, listener) =>
+        mcp.resources.subscribe(resource, listener),
+      read: (resource) => mcp.resources.read(resource),
+      offered: async (familiar) => {
+        const { mcp: used } = await capabilities(familiar)
+        const offered = await Promise.all(
+          used.map(async (connection) =>
+            (await mcp.resources.list(connection).catch(() => [])).map(
+              (resource) => ({ connection, ...resource }),
+            ),
+          ),
+        )
+        return offered.flat()
+      },
+    }
     const monitors = createMonitors(harness, {
       tools: toolRuns,
       proactive,
@@ -632,23 +649,7 @@ export async function openWorkspace(
           ).mcp.includes(connection)
         )
       },
-      // Through the connections, which exist further down, once monitors run.
-      resources: {
-        subscribe: (resource, listener) =>
-          mcp.resources.subscribe(resource, listener),
-        read: (resource) => mcp.resources.read(resource),
-        offered: async (familiar) => {
-          const { mcp: used } = await capabilities(familiar)
-          const offered = await Promise.all(
-            used.map(async (connection) =>
-              (await mcp.resources.list(connection).catch(() => [])).map(
-                (resource) => ({ connection, ...resource }),
-              ),
-            ),
-          )
-          return offered.flat()
-        },
-      },
+      resources,
       now,
       setTimer,
       // Every change to who may read what goes through monitors.
@@ -662,8 +663,7 @@ export async function openWorkspace(
         }),
     })
     const live = createLive({
-      subscribe: (resource, listener) =>
-        mcp.resources.subscribe(resource, listener),
+      resources,
       tools: toolRuns,
       inRoom: async (room, familiar) => {
         const record = (await harness.snapshot(Rooms, context))?.rooms[room]
@@ -671,6 +671,7 @@ export async function openWorkspace(
       },
       connections: async (familiar) => (await capabilities(familiar)).mcp,
       webhook: monitors.latestOf,
+      webhooks: monitors.readableWebhooks,
       now,
       setTimer,
     })
@@ -684,6 +685,7 @@ export async function openWorkspace(
       notify: options.notify,
       timeZone: options.timeZone,
       connectionTools: toolRuns.list,
+      live,
       files,
     })
 

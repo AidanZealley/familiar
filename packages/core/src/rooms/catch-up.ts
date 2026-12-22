@@ -124,7 +124,7 @@ function line(
     const result =
       run.outcome === 'done' ? 'done' : `failed: ${run.message ?? ''}`
     return said(
-      `${run.author.name} ran ${whose} tool${run.from ? ' from a notice' : ''}`,
+      `${run.author.name} ran ${whose} tool${run.from ? ('card' in run.from ? ' from a card' : ' from a notice') : ''}`,
       `${run.tool} ${JSON.stringify(run.args)} → ${result}`,
     )
   }

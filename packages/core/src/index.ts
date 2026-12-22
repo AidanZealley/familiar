@@ -107,6 +107,7 @@ export {
   type RoomActivity,
   type TurnActivity,
   type NoticeAction,
+  type RunOrigin,
   type NoticeData,
   type RepeatsData,
   type WatchingData,
@@ -126,6 +127,7 @@ export {
 export {
   LIVE_POLL,
   type LiveApi,
+  type LiveOffer,
   type LiveRequest,
   type LiveSource,
   type LiveUpdate,

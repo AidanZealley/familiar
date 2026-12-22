@@ -235,9 +235,15 @@ export type ToolRunData = {
   at: number
   /** The request that ran it, so a client knows its own. */
   requestId: string
-  /** The notice whose action it was, by its entry and the action's index. */
-  from?: NoticeAction['from']
+  from?: RunOrigin
 }
+
+/**
+ * Where a person ran a tool from, which shows what came of it, so a host
+ * needn't list the run as well: a notice's action, by the notice's entry and
+ * the action's index, or a card, by the ID of the tool call that showed it.
+ */
+export type RunOrigin = { notice: EntryId; action: number } | { card: string }
 
 /** The entry kind a monitor's notice is posted as. */
 export const NOTICE_KIND = 'familiar.notice'
@@ -247,10 +253,7 @@ export const NOTICE_KIND = 'familiar.notice'
  * tools, fixed when the monitor was written. A person runs it with
  * `tools.run`, naming the notice in `from`.
  */
-export type NoticeAction = MonitorAction & {
-  /** Only on a run: which notice, and which of its actions. */
-  from?: { notice: EntryId; action: number }
-}
+export type NoticeAction = MonitorAction
 
 /**
  * What a Familiar's monitor tells people: a snapshot, never changed once

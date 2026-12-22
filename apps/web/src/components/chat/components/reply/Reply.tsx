@@ -1,6 +1,8 @@
 import { WarningCircleIcon, SquareIcon } from '@phosphor-icons/react'
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker'
 import { Message, MessageContent } from '@/components/ui/message'
+import { LiveCard } from '../live-card'
+import { shownCard } from '../live-card/shown'
 import { MessageFiles } from '../message-files'
 import { MessageImages } from '../message-images'
 import { ReplyText } from '../reply-text'
@@ -13,9 +15,19 @@ export const Reply = ({ reply }: ReplyProps) => (
   <Message className="text-sm">
     <MessageContent>
       {reply.thinking && <Thinking text={reply.thinking} />}
-      {reply.toolCalls.map((call) => (
-        <ToolCall key={call.id} call={call} familiar={reply.familiar} />
-      ))}
+      {reply.toolCalls.map((call) => {
+        const card = shownCard(call)
+        return card ? (
+          <LiveCard
+            key={call.id}
+            spec={card.spec}
+            familiar={reply.familiar}
+            call={call.id}
+          />
+        ) : (
+          <ToolCall key={call.id} call={call} familiar={reply.familiar} />
+        )
+      })}
       {reply.images && <MessageImages images={reply.images} />}
       {reply.files && <MessageFiles files={reply.files} />}
       {reply.text && <ReplyText text={reply.text} mentions={reply.mentions} />}

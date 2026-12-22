@@ -1,4 +1,5 @@
 import type { ToolCall } from '@familiar-ai/client'
+import { CARD_GUIDE, SHOW_CARD } from '@/cards/catalog'
 
 type Status = ToolCall['status']
 
@@ -44,6 +45,20 @@ export const toolLabel = (name: string, status: Status) => {
       running: 'Passing your message on…',
       done: 'Passed your message on',
       error: "Couldn't pass your message on",
+    }[status]
+  }
+  if (name === SHOW_CARD) {
+    return {
+      running: 'Making a card…',
+      done: 'Made a card',
+      error: 'Card needed fixing',
+    }[status]
+  }
+  if (name === CARD_GUIDE) {
+    return {
+      running: 'Looking at what a card can show…',
+      done: 'Looked at what a card can show',
+      error: "Couldn't look at what a card can show",
     }[status]
   }
   const shown = toolName(name)

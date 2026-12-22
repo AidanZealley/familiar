@@ -10,6 +10,7 @@ import type {
 import { OWNER_ID } from '../../serve.ts'
 import type { DemoClock } from '../clock.ts'
 import { seedMcp } from '../scenarios/mcp.ts'
+import { seedHome } from './devices.ts'
 import { createScript } from './script.ts'
 import type { Moment, RoomSeed, Said, Story } from './story.ts'
 
@@ -75,6 +76,7 @@ export async function seedHousehold(
     }
     familiars.set(name, id)
   }
+  await seedHome(workspace, ['Juniper'])
   const familiar = (name: string) => {
     const id = familiars.get(name)
     if (id === undefined) {

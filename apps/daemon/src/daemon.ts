@@ -9,6 +9,7 @@ import {
   fileSecretStore,
   lockDataDir,
 } from '@familiar-ai/core/node'
+import { cardsPlugin } from './cards/plugin.ts'
 import { settingsComputerLimit } from './computer-limit.ts'
 import { config, dataPath, deviceId } from './config.ts'
 import { stdioTransport } from './mcp-stdio.ts'
@@ -68,12 +69,14 @@ export async function serve() {
       notify: push.notify,
       plugins: await loadPlugins(config.pluginsDir, [
         webPlugin,
+        cardsPlugin,
         computer({ host: computers, exports: exportsIn(exported), files }),
       ]),
       // What Familiars call the owner, until they choose another name.
       people: [{ id: OWNER_ID, name: config.owner }],
-      // Web search and pages are useful to any Familiar; others opt in.
-      defaultCapabilities: { plugins: [webPlugin.name] },
+      // Web search and pages are useful to any Familiar, and cards do
+      // only what it already can; others opt in.
+      defaultCapabilities: { plugins: [webPlugin.name, cardsPlugin.name] },
       secrets: fileSecretStore(dataPath('secrets.json'), dataPath('vault.key')),
       mcpFetch: fetch,
       mcpStdio: stdioTransport,

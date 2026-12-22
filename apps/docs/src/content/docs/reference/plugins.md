@@ -82,6 +82,9 @@ What Familiar gives each tool call. It throws outside a Familiar.
 | `authorizedFetch(secret, input, init?)` | `fetch` with the named secret attached, if the request matches its declaration         |
 | `attachFile(name, bytes)`               | Attach a file to the reply for the person to download. Resolves to its `FileRef`       |
 | `askPrivately({ message, form })`       | Ask the person for values only this tool gets, such as a password                      |
+| `connectionTools()`                     | The Familiar's MCP tools as it has them now, each with whether it asks first           |
+| `live.offered()`                        | The MCP resources and webhooks the Familiar can follow, with each webhook's values     |
+| `live.read(source)`                     | A [live source](/familiar/reference/core/#live-values)'s value now, or a `problem`     |
 | `notify(notification)`                  | Send a notification through the host                                                   |
 | `timeZone`                              | The owner's IANA zone. Format times with `localMinute`                                 |
 

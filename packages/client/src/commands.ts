@@ -32,7 +32,7 @@ import type {
   WebhookView,
   Proactivity,
   SeeLess,
-  NoticeAction,
+  RunOrigin,
   ToolSettings,
   Question,
   PageState,
@@ -561,8 +561,8 @@ export const roomCommands = (
       /**
        * Runs `tool` for `familiar`, recorded in the room. Resolves to `ask`
        * when the owner wants it approved: show the person the call, then
-       * run it again with `approved`. For a notice's action, `from` names
-       * it, so the run is recorded as that button's.
+       * run it again with `approved`. For a notice's action or a
+       * card's control, `from` names it, so the run isn't also listed.
        */
       run: (
         familiar: number,
@@ -570,7 +570,7 @@ export const roomCommands = (
           tool: string
           args: JsonObject
           approved?: boolean
-          from?: { notice: number; action: number }
+          from?: { notice: number; action: number } | { card: string }
         },
       ): Promise<ToolRun> =>
         read(
@@ -580,7 +580,7 @@ export const roomCommands = (
               familiar,
               ...call,
               // Core brands the notice's entry ID.
-              from: call.from as NoticeAction['from'],
+              from: call.from as RunOrigin | undefined,
               requestId: createRequestId(),
             },
           }),

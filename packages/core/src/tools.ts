@@ -14,6 +14,7 @@ import type {
   Tx,
 } from '@earendil-works/pi-durable'
 import type { PluginFetch, ToolAnnotations } from './connections/index.ts'
+import type { LiveOffer, LiveSource, LiveUpdate } from './live/index.ts'
 import type { ConnectionTool } from './tool-runs/tools.ts'
 import { withAttached, type FileRef, type FilesApi } from './files/index.ts'
 import {
@@ -116,6 +117,16 @@ export type ToolServices = {
    * what a plugin checks a model's choice of tools against.
    */
   connectionTools(): Promise<ConnectionTool[]>
+  /**
+   * What this call's Familiar can follow while a person watches, for a tool
+   * that writes something live, such as a card.
+   */
+  live: {
+    /** Its resources and webhooks. Its read-only connection tools count too. */
+    offered(): Promise<LiveOffer>
+    /** `source`'s value now, or why it's unknown, checked as a watch is. */
+    read(source: LiveSource): Promise<LiveUpdate>
+  }
   /**
    * Keeps a file and attaches it to the Familiar's reply, for the person to
    * download, once this call succeeds. The reply is posted when the run

@@ -478,3 +478,13 @@ test('a notice shows its repeat count and keeps a successful action over later f
     runs: { 0: { outcome: 'done' }, 1: { outcome: 'failed' } },
   })
 })
+
+test('a run from a card adds nothing to the chat, as its card shows it', () => {
+  const { items } = toRoomTranscript(
+    viewOf(
+      entry(1, TOOL_RUN_KIND, { outcome: 'done', from: { card: 'call-1' } }),
+      entry(2, TOOL_RUN_KIND, { outcome: 'done' }),
+    ),
+  )
+  expect(items.map(({ id }) => id)).toEqual(['entry:2'])
+})

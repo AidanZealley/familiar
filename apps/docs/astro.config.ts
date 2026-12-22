@@ -60,6 +60,7 @@ export default defineConfig({
             'use/monitors',
             'use/webhooks',
             'use/tools-and-connections',
+            'use/cards',
             'use/extend',
             'use/settings-and-maintenance',
           ],

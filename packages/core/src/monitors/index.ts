@@ -241,6 +241,7 @@ export function createMonitors(
       settled: evaluator.settled,
     } satisfies WorkspaceMonitorsApi,
     latestOf,
+    readableWebhooks,
     /** The set-up step's extension: install it, but select it only in `watching` conversations. */
     setupExtension: setup.extension,
     extension: defineExtension({

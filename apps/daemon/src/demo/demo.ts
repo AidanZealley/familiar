@@ -9,6 +9,7 @@ import {
   type FileStore,
 } from '@familiar-ai/core'
 import { createNodePhotonImages } from '@familiar-ai/core/node'
+import { cardsPlugin } from '../cards/plugin.ts'
 import { WEB_RENDERING } from '../rendering.ts'
 import { OWNER_ID } from '../serve.ts'
 import { openDaemonWorkspace } from '../workspace.ts'
@@ -74,7 +75,7 @@ export async function openDemo({
       // The owner signs in and out from the web UI, as on a real daemon.
       account: { provider: demoModelChoices[0].model.provider },
       notify,
-      plugins: [demoPlugin, workshopPlugin, ...plugins],
+      plugins: [demoPlugin, workshopPlugin, cardsPlugin, ...plugins],
       people: [{ id: OWNER_ID, name: 'demo' }],
       secrets: memorySecrets(),
       fetch: demoFetch,

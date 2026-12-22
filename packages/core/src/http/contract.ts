@@ -44,6 +44,7 @@ export type {
   Mention,
   NOTICE_KIND,
   NoticeAction,
+  RunOrigin,
   NoticeData,
   REPEATS_KIND,
   RepeatsData,

@@ -2,11 +2,12 @@ import type { JsonValue } from '@earendil-works/chord/json'
 import type { JsonObject, SetTimer } from '@earendil-works/pi-durable'
 import { mcpServerOfTool } from '../mcp/connection.ts'
 import type { McpResources } from '../mcp/manager.ts'
+import type { SubscribableResource } from '../mcp/subscriptions.ts'
 import { canonical } from '../monitors/conditions.ts'
 import { readValue } from '../monitors/evaluator.ts'
 import type { LatestValue, Source } from '../monitors/webhooks.ts'
 import type { RoomId } from '../rooms/rooms.ts'
-import type { ToolRunsApi } from '../tool-runs/index.ts'
+import type { ToolRead, ToolRunsApi } from '../tool-runs/index.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 
 /**
@@ -27,6 +28,14 @@ export type LiveRequest = {
   room: RoomId
   familiar: FamiliarId
   source: LiveSource
+}
+
+/** What a Familiar can follow, besides its read-only tools. */
+export type LiveOffer = {
+  /** MCP resources its connections let it subscribe to. */
+  resources: (SubscribableResource & { connection: string })[]
+  /** Webhooks it may read, with the latest value about each subject. */
+  webhooks: { id: string; name: string; values: LatestValue[] }[]
 }
 
 /**
@@ -64,11 +73,19 @@ type Poll = {
   cancel?: () => void
 }
 
+/** Why a tool gave no value. */
+const toolProblem = (result: Exclude<ToolRead, { outcome: 'read' }>) =>
+  result.outcome === 'unavailable'
+    ? "This tool can't be read now."
+    : (result.message ?? 'The tool failed.')
+
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
 
 export function createLive(options: {
-  subscribe: McpResources['subscribe']
+  resources: Pick<McpResources, 'subscribe' | 'read'> & {
+    offered(familiar: FamiliarId): Promise<LiveOffer['resources']>
+  }
   tools: Pick<ToolRunsApi, 'read'>
   /** Whether `familiar` is in `room`. */
   inRoom(room: RoomId, familiar: FamiliarId): Promise<boolean>
@@ -80,6 +97,8 @@ export function createLive(options: {
     id: string,
     subject: string | undefined,
   ): Promise<LatestValue | undefined | 'unavailable'>
+  /** The webhooks `familiar` may read. */
+  webhooks(familiar: FamiliarId): Promise<LiveOffer['webhooks']>
   now: () => number
   setTimer: SetTimer
 }) {
@@ -99,7 +118,7 @@ export function createLive(options: {
     if (!poll.reading && poll.watchers.size) {
       const due = poll.readAt + Math.min(...poll.watchers.values())
       poll.cancel = options.setTimer(
-        () => void read(poll),
+        () => void readPoll(poll),
         Math.max(0, due - now()),
         { background: false },
       )
@@ -107,7 +126,7 @@ export function createLive(options: {
   }
 
   /** Reads now; during a read, once more after it. */
-  const read = async (poll: Poll) => {
+  const readPoll = async (poll: Poll) => {
     poll.again = true
     if (poll.reading) {
       return
@@ -126,12 +145,7 @@ export function createLive(options: {
       const update: LiveUpdate =
         result.outcome === 'read'
           ? { value: readValue(result.text), at: poll.readAt }
-          : {
-              problem:
-                result.outcome === 'unavailable'
-                  ? "This tool can't be read now."
-                  : (result.message ?? 'The tool failed.'),
-            }
+          : { problem: toolProblem(result) }
       // The same value again isn't news, and keeps the time it came.
       if (!poll.latest || !same(poll.latest, update)) {
         poll.latest = update
@@ -170,7 +184,7 @@ export function createLive(options: {
       deliver(poll.latest)
       arm(poll)
     } else if (!poll.reading) {
-      void read(poll)
+      void readPoll(poll)
     }
     return () => {
       poll.watchers.delete(deliver)
@@ -192,7 +206,7 @@ export function createLive(options: {
     }
     if ('resource' in source) {
       const { connection, resource: uri } = source
-      return options.subscribe({ connection, uri }, (result) =>
+      return options.resources.subscribe({ connection, uri }, (result) =>
         deliver(
           result.outcome === 'read'
             ? { value: readValue(result.text), at: now() }
@@ -205,14 +219,10 @@ export function createLive(options: {
   }
 
   /** Why `source` can't be read, or that it can, with a webhook's value. */
-  const check = async ({
-    room,
-    familiar,
-    source,
-  }: LiveRequest): Promise<{ refused: string } | { update?: LiveUpdate }> => {
-    if (!(await options.inRoom(room, familiar))) {
-      return { refused: "This Familiar isn't in the room." }
-    }
+  const check = async (
+    familiar: FamiliarId,
+    source: LiveSource,
+  ): Promise<{ refused: string } | { update?: LiveUpdate }> => {
     if ('webhook' in source) {
       const latest = await options.webhook(
         familiar,
@@ -237,6 +247,39 @@ export function createLive(options: {
     return {}
   }
 
+  /** `source`'s value once, as `familiar` reads it, with nobody watching. */
+  const read = async (
+    familiar: FamiliarId,
+    source: LiveSource,
+  ): Promise<LiveUpdate> => {
+    const checked = await check(familiar, source)
+    if ('refused' in checked) {
+      return { problem: checked.refused }
+    }
+    if (checked.update) {
+      return checked.update
+    }
+    if ('tool' in source) {
+      const { tool, args } = source
+      const result = await options.tools.read({ familiar, tool, args })
+      return result.outcome === 'read'
+        ? { value: readValue(result.text), at: now() }
+        : { problem: toolProblem(result) }
+    }
+    if ('resource' in source) {
+      const { connection, resource: uri } = source
+      const result = await options.resources.read({ connection, uri })
+      return result.outcome === 'read'
+        ? { value: readValue(result.text), at: now() }
+        : {
+            problem:
+              ('message' in result && result.message) ||
+              "It can't be read now.",
+          }
+    }
+    return { problem: 'Nothing has been sent yet.' }
+  }
+
   const watch: LiveApi['watch'] = (request, listener) => {
     let stopped = false
     let end: (() => void) | undefined
@@ -258,9 +301,15 @@ export function createLive(options: {
         if (stopped) {
           return
         }
-        const checked = await check(request).catch((error: unknown) => ({
-          refused: messageOf(error),
-        }))
+        const { room, familiar, source } = request
+        const checked = await options
+          .inRoom(room, familiar)
+          .then((inside) =>
+            inside
+              ? check(familiar, source)
+              : { refused: "This Familiar isn't in the room." },
+          )
+          .catch((error: unknown) => ({ refused: messageOf(error) }))
         if (stopped) {
           return
         }
@@ -291,6 +340,15 @@ export function createLive(options: {
 
   return {
     api: { watch } satisfies LiveApi,
+    /** For a tool that writes something live, such as a card. */
+    offered: async (familiar: FamiliarId): Promise<LiveOffer> => {
+      const [resources, webhooks] = await Promise.all([
+        options.resources.offered(familiar),
+        options.webhooks(familiar),
+      ])
+      return { resources, webhooks }
+    },
+    read,
     /** The webhook `id` heard something. */
     received: (id: string) => {
       for (const { source, refresh } of watched) {
@@ -302,7 +360,7 @@ export function createLive(options: {
     /** What Familiars can read may have changed: everything is checked again. */
     changed: () => {
       watched.forEach(({ refresh }) => refresh())
-      polls.forEach((poll) => void read(poll))
+      polls.forEach((poll) => void readPoll(poll))
     },
     /**
      * A tool of `server` that may change things was called, by anyone: what
@@ -311,7 +369,7 @@ export function createLive(options: {
     called: (server: string) => {
       for (const poll of polls.values()) {
         if (mcpServerOfTool(poll.request.tool) === server) {
-          void read(poll)
+          void readPoll(poll)
         }
       }
     },

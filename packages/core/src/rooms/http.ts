@@ -15,7 +15,7 @@ import type { FilesApi } from '../files/index.ts'
 import { FileError, type FileErrorCode } from '../files/types.ts'
 import type { ImagesApi } from '../images/index.ts'
 import { ImageError, type ImageErrorCode } from '../images/types.ts'
-import type { Mention } from './log.ts'
+import type { Mention, RunOrigin } from './log.ts'
 import {
   RoomError,
   type RoomChange,
@@ -111,6 +111,19 @@ const toolRequest = (body: unknown) => {
     args !== null &&
     !Array.isArray(args)
     ? { familiar: familiar as number, tool, args: args as JsonObject }
+    : undefined
+}
+
+/** Where a run says it's from, if it's well formed. */
+const runOrigin = (from: unknown): RunOrigin | undefined => {
+  const { notice, action, card } = (from ?? {}) as Record<string, unknown>
+  if (typeof card === 'string') {
+    return card && card.length <= MESSAGE_LIMITS.requestId
+      ? { card }
+      : undefined
+  }
+  return Number.isSafeInteger(notice) && Number.isSafeInteger(action)
+    ? { notice: notice as EntryId, action: action as number }
     : undefined
 }
 
@@ -400,21 +413,18 @@ export function roomRoutes(
             string,
             unknown
           >
-          const { notice, action } = (from ?? {}) as Record<string, unknown>
+          const origin = from === undefined ? undefined : runOrigin(from)
           if (
             !run ||
             (approved !== undefined && typeof approved !== 'boolean') ||
-            (from !== undefined &&
-              !(
-                Number.isSafeInteger(notice) && Number.isSafeInteger(action)
-              )) ||
+            (from !== undefined && !origin) ||
             typeof requestId !== 'string' ||
             requestId.length > MESSAGE_LIMITS.requestId
           ) {
             return c.json(
               {
                 error:
-                  'familiar, tool, args (an object) and requestId are required; approved is a boolean; from is { notice, action }',
+                  'familiar, tool, args (an object) and requestId are required; approved is a boolean; from is { notice, action } or { card }',
               },
               400,
             )
@@ -423,9 +433,7 @@ export function roomRoutes(
             ...run,
             requestId,
             ...(approved === true && { approved: true }),
-            ...(from !== undefined && {
-              from: { notice: notice as EntryId, action: action as number },
-            }),
+            ...(origin && { from: origin }),
           }
         }),
         (c) =>

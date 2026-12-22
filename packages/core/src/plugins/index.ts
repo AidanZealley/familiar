@@ -3,6 +3,7 @@ import type { Context } from '@earendil-works/chord/context'
 import type { QuestionsApi } from '../questions/index.ts'
 import { familiarFor, type FamiliarId } from '../workspace/familiars.ts'
 import { createFiles, type FilesApi } from '../files/index.ts'
+import type { LiveOffer, LiveSource, LiveUpdate } from '../live/index.ts'
 import type { ConnectionTool } from '../tool-runs/tools.ts'
 import { defaultFetch } from '#default-fetch'
 import type { Notify } from '../notify.ts'
@@ -133,6 +134,11 @@ export type PluginsOptions = {
   files?: Pick<FilesApi, 'upload'>
   /** A Familiar's connection tools as it has them now (see `ToolRunsApi.list`). */
   connectionTools?: (familiar: FamiliarId) => Promise<ConnectionTool[]>
+  /** What a Familiar can follow, and each source's value now. */
+  live?: {
+    offered(familiar: FamiliarId): Promise<LiveOffer>
+    read(familiar: FamiliarId, source: LiveSource): Promise<LiveUpdate>
+  }
 }
 
 /**
@@ -151,55 +157,62 @@ export function createPlugins(options: PluginsOptions) {
       tool: Pick<FamiliarTool, 'name'>,
       api: ToolExecutionApi,
       context: Context,
-    ): Omit<ToolServices, 'author' | 'familiarId' | 'attachFile'> => ({
-      timeZone: options.timeZone,
-      // Without a schedule's context: tools can't claim one.
-      notify: async (notification) => options.notify?.(notification),
-      fetch,
-      authorizedFetch: async (name, input, init) => {
-        if (!plugin) {
-          throw new Error(`Only a plugin's tools can send its secrets.`)
-        }
-        const connection = { kind: 'plugin' as const, name: plugin.name }
-        return authorizedFetch(
-          fetch,
-          connections.declaration(connection, name),
-          () => connections.value(connection, name),
-          input,
-          init,
-        )
-      },
-      connectionTools: async () =>
-        options.connectionTools?.(
-          await api.commit(
-            (tx) => familiarFor(tx, api.conversationId),
+    ): Omit<ToolServices, 'author' | 'familiarId' | 'attachFile'> => {
+      const owner = () =>
+        api.commit((tx) => familiarFor(tx, api.conversationId), context)
+      return {
+        timeZone: options.timeZone,
+        // Without a schedule's context: tools can't claim one.
+        notify: async (notification) => options.notify?.(notification),
+        fetch,
+        authorizedFetch: async (name, input, init) => {
+          if (!plugin) {
+            throw new Error(`Only a plugin's tools can send its secrets.`)
+          }
+          const connection = { kind: 'plugin' as const, name: plugin.name }
+          return authorizedFetch(
+            fetch,
+            connections.declaration(connection, name),
+            () => connections.value(connection, name),
+            input,
+            init,
+          )
+        },
+        connectionTools: async () =>
+          options.connectionTools?.(await owner()) ?? [],
+        live: {
+          offered: async () =>
+            options.live?.offered(await owner()) ?? {
+              resources: [],
+              webhooks: [],
+            },
+          read: async (source) =>
+            options.live?.read(await owner(), source) ?? {
+              problem: 'This host has no live values.',
+            },
+        },
+        askPrivately: async ({ message, form }) => {
+          if (!plugin || !options.questions) {
+            throw new Error('Only a plugin tool can ask privately.')
+          }
+          const outcome = await options.questions.ask(
+            {
+              kind: 'private',
+              familiar: await owner(),
+              callId: api.callId.split('/')[0]!,
+              tool: tool.name,
+              plugin: plugin.title || plugin.name,
+              message,
+              form,
+            },
             context,
-          ),
-        ) ?? [],
-      askPrivately: async ({ message, form }) => {
-        if (!plugin || !options.questions) {
-          throw new Error('Only a plugin tool can ask privately.')
-        }
-        const outcome = await options.questions.ask(
-          {
-            kind: 'private',
-            familiar: await api.commit(
-              (tx) => familiarFor(tx, api.conversationId),
-              context,
-            ),
-            callId: api.callId.split('/')[0]!,
-            tool: tool.name,
-            plugin: plugin.title || plugin.name,
-            message,
-            form,
-          },
-          context,
-        )
-        return outcome.action === 'accept'
-          ? { action: 'accept', values: outcome.content ?? {} }
-          : { action: outcome.action }
-      },
-    })
+          )
+          return outcome.action === 'accept'
+            ? { action: 'accept', values: outcome.content ?? {} }
+            : { action: outcome.action }
+        },
+      }
+    }
 
   const provide = (extension: Extension, plugin?: FamiliarPlugin) => {
     const provided = services(plugin)
