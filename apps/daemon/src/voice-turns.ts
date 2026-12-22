@@ -1,8 +1,12 @@
 import type { Message, ToolCall } from '@earendil-works/pi-ai'
 import {
+  FORWARD_MESSAGE,
   MessageError,
+  REPLY_KIND,
   RoomError,
   type Author,
+  type FamiliarId,
+  type ForwardedDetails,
   type ReplyData,
   type RoomActivity,
   type RoomApi,
@@ -27,7 +31,8 @@ import type { RequestKind, Understand } from './voice-request.ts'
  * device listens again after each reply, without its wake word, until they
  * say they're done. The device keeps that state, as only it knows when no
  * one answered: a turn's last line says a chat is open, and the next turn
- * says so back.
+ * says so back. It says too when words answer the Familiar it last heard, as
+ * after a question, so a name in the answer isn't taken for who it's for.
  */
 
 /**
@@ -37,6 +42,8 @@ import type { RequestKind, Understand } from './voice-request.ts'
  * turn ended, with `chat` if the device should listen for more. Later `ack`
  * lines say it's still working, after a while with nothing said, naming the
  * tool it's using if any; like the first, they're never part of its reply.
+ * A Familiar that passes the words on to another is followed by a second
+ * `familiar` line, then that one's reply; what's said next is for them.
  */
 export type VoiceLine =
   | { type: 'familiar'; id: number; name: string }
@@ -89,6 +96,7 @@ const TOOL_ACTIVITIES: Record<string, string> = {
   web_fetch: 'reading a web page',
   recall: 'checking my memory',
   read_memory: 'checking my memory',
+  forward_message: 'passing that on',
 }
 
 const words = (name: string) => name.replace(/[_-]+/g, ' ').trim()
@@ -150,6 +158,33 @@ export const spokenNote = (
   `“${acknowledged}” has been said for you already, so don't acknowledge again.` +
   (chat ? CHAT_NOTES[chat] : '')
 
+/** How far back a Familiar's last reply is looked for, in entries. */
+const REPLY_REACH = 20
+
+/** How much of a reply's end is kept: enough for the question it closes on. */
+const SAID_LENGTH = 500
+
+/**
+ * The end of what `familiar` last said in its DM with `person`, which their
+ * words answer; undefined if it hasn't spoken lately.
+ */
+async function lastSaid(
+  workspace: VoiceTurnOptions['workspace'],
+  familiar: FamiliarId,
+  person: string,
+) {
+  const dm = await workspace.rooms.dm(familiar, person)
+  const room = await workspace.rooms.get(dm, person)
+  const page = await room?.history({ order: 'descending' }, REPLY_REACH)
+  const reply = page?.items.find(({ kind }) => kind === REPLY_KIND)
+  const said = (reply?.data as unknown as ReplyData | undefined)?.messages
+    .filter((message) => message.role === 'assistant')
+    .map(wordsOf)
+    .join('\n')
+    .trim()
+  return said ? said.slice(-SAID_LENGTH) : undefined
+}
+
 export function voiceTurnRoutes({
   workspace,
   person,
@@ -158,7 +193,7 @@ export function voiceTurnRoutes({
   return new Hono().post(
     '/',
     validator('json', (body, c) => {
-      const { familiar, text, location, requestId, chat } = (body ??
+      const { familiar, text, location, requestId, chat, answering } = (body ??
         {}) as Record<string, unknown>
       if (!Number.isSafeInteger(familiar)) {
         return c.json({ error: 'familiar must be a Familiar’s ID' }, 400)
@@ -180,23 +215,36 @@ export function voiceTurnRoutes({
       if (chat !== undefined && typeof chat !== 'boolean') {
         return c.json({ error: 'chat must be true or false' }, 400)
       }
+      if (answering !== undefined && typeof answering !== 'boolean') {
+        return c.json({ error: 'answering must be true or false' }, 400)
+      }
       return {
         familiar: familiar as number,
         text,
         requestId,
         chatting: chat ?? false,
+        // Everything said in a chat answers what was said before it.
+        answering: answering ?? chat ?? false,
         location: (location as string | undefined)?.trim() || undefined,
       }
     }),
     async (c) => {
-      const { familiar, text, requestId, location, chatting } =
+      const { familiar, text, requestId, location, chatting, answering } =
         c.req.valid('json')
       const familiars = await workspace.familiars.list()
       if (!familiars.some(({ id }) => id === familiar)) {
         return c.json({ error: 'No such Familiar.' }, 404)
       }
       const understood = understand
-        ? await understand(text, familiars, familiar, chatting)
+        ? await understand(
+            text,
+            familiars,
+            familiar,
+            chatting,
+            answering
+              ? await lastSaid(workspace, familiar as FamiliarId, person.id)
+              : undefined,
+          )
         : { familiar, kind: 'ask' as const, chat: chatting }
       const found = familiars.find(({ id }) => id === understood.familiar)!
       const { kind, chat } = understood
@@ -223,32 +271,75 @@ export function voiceTurnRoutes({
         throw error
       }
       const turns = await room.watchTurns()
-      return new Response(reading(room, turns, found, ack, entry, chat), {
-        headers: { 'content-type': 'application/x-ndjson' },
-      })
+      const follow = async (to: ForwardedDetails) => {
+        const theirs = await workspace.rooms.get(to.room, person.id)
+        return (
+          theirs && {
+            room: theirs,
+            turns: await theirs.watchTurns(),
+            familiar: { id: to.familiar, name: to.name },
+            entry: to.entry,
+          }
+        )
+      }
+      const { id, name } = found
+      return new Response(
+        reading(
+          { room, turns, familiar: { id, name }, entry },
+          ack,
+          chat,
+          follow,
+        ),
+        { headers: { 'content-type': 'application/x-ndjson' } },
+      )
     },
   )
 }
 
 type Ending = ReplyData | 'question' | 'unreadable' | undefined
 
+/** A turn being read: whose, and where, with the room's activity watched. */
+type Turn = {
+  room: RoomApi
+  turns: Awaited<ReturnType<RoomApi['watchTurns']>>
+  familiar: { id: number; name: string }
+  entry: Awaited<ReturnType<RoomApi['post']>>
+}
+
 /**
- * `familiar`'s reply to `entry` as lines to read aloud: who's answering and
+ * Whom `ending`'s run passed a message on to, from its `forward_message`
+ * results, in order: their answers follow its reply.
+ */
+const forwardsIn = (ending: Ending): ForwardedDetails[] =>
+  typeof ending === 'object' && ending.outcome === 'answered'
+    ? ending.messages.flatMap((message) =>
+        message.role === 'toolResult' &&
+        message.toolName === FORWARD_MESSAGE &&
+        !message.isError
+          ? [message.details as ForwardedDetails]
+          : [],
+      )
+    : []
+
+/**
+ * The reply to `first` as lines to read aloud: who's answering and
  * `ack`, its acknowledgment, then what it writes, that it's still working
  * whenever it's been quiet a while, a
  * paragraph at a time as each is finished, then the rest once it has
- * replied, then how the turn ended. A question for the person ends the
+ * replied, then how the turn ended. If it passed the person's message on,
+ * the other Familiar's reply is read next, after a line saying who's
+ * answering now, and the turn ends as that one does. A question for the
+ * person ends the
  * reading early: it's theirs to answer in the app. An answered turn keeps
- * its `chat` open; any other ends it. `turns` is the room's
- * activity, watched until the reading ends or the caller leaves.
+ * its `chat` open; any other ends it. A room's
+ * activity is watched until its reading ends or the caller leaves. `follow`
+ * opens the turn a message was passed on to.
  */
 function reading(
-  room: RoomApi,
-  turns: Awaited<ReturnType<RoomApi['watchTurns']>>,
-  { id: familiar, name }: { id: number; name: string },
+  first: Turn,
   ack: string,
-  entry: Awaited<ReturnType<RoomApi['post']>>,
   chat: boolean,
+  follow: (to: ForwardedDetails) => Promise<Turn | undefined>,
 ) {
   const encoder = new TextEncoder()
   const line = (value: VoiceLine) =>
@@ -257,13 +348,13 @@ function reading(
   // once the turn ends or its caller goes.
   let quiet: ReturnType<typeof setTimeout> | undefined
   const hush = () => clearTimeout(quiet)
+  let left = false
+  let watching = first.turns
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       // What it's doing with the tool it last started, until it next
       // speaks, to say while it's still working.
       let using: string | undefined
-      // The calls running tools have made, such as a script's, by call ID.
-      const nested = new Set<string>()
       // After `ms` with nothing said, says it's still working, then again
       // while it stays quiet.
       const waitQuietly = (ms: number) => {
@@ -287,81 +378,109 @@ function reading(
         }
       }
       const say = (text: string) => send({ type: 'say', text })
-      send({ type: 'familiar', id: familiar, name })
-      send({ type: 'ack', text: ack })
-      const speech = createSpeech(send)
 
-      // How the turn ended, said aloud; the done line's outcome.
-      const end = (
-        ending: Ending,
-      ): Extract<VoiceLine, { type: 'done' }>['outcome'] => {
-        if (ending === 'question') {
-          say(`${name} has a question for you in the app.`)
-          return 'question'
-        }
-        if (ending === 'unreadable') {
-          say(`Something went wrong waiting for ${name}.`)
+      /** Reads one Familiar's turn, and returns how it ended. */
+      const read = async ({ room, turns, familiar, entry }: Turn) => {
+        const { id, name } = familiar
+        using = undefined
+        // The calls running tools have made, such as a script's, by call ID.
+        const nested = new Set<string>()
+        const speech = createSpeech(send)
+
+        // How the turn ended, said aloud; the done line's outcome.
+        const end = (
+          ending: Ending,
+        ): Extract<VoiceLine, { type: 'done' }>['outcome'] => {
+          if (ending === 'question') {
+            say(`${name} has a question for you in the app.`)
+            return 'question'
+          }
+          if (ending === 'unreadable') {
+            say(`Something went wrong waiting for ${name}.`)
+            return 'failed'
+          }
+          // A Familiar that stayed quiet says nothing.
+          if (ending === undefined || ending.outcome === 'answered') {
+            speech.finish(
+              (ending?.messages ?? []).filter(
+                (message) => message.role === 'assistant',
+              ),
+            )
+            return 'answered'
+          }
+          if (ending.outcome === 'stopped') {
+            say(`${name} was stopped.`)
+            return 'stopped'
+          }
+          say(`${name} couldn't answer that.`)
           return 'failed'
         }
-        // A Familiar that stayed quiet says nothing.
-        if (ending === undefined || ending.outcome === 'answered') {
-          speech.finish(
-            (ending?.messages ?? []).filter(
-              (message) => message.role === 'assistant',
-            ),
-          )
-          return 'answered'
-        }
-        if (ending.outcome === 'stopped') {
-          say(`${name} was stopped.`)
-          return 'stopped'
-        }
-        say(`${name} couldn't answer that.`)
-        return 'failed'
-      }
 
-      // The turn ends with its replies, or sooner with a question. Neither
-      // rejects: a failure to read the replies is the turn's failure.
-      let ask!: () => void
-      const asked = new Promise<'question'>((resolve) => {
-        ask = () => resolve('question')
-      })
-      const replied = room.replies(entry).then(
-        (replies) => replies.find((reply) => reply.familiar === familiar),
-        () => 'unreadable' as const,
-      )
-
-      const hear = (activity: RoomActivity) => {
-        const turn = activity[familiar]
-        if (turn?.status !== 'running' || turn.cause !== entry) {
-          return
-        }
-        if (turn.questions?.length) {
-          ask()
-        }
-        for (const call of turn.nestedTools ?? []) {
-          if (!nested.has(call.callId)) {
-            nested.add(call.callId)
-            using = toolActivity(call.name) ?? using
-          }
-        }
-        speech.hear(turn.round, turn.generation?.message as Message | undefined)
-      }
-
-      let ending: Ending
-      try {
-        hear(turns.value)
-        turns.start(async (call) => {
-          if (call.kind === 'value') {
-            hear(call.value)
-          }
+        // The turn ends with its replies, or sooner with a question. Neither
+        // rejects: a failure to read the replies is the turn's failure.
+        let ask!: () => void
+        const asked = new Promise<'question'>((resolve) => {
+          ask = () => resolve('question')
         })
-        ending = await Promise.race([replied, asked])
-      } finally {
-        // Nothing live is read after this, so the reply's rest follows it.
-        await turns.stop()
+        const replied = room.replies(entry).then(
+          (replies) => replies.find((reply) => reply.familiar === id),
+          () => 'unreadable' as const,
+        )
+
+        const hear = (activity: RoomActivity) => {
+          const turn = activity[id]
+          if (turn?.status !== 'running' || turn.cause !== entry) {
+            return
+          }
+          if (turn.questions?.length) {
+            ask()
+          }
+          for (const call of turn.nestedTools ?? []) {
+            if (!nested.has(call.callId)) {
+              nested.add(call.callId)
+              using = toolActivity(call.name) ?? using
+            }
+          }
+          speech.hear(
+            turn.round,
+            turn.generation?.message as Message | undefined,
+          )
+        }
+
+        let ending: Ending
+        try {
+          hear(turns.value)
+          turns.start(async (call) => {
+            if (call.kind === 'value') {
+              hear(call.value)
+            }
+          })
+          ending = await Promise.race([replied, asked])
+        } finally {
+          // Nothing live is read after this, so the reply's rest follows it.
+          await turns.stop()
+        }
+        return { outcome: end(ending), forwards: forwardsIn(ending) }
       }
-      const outcome = end(ending)
+
+      send({ type: 'familiar', ...first.familiar })
+      send({ type: 'ack', text: ack })
+      let { outcome, forwards } = await read(first)
+      for (let to = forwards.shift(); to && !left; to = forwards.shift()) {
+        const next = await follow(to)
+        if (!next) {
+          continue
+        }
+        if (left) {
+          await next.turns.stop()
+          break
+        }
+        watching = next.turns
+        send({ type: 'familiar', ...next.familiar })
+        const followed = await read(next)
+        outcome = followed.outcome
+        forwards = [...followed.forwards, ...forwards]
+      }
       hush()
       controller.enqueue(
         line({
@@ -373,8 +492,9 @@ function reading(
       controller.close()
     },
     cancel: async () => {
+      left = true
       hush()
-      await turns.stop()
+      await watching.stop()
     },
   })
 }

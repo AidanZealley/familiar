@@ -66,6 +66,22 @@ test('alone, only what is asked; anything unexpected means the usual Familiar, a
   }
 })
 
+test('an answer that names another Familiar is still for the one that asked', async () => {
+  const decide = deciding({ addressee: '1' })
+  const understand = decidedUnderstanding(decide)
+  const asked = 'Shall I pass it on to Printy?'
+  await understand('Yes, send it to Printy', familiars, 1, false, asked)
+  await understand('Yes, send it to Printy', familiars, 1, false)
+  const [answer, fresh] = decide.mock.calls.map(([context]) => context)
+  expect(answer!.state).toEqual({
+    answering: asked,
+    spoken: 'Yes, send it to Printy',
+  })
+  expect(fresh!.state).toEqual({ spoken: 'Yes, send it to Printy' })
+  // Being named means something else in an answer.
+  expect(answer!.questions.addressee).not.toEqual(fresh!.questions.addressee)
+})
+
 test('words open a chat or end one; without an answer it stays as it was', async () => {
   const chat = async (chatting: boolean, exchange?: string) => {
     const decide = deciding(exchange ? { exchange } : undefined)

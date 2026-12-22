@@ -1,7 +1,10 @@
 import type { Message } from '@earendil-works/pi-ai'
 import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import { MemoryStorage } from '@earendil-works/pi-durable'
-import { fauxAssistantMessage } from '@earendil-works/pi-ai/providers/faux'
+import {
+  fauxAssistantMessage,
+  fauxToolCall,
+} from '@earendil-works/pi-ai/providers/faux'
 import {
   openWorkspace,
   type ReplyData,
@@ -171,6 +174,9 @@ test('refuses an unknown Familiar or a malformed turn, posting nothing', async (
   expect(
     await status({ familiar: 1, text: 'Hi', requestId: 'a', chat: 'yes' }),
   ).toBe(400)
+  expect(
+    await status({ familiar: 1, text: 'Hi', requestId: 'a', answering: 1 }),
+  ).toBe(400)
 })
 
 /** A room whose activity and replies the test plays out. */
@@ -191,6 +197,7 @@ function playedRoom(understand?: VoiceTurnOptions['understand']) {
       notes.push(note)
       return 5
     },
+    history: async () => ({ items: [] }),
     watchTurns: async () => watch,
     replies: () => new Promise<ReplyData[]>((resolve) => (reply = resolve)),
   } as unknown as RoomApi
@@ -422,4 +429,74 @@ test('a chat stays open after each answer until words end it or a turn goes wron
     type: 'done',
     outcome: 'failed',
   })
+})
+
+test("a message passed on is followed into the other Familiar's reply, for spoken words that answer the first", async () => {
+  const workspace = await openWorkspace({
+    storage: new MemoryStorage(),
+    allowRoomTools: () => true,
+    models: scriptedModels((request) => {
+      if (request.type === 'tool-result') {
+        return fauxAssistantMessage('Passing you to Printy.')
+      }
+      if (request.type !== 'message') {
+        return fauxAssistantMessage('Done.')
+      }
+      if (request.familiar === 'Printy') {
+        notes.push(request.note)
+        return fauxAssistantMessage('Ten minutes left. Anything else?')
+      }
+      return request.text.startsWith('Yes')
+        ? fauxAssistantMessage(
+            fauxToolCall('forward_message', {
+              familiar: 'Printy',
+              quote: 'print going',
+            }),
+            { stopReason: 'toolUse' },
+          )
+        : fauxAssistantMessage('Shall I pass that on to Printy?')
+    }),
+    chatModel: { provider: 'faux', modelId: 'faux-1' },
+    timeZone: 'UTC',
+    codemodeSandbox: new CodemodeSandbox(),
+  })
+  onTestFinished(() => workspace.dismiss())
+  const notes: (string | undefined)[] = []
+  const glados = await workspace.familiars.create({ name: 'GLaDOS' })
+  const printy = await workspace.familiars.create({ name: 'Printy' })
+  const heard: (string | undefined)[] = []
+  const app = voiceTurnRoutes({
+    workspace,
+    person: AIDAN,
+    understand: async (_text, _familiars, usual, chatting, asked) => {
+      heard.push(asked)
+      return { familiar: usual, kind: 'chat', chat: chatting }
+    },
+  })
+  const speak = async (text: string, more: object = {}) =>
+    lines(
+      await app.request(
+        '/',
+        turn({ familiar: glados.id, text, requestId: text, ...more }),
+      ),
+    )
+
+  await speak('How is my print going?')
+  const all = await speak('Yes, send it to Printy', { chat: true })
+  // Only an answer is judged by what it answers.
+  expect(heard).toEqual([undefined, 'Shall I pass that on to Printy?'])
+  expect(all.filter(({ type }) => type !== 'ack')).toEqual([
+    { type: 'familiar', id: glados.id, name: 'GLaDOS' },
+    { type: 'tool', id: expect.any(String), name: 'forward_message' },
+    { type: 'say', text: 'Passing you to Printy.' },
+    { type: 'familiar', id: printy.id, name: 'Printy' },
+    { type: 'say', text: 'Ten minutes left.' },
+    { type: 'say', text: 'Anything else?' },
+    { type: 'done', outcome: 'answered', chat: true },
+  ])
+  // Printy knows it's read aloud, in a chat.
+  expect(notes).toEqual([expect.stringContaining('back-and-forth')])
+
+  await speak('Thanks', { answering: true })
+  expect(heard.at(-1)).toBe('Passing you to Printy.')
 })
