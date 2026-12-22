@@ -26,7 +26,9 @@ const computerLimit = {
 // so the installation's and other checkouts' demos' are left alone. No
 // Familiar has one when the demo starts, so starting it removes any an
 // earlier run left.
-const checkout = createHash('sha256').update(import.meta.dirname).digest('hex')
+const checkout = createHash('sha256')
+  .update(import.meta.dirname)
+  .digest('hex')
 const computers = dockerHost({
   hostId: `demo-${checkout.slice(0, 8)}`,
   maxComputers: computerLimit.get,
