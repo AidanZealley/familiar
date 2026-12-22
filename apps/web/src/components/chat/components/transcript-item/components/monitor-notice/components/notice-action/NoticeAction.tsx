@@ -86,7 +86,7 @@ export const NoticeAction = ({
       <LoadingButton
         ref={button}
         isLoading={tap === 'running'}
-        variant={armed ? 'destructive' : variant}
+        variant={variant}
         onClick={() => void press()}
       >
         {armed ? `Tap again to ${action.label.toLowerCase()}` : action.label}
