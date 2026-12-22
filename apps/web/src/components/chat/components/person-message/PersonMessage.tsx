@@ -14,7 +14,7 @@ export const PersonMessage = ({ message }: PersonMessageProps) => (
   <Message align="end">
     <MessageContent className="items-end gap-1">
       {message.images && <MessageImages images={message.images} />}
-      {message.files && <MessageFiles files={message.files} />}
+      {message.files && <MessageFiles files={message.files} align="end" />}
       {message.text && (
         <Bubble
           variant="secondary"

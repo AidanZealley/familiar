@@ -80,11 +80,13 @@ What Familiar gives each tool call. It throws outside a Familiar.
 | `familiarId()`                          | The Familiar making the call                                                           |
 | `fetch(input, init?)`                   | The host's network access. On Node, refuses every address that isn't public            |
 | `authorizedFetch(secret, input, init?)` | `fetch` with the named secret attached, if the request matches its declaration         |
+| `attachFile(name, bytes)`               | Attach a file to the reply for the person to download. Resolves to its `FileRef`       |
 | `askPrivately({ message, form })`       | Ask the person for values only this tool gets, such as a password                      |
 | `notify(notification)`                  | Send a notification through the host                                                   |
 | `timeZone`                              | The owner's IANA zone. Format times with `localMinute`                                 |
 
 - `authorizedFetch` throws without sending a request that doesn't match, and returns redirects unfollowed. Only a plugin's tools can send secrets, and only their own plugin's.
+- `attachFile` takes an async iterable of bytes and needs the host's [`files`](/familiar/reference/core/#files) store; it rejects with a `FileError`. The file is attached only if the call returns without `isError`, and its `details`, if any, must be an object.
 - `askPrivately` resolves `{ action: 'accept', values }`, `{ action: 'decline' }` or `{ action: 'moved-on' }` if the person sent a new message instead. Plugins' tools only. The values are never stored.
 - `author()` and `familiarId()` read storage when called, so tools that don't need them pay nothing.
 

@@ -244,7 +244,7 @@ export type WorkspaceOptions = {
    */
   images?: ImagesOptions
   /**
-   * Where files people send are kept. Without it, uploads are refused as
+   * Where files people and Familiars send are kept. Without it, they're refused as
    * `unavailable`.
    */
   files?: FileStore
@@ -538,6 +538,7 @@ export async function openWorkspace(
 
     const now = options.now ?? Date.now
     const images = createImages(harness, options.images, now)
+    const files = createFiles(options.files)
     const decide = createDecide(harness, options.models, decisions, context)
     const memory = createMemory(harness, {
       now,
@@ -656,6 +657,7 @@ export async function openWorkspace(
       notify: options.notify,
       timeZone: options.timeZone,
       connectionTools: toolRuns.list,
+      files,
     })
 
     // Every Familiar shares these; each tool, hook and section finds whose
@@ -967,7 +969,7 @@ export async function openWorkspace(
       setModelDefaults: (change) =>
         harness.commit((tx) => settings.setDefaults(tx, change), context),
       rooms: rooms.api,
-      files: createFiles(options.files),
+      files,
       images,
       account: account?.api,
       mcp: mcp.api,

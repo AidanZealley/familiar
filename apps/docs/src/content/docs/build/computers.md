@@ -41,11 +41,16 @@ Turning the plugin off for a Familiar, or removing the Familiar, deletes its com
 - `screen_screenshot`, `screen_click`, `screen_type`, `screen_key`, `screen_scroll`: any app on the desktop, by pixel. The desktop starts at 1280×800.
 - `run_command`: a shell command in its home directory, for up to 10 minutes
 - `read_file`, `write_file`: text files
-- `export_file`: copies a file to the host. See [Exports](#exports).
+- `send_file`: gives the person a file. See [Files for the person](#files-for-the-person).
+- `export_file`: copies a file to the host, for other tools. See [Exports](#exports).
 - `import_file`: copies in a file a person sent. See [Imports](#imports).
 - `saved_logins`, `request_login`, `sign_in`: see [Saved logins](#saved-logins)
 
-The tools that only look (`browser_snapshot`, `browser_screenshot`, `screen_screenshot`, `read_file`), `export_file`, `import_file`, `browser_download`, `browser_navigate` and `browser_scroll` run at once. The rest ask the person first. Keep that default wherever your UI can answer approvals: without it, nobody approves what the Familiar submits, posts, buys or downloads.
+The tools that only look (`browser_snapshot`, `browser_screenshot`, `screen_screenshot`, `read_file`), `send_file`, `export_file`, `import_file`, `browser_download`, `browser_navigate` and `browser_scroll` run at once. The rest ask the person first. Keep that default wherever your UI can answer approvals: without it, nobody approves what the Familiar submits, posts, buys or downloads.
+
+## Files for the person
+
+`send_file` attaches a file from the computer to the Familiar's reply, with a button to download it. The daemon keeps it with the files people send, for 30 days. After that the message still shows its name, and the Familiar can send it again while it's on the computer. It needs the same `files` as [`import_file`](#imports).
 
 ## Exports
 
@@ -55,7 +60,7 @@ Any MCP server a Familiar can use may be given an exported file. Treat it as unt
 
 ## Imports
 
-`import_file` copies a file sent in a message to the computer's `~/Downloads`, never replacing one there. The daemon keeps sent files for 7 days in `files` in its data directory, up to 256 MB a file and 2 GB in all. In your own workspace, pass the same [`FileStore`](/familiar/reference/core/#files) as the workspace's `files` and as `computer({ host, files })`; without it the tool isn't offered.
+`import_file` copies a file sent in a message to the computer's `~/Downloads`, never replacing one there. The daemon keeps files sent in chat, either way, for 30 days in `files` in its data directory, up to 256 MB a file and 2 GB in all. In your own workspace, pass the same [`FileStore`](/familiar/reference/core/#files) as the workspace's `files` and as `computer({ host, files })`; without it neither `import_file` nor `send_file` is offered.
 
 ## Sleep, wake and limits
 

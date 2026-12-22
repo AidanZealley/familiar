@@ -9,6 +9,7 @@ import {
   type Harness,
 } from '@earendil-works/pi-durable'
 import type { InRoom } from '../conversation/message.ts'
+import { filesForPerson } from '../files/index.ts'
 import {
   claimImages,
   IMAGE_LIMITS,
@@ -37,7 +38,8 @@ import type { TurnTask } from './turn.ts'
  * the reply keyed by the answer, with the deliveries it causes, in one
  * commit, so a rerun posts nothing twice. A run that stayed quiet ends with
  * `terminate` and posts nothing. The images its tools meant the person to
- * see are uploaded first, as a person's are, and claimed as it's posted.
+ * see are uploaded first, as a person's are, and claimed as it's posted. The
+ * files they attached are kept already.
  */
 
 /** A run's range in its chat, as `afterRun` gave it. */
@@ -140,6 +142,7 @@ export function createAnswer(
               ? ((caused.data as unknown as ReplyData).depth ?? 0)
               : 0) + 1
           const refs = await claimImages(tx, shown)
+          const files = filesForPerson(messages)
           const data: ReplyData = {
             familiar,
             name: familiars[familiar].name,
@@ -148,6 +151,7 @@ export function createAnswer(
             depth,
             messages: messages.map(withoutImages),
             ...(refs.length && { images: refs }),
+            ...(files.length && { files }),
             at: runtime.now(),
           }
           const others = membersOf(record)

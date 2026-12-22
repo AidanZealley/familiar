@@ -513,6 +513,11 @@ export const roomCommands = (
     /** Where a stored image loads from, as for an `<img>`. */
     imageUrl: (image: string) => `${images}/${image}`,
     /**
+     * Where a message or reply's file downloads from. It answers 404 once
+     * the host no longer keeps it, which a HEAD request finds out first.
+     */
+    fileUrl: (file: string) => `${files}/${encodeURIComponent(file)}`,
+    /**
      * Posts a note: context the room's Familiars see on their next turn,
      * which no one replies to. Resolves and retries as `send`.
      */

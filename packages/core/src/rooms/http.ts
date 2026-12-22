@@ -8,6 +8,7 @@ import type { ToolRead, ToolRun, ToolRunsApi } from '../tool-runs/index.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import { streamEvents } from '../http/events.ts'
 import { found } from '../http/found.ts'
+import { download } from '../files/download.ts'
 import type { FilesApi } from '../files/index.ts'
 import { FileError, type FileErrorCode } from '../files/types.ts'
 import type { ImagesApi } from '../images/index.ts'
@@ -74,23 +75,30 @@ const findRoom = async (rooms: RoomsApi, c: Context<AccessEnv>) =>
 
 /**
  * Uploading a file for a message to carry, as its raw bytes, named by
- * `?name=`. Apart from `roomRoutes` so it's mounted outside the body limit
+ * `?name=`, and downloading one a message or reply carries. As with images,
+ * any room's history reaches a file: knowing its ID means having been shown
+ * it. Apart from `roomRoutes` so it's mounted outside the body limit
  * the other routes share: it streams to the store, up to `FILE_LIMITS.bytes`.
  */
 export const fileRoutes = (rooms: RoomsApi, files: FilesApi) =>
-  new Hono<AccessEnv>().post('/:room/files', can('rooms.post'), (c) =>
-    refusable(c, async () => {
+  new Hono<AccessEnv>()
+    .post('/:room/files', can('rooms.post'), (c) =>
+      refusable(c, async () => {
+        await findRoom(rooms, c)
+        const body = c.req.raw.body ?? new Blob([]).stream()
+        return c.json(
+          await files.upload(
+            c.req.query('name') ?? '',
+            body as unknown as AsyncIterable<Uint8Array>,
+          ),
+          201,
+        )
+      }),
+    )
+    .get('/:room/files/:file', can('rooms.history'), async (c) => {
       await findRoom(rooms, c)
-      const body = c.req.raw.body ?? new Blob([]).stream()
-      return c.json(
-        await files.upload(
-          c.req.query('name') ?? '',
-          body as unknown as AsyncIterable<Uint8Array>,
-        ),
-        201,
-      )
-    }),
-  )
+      return download(found(await files.open(c.req.param('file')), 'file'))
+    })
 
 /** A tool request's familiar, tool and args, if the body has them right. */
 const toolRequest = (body: unknown) => {

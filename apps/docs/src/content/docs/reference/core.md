@@ -159,7 +159,7 @@ Each `RoomApi` has:
 | `connections.updateToolSettings(connection, tool, change)`                              | `{ enabled?, askBeforeRunning? }`                                       |
 | `mcp.add(server)`, `mcp.remove(name)`, `mcp.reconnect(name)`, `mcp.setMode(name, mode)` | Owner-configured MCP servers. `add` throws `McpConfigError`             |
 | `images.upload(bytes)`, `images.get(id)`                                                | See [Images](#images)                                                   |
-| `files.upload(name, bytes)`                                                             | See [Files](#files)                                                     |
+| `files.upload(name, bytes)`, `files.open(id)`                                           | See [Files](#files)                                                     |
 | `questions.answer(familiar, id, answer)`                                                | Answer a tool approval, an MCP server's question or a private form      |
 | `monitors.webhooks.list()`, `add({ name })`, `remove(id)`, `values(id)`                 | Webhooks, and the latest value about each subject. Throw `WebhookError` |
 | `monitors.webhooks.use(id, familiar, on)`                                               | Switch one on or off for a Familiar; new ones are off for all           |
@@ -193,6 +193,10 @@ Only the Familiars a message is delivered to see its images. Others, and memory,
 Pass `files`, a `FileStore` of your own: `save(name, bytes)` keeps a file and answers a `FileRef`, `{ id, name, size }`, and `open(id)` gives it back with its `bytes`. Make IDs unguessable, since any Familiar shown one can use it, and choose the place and the kept name yourself. You decide how long to keep files; messages keep the name and size after.
 
 `files.upload(name, bytes)` takes an async iterable and rejects with a `FileError` whose `code` is `too-large`, `full` or `unavailable`. Post the IDs with the message; `post` throws `FileError` `missing` for one that isn't kept.
+
+`files.open(id)` gives back a kept file with its `bytes`, or `undefined`.
+
+A tool gives the person a file with [`familiar(context).attachFile`](/familiar/reference/plugins/#familiarcontext). The reply carries it in its `files`, posted when the run ends: one that's stopped, fails or stays quiet shows none.
 
 Familiars see each file's name, size and ID, never its bytes. The computer plugin's [`import_file`](/familiar/build/computers/#imports) takes the ID.
 

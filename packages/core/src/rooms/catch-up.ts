@@ -101,7 +101,9 @@ function line(
   }
   if (entry.kind === REPLY_KIND) {
     const data = entry.data as unknown as ReplyData
-    return data.familiar === own ? undefined : said(data.name, replyText(data))
+    return data.familiar === own
+      ? undefined
+      : said(data.name, withFiles(replyText(data), data.files))
   }
   if (entry.kind === HANDOFF_KIND) {
     const { from, to, note } = entry.data as HandoffData

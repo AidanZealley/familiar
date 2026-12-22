@@ -108,6 +108,7 @@ Commands return promises that reject with the server's error. They aren't retrie
 | `uploadImage(blob, { onProgress?, signal? })`            | Upload an image. Resolves to its `ImageRef`            |
 | `uploadFile(name, blob, { onProgress?, signal? })`       | Upload a file. Resolves to its `FileRef`               |
 | `imageUrl(id)`                                           | Where a stored image loads from                        |
+| `fileUrl(id)`                                            | Where a message or reply's file downloads from         |
 | `answer(question, answer)`                               | Answer a question a reply is waiting on                |
 | `retry(reply)`                                           | Try a failed reply's turn again                        |
 | `stop()`                                                 | Stop the room's turns                                  |
@@ -148,6 +149,7 @@ type TranscriptItem =
       thinking: string
       toolCalls: ToolCall[]
       images?: ImageRef[] // what its tools showed, on its last item
+      files?: FileRef[] // what it gave the person, on its last item
       at?: number
       stopped: boolean
       quiet?: true // it chose to say nothing

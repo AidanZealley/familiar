@@ -70,6 +70,23 @@ describe('previewOf', () => {
     expect(reply('failed', 'partial').text).toBe("Couldn't answer")
   })
 
+  it('says a reply that is only a file sent one', () => {
+    const last = {
+      kind: 'reply',
+      familiar: ada.id,
+      outcome: 'answered',
+      text: '',
+      files: 1,
+      at,
+      entry,
+    } as RoomPreview
+    expect(previewOf(last, [ada], 'me', true)).toEqual({
+      files: 1,
+      text: 'Sent a file',
+    })
+    expect(previewOf(last, [ada], 'me').text).toBe('Ada sent a file')
+  })
+
   it('says a failed reply failed, whatever it said', () => {
     expect(
       previewOf(

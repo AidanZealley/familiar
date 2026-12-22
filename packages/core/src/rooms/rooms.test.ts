@@ -1512,3 +1512,81 @@ test('Familiars see the name and ID of each file sent; memory keeps only its nam
   )
   expect(batch.messages[0].text).toBe('Slice it [file "bracket.stl"]')
 })
+
+test('a reply carries the files its tools attached, unless the call failed, and other Familiars can collect them', async () => {
+  const seen: ScriptedRequest[] = []
+  const names: string[] = []
+  const attach = (name: string, isError: boolean) =>
+    defineTool({
+      name,
+      description: 'Attaches a file',
+      parameters: schema.obj({}),
+      execute: async (_args, _api, context) => {
+        await services(context).attachFile(
+          `${name}.stl`,
+          (async function* () {
+            yield new TextEncoder().encode('solid')
+          })(),
+        )
+        return { isError, details: { kept: true } }
+      },
+    })
+  const { workspace, create, room } = await open(
+    (request) => {
+      seen.push(request)
+      return request.type === 'message' && request.text.startsWith('make')
+        ? call(request.text, {})
+        : request.type === 'tool-result'
+          ? fauxAssistantMessage('')
+          : call('stay_quiet', {})
+    },
+    {
+      files: {
+        save: async (name, bytes) => {
+          let size = 0
+          for await (const part of bytes) {
+            size += part.length
+          }
+          names.push(name)
+          return { id: `file-${names.length}`, name, size }
+        },
+        open: async () => undefined,
+      },
+      plugins: [
+        definePlugin({
+          name: 'maker',
+          title: 'Maker',
+          tools: [attach('make_part', false), attach('make_mess', true)],
+        }),
+      ],
+    },
+  )
+  const [ada, bo] = [await create('Ada'), await create('Bo')]
+  const id = await workspace.rooms.create({ name: 'shed', familiars: [ada] })
+  const shed = await room(id)
+  await shed.post({ author: AIDAN, text: 'make_mess', requestId: 'm1' })
+  await expect.poll(() => replies(shed)).toHaveLength(1)
+  await workspace.rooms.update(id, { familiars: [ada, bo] })
+  await shed.post({
+    author: AIDAN,
+    text: 'make_part',
+    requestId: 'm2',
+    mentions: [],
+  })
+  await expect
+    .poll(async () => (await replies(shed)).filter(({ files }) => files))
+    .not.toHaveLength(0)
+
+  const all = await replies(shed)
+  expect(all[0].files).toBeUndefined()
+  const sent = all.find(({ files }) => files)!
+  expect(sent.files).toMatchObject([{ name: 'make_part.stl', size: 5 }])
+  const line = `[File "make_part.stl", 1 KB, id ${sent.files![0].id}]`
+  await expect
+    .poll(() =>
+      seen.some(
+        (request) => request.type === 'reply' && request.text.includes(line),
+      ),
+    )
+    .toBe(true)
+})
