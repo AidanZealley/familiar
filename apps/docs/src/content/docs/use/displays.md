@@ -18,8 +18,9 @@ The number only tells screens apart. Like anything else that can reach Familiar,
 ## Use one
 
 - **Home** shows the time and everyone. Swipe for more, and tap a Familiar to put it on the screen. A TV, which can't be tapped, shows them all at once.
-- **A Familiar's page** shows its reply as it's written, following the newest words. Swipe back to reread; it follows again when you return to the end. If it asks you something, answer in the app.
+- **A Familiar's page** shows its reply as it's written, following the newest words. Swipe back to reread; it follows again when you return to the end.
 - **A card or picture** it shows takes most of the screen, and a card's controls work there. Tap the Familiar beside it to read the whole message, then **Card** or **Picture** to go back.
+- **A question** it's waiting on takes the whole screen until it's answered, there or in the app. Tap **Approve**, **Decline** or one of its choices. Swipe to read a long one: the screen says when there's more below. If it needs typing, or the screen is a TV, answer in the app.
 
 - **A Familiar's computer or browser** can fill the same space, live. It's only to watch: touching it does nothing. A card or picture goes in front of it, and it comes back afterwards.
 
