@@ -10,6 +10,12 @@ import {
   type Tool,
   type ToolAnnotations,
 } from '@modelcontextprotocol/server'
+import {
+  devices,
+  PRINT_STATUS,
+  printStatus,
+  watchPrint,
+} from '../household/devices.ts'
 import { offeredTools, type Scenario } from './scenario.ts'
 
 // Pretend MCP services, so the Connections page has real connections in every
@@ -108,11 +114,42 @@ const services: Record<string, Tool[]> = {
     }),
     ...pretend(destroys, { cancel_print: 'Cancels the current print.' }),
   ],
-  // Asks the person mid-call, as Topsail does before a print.
+  'shopping.demo.invalid': [
+    ...pretend(reads, {
+      list_shopping: 'Lists the shopping, with what has been bought.',
+    }),
+    {
+      name: 'add_shopping_item',
+      description: 'Adds something to the shopping list.',
+      inputSchema: {
+        type: 'object',
+        properties: { name: { type: 'string' } },
+        required: ['name'],
+      },
+      annotations: acts,
+    },
+    {
+      name: 'set_shopping_item_bought',
+      description: 'Marks something on the shopping list as bought, or not.',
+      inputSchema: {
+        type: 'object',
+        properties: { id: { type: 'number' }, bought: { type: 'boolean' } },
+        required: ['id', 'bought'],
+      },
+      annotations: sets,
+    },
+  ],
+  // Asks the person mid-call, as Topsail does before a print. Its printer's
+  // status is also a resource to subscribe to.
   'bench.demo.invalid': [
     ...pretend(reads, {
       bench_status: 'Gets what the workbench’s printer is doing.',
     }),
+    ...pretend(sets, {
+      pause_print: 'Pauses the current print.',
+      resume_print: 'Resumes a paused print.',
+    }),
+    ...pretend(destroys, { cancel_print: 'Cancels the current print.' }),
     {
       name: 'start_print',
       description: 'Starts printing a file. Asks the person first.',
@@ -136,16 +173,36 @@ const services: Record<string, Tool[]> = {
   }),
 }
 
-function serve(tools: Tool[]) {
+function serve(tools: Tool[], host = '') {
+  const prints = host === 'bench.demo.invalid'
   const server = new Server(
     { name: 'familiar-demo', version: '1.0.0' },
-    { capabilities: { tools: {} } },
+    {
+      capabilities: {
+        tools: {},
+        ...(prints && { resources: { subscribe: true } }),
+      },
+    },
   )
+  if (prints) {
+    servePrint(server)
+  }
   server.setRequestHandler('tools/list', () => ({ tools }))
   server.setRequestHandler('tools/call', async ({ params }, context) => {
     const text = (text: string) => ({
       content: [{ type: 'text' as const, text }],
     })
+    const device = devices[host]?.[params.name]
+    if (device) {
+      const outcome = await device(params.arguments ?? {})
+      return 'problem' in outcome
+        ? { ...text(outcome.problem), isError: true }
+        : text(
+            typeof outcome.value === 'string'
+              ? outcome.value
+              : JSON.stringify(outcome.value),
+          )
+    }
     switch (params.name) {
       case 'echo':
         return text(String(params.arguments?.text ?? ''))
@@ -210,6 +267,32 @@ function serve(tools: Tool[]) {
   return server
 }
 
+/** The bench's printer, as a resource that says when it changes. */
+function servePrint(server: Server) {
+  let stop: (() => void) | undefined
+  const end = () => {
+    stop?.()
+    stop = undefined
+  }
+  server.setRequestHandler('resources/list', () => ({
+    resources: [{ uri: PRINT_STATUS, name: 'Printer status' }],
+  }))
+  server.setRequestHandler('resources/read', () => ({
+    contents: [{ uri: PRINT_STATUS, text: printStatus() }],
+  }))
+  server.setRequestHandler('resources/subscribe', () => {
+    stop ??= watchPrint(
+      () => void server.sendResourceUpdated({ uri: PRINT_STATUS }),
+    )
+    return {}
+  })
+  server.setRequestHandler('resources/unsubscribe', () => {
+    end()
+    return {}
+  })
+  server.onclose = end
+}
+
 const sessions = new Map<string, WebStandardStreamableHTTPServerTransport>()
 
 /** Any token but the demo's is rejected, so the page can show a refused one. */
@@ -228,7 +311,7 @@ export const demoMcpFetch: PluginFetch = async (input, init) => {
     transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: () => crypto.randomUUID(),
     })
-    await serve(services[hostname] ?? [echo]).connect(transport)
+    await serve(services[hostname] ?? [echo], hostname).connect(transport)
   }
   const response = await transport.handleRequest(request)
   if (transport.sessionId) {
@@ -276,6 +359,8 @@ export async function seedMcp(workspace: Workspace) {
   )
   await http('notes', 'https://notes.demo.invalid/mcp')
   await http('bench', 'http://bench.demo.invalid/mcp')
+  await workspace.mcp.setListenForUpdates('bench', true)
+  await http('shopping', 'https://shopping.demo.invalid/mcp')
   await http('printer', 'http://printer.demo.invalid/mcp', true)
   await http('nas', 'http://nas.local:8080/mcp')
   await stdio(

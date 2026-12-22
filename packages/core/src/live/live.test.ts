@@ -1,7 +1,18 @@
+import {
+  fauxAssistantMessage,
+  fauxToolCall,
+} from '@earendil-works/pi-ai/providers/faux'
 import { InMemoryTransport, Server } from '@modelcontextprotocol/server'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { createHttpApi } from '../http/index.ts'
-import { testHost } from '../testing.ts'
+import {
+  definePlugin,
+  defineTool,
+  familiar,
+  schema,
+  type FamiliarPlugin,
+} from '../index.ts'
+import { homeWebhook, testHost } from '../testing.ts'
 import type { LiveSource, LiveUpdate } from './index.ts'
 
 const STATUS = 'home://printer'
@@ -39,6 +50,9 @@ function home() {
         ...(broken && { isError: true }),
       }
     })
+    server.setRequestHandler('resources/list', () => ({
+      resources: [{ uri: STATUS, name: 'Printer' }],
+    }))
     server.setRequestHandler('resources/read', ({ params }) => ({
       contents: [{ uri: params.uri, text: JSON.stringify({ status }) }],
     }))
@@ -72,9 +86,9 @@ function home() {
   }
 }
 
-async function setup() {
+async function setup(plugins: FamiliarPlugin[] = []) {
   const server = home()
-  const host = await testHost({ mcpStdio: server.transport })
+  const host = await testHost({ mcpStdio: server.transport, plugins })
   const workspace = host.workspace()
   await workspace.mcp.add({
     name: 'home',
@@ -82,8 +96,9 @@ async function setup() {
   })
   await expect
     .poll(async () => {
-      const [connection] = await workspace.connections.list()
-      return connection?.kind === 'mcp' && connection.status.type
+      const found = await workspace.connections.list()
+      const server = found.find((connection) => connection.kind === 'mcp')
+      return server?.status.type
     })
     .toBe('connected')
   const familiar = host.familiar()
@@ -290,4 +305,61 @@ test('the live stream sends each source by its place, stops watching when the cl
   })
   await reader.cancel()
   await expect.poll(() => subscriptions).toEqual(['on', 'off'])
+})
+
+test("a plugin's tool sees what its Familiar can follow, and reads it by the same rules", async () => {
+  const seen: unknown[] = []
+  const look = defineTool({
+    name: 'look',
+    description: 'Looks at everything live.',
+    parameters: schema.obj({}),
+    execute: async (_args, _api, context) => {
+      const { live } = familiar(context)
+      const offered = await live.offered()
+      seen.push(offered)
+      for (const source of [
+        shopping,
+        printer,
+        { webhook: offered.webhooks[0]!.id, subject: 'attic' },
+        { tool: 'mcp__home__add', args: {} },
+        { webhook: 'other' },
+      ]) {
+        seen.push(await live.read(source))
+      }
+      return { output: [{ type: 'text', text: 'Seen.' }] }
+    },
+  })
+  const {
+    host,
+    familiar: own,
+    calls,
+  } = await setup([
+    definePlugin({ name: 'look', title: 'Look', tools: [look] }),
+  ])
+  await own.setCapabilities({ mcp: ['home'], plugins: ['look'] })
+  const { id, send } = await homeWebhook(host, own.id)
+  await send(9, { subject: 'attic' })
+  await host.workspace().monitors.webhooks.add({ name: 'Off' })
+
+  host.faux.setResponses([
+    fauxAssistantMessage(fauxToolCall('look', {}), { stopReason: 'toolUse' }),
+    fauxAssistantMessage('Done.'),
+  ])
+  await host.say('Look')
+
+  const at = expect.any(Number)
+  expect(seen).toEqual([
+    {
+      resources: [{ connection: 'home', uri: STATUS, name: 'Printer' }],
+      webhooks: [
+        { id, name: 'Home', values: [{ subject: 'attic', value: 9, at }] },
+      ],
+    },
+    { value: ['Milk'], at },
+    { value: { status: 'printing' }, at },
+    { value: 9, at },
+    { problem: "This tool can't be read now." },
+    { problem: "This Familiar can't read this webhook." },
+  ])
+  expect(calls).toEqual(['list'])
 })

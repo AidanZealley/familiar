@@ -66,6 +66,7 @@ export default defineConfig([
   globalIgnores([
     'apps/web/src/routeTree.gen.ts',
     // Copied in by the shadcn CLI and updated through it, like apps/web's ui.
+    'apps/web/src/components/generative',
     'examples/embedded-kanban/src/components/ui',
     'examples/embedded-kanban/src/components/reui',
     'examples/shared-conversation/src/components/ui',

@@ -327,7 +327,7 @@ function noticeUpdates(entries: readonly EntryRecord[]) {
       continue
     }
     const { from, outcome, message } = entry.data as unknown as ToolRunData
-    if (!from) {
+    if (!from || 'card' in from) {
       continue
     }
     const runs = byNotice.get(from.notice) ?? {}
@@ -391,6 +391,10 @@ function toItems(
     }
     case TOOL_RUN_KIND: {
       const { requestId: _, ...run } = entry.data as unknown as ToolRunData
+      // Its card shows what came of it.
+      if (run.from && 'card' in run.from) {
+        return []
+      }
       return [{ type: 'tool-run', id, ...run }]
     }
     case NOTICE_KIND: {

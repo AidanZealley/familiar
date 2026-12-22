@@ -79,6 +79,7 @@ export type HistoryPage = Page<EntryRecord, Cursor>
 export type {
   ToolRunData,
   NoticeAction,
+  RunOrigin,
   NoticeData,
   HandoffData,
   Mention,

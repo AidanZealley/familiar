@@ -14,6 +14,7 @@ import {
   NOTICE_KIND,
   TOOL_RUN_KIND,
   type NoticeData,
+  type RunOrigin,
   type ToolRunData,
 } from '../rooms/log.ts'
 import { closedTo, membersOf, Rooms, type RoomId } from '../rooms/rooms.ts'
@@ -80,11 +81,12 @@ export type ToolRunRequest = ToolCallRequest & {
   /** Unique per run: the tool is called once for it, however often it's sent. */
   requestId: string
   /**
-   * The notice whose action this is: it must be in `room`, from
-   * `familiar`, with this tool and these args at `action`, or nothing runs
-   * (`unavailable`). Its run records it, so a host shows the button's result.
+   * Where the person ran it from, recorded with the run. A notice must be in
+   * `room`, from `familiar`, with this tool and these args at `action`, or
+   * nothing runs (`unavailable`). A card's ID is only recorded: its controls
+   * can run whatever the Familiar can, checked as any run is.
    */
-  from?: NonNullable<ToolRunData['from']>
+  from?: RunOrigin
 }
 
 /**
@@ -180,7 +182,7 @@ export function createToolRuns(
   const offers = async (
     tx: Tx,
     room: RoomId,
-    { notice, action }: NonNullable<ToolRunData['from']>,
+    { notice, action }: Extract<RunOrigin, { notice: unknown }>,
     call: ToolCallRequest,
   ) => {
     const entry = await tx.entry(notice)
@@ -237,7 +239,11 @@ export function createToolRuns(
           if (!found || !(await inRoom(tx, room, call.familiar))) {
             return { outcome: 'unavailable' }
           }
-          if (from && !(await offers(tx, room, from, call))) {
+          if (
+            from &&
+            'notice' in from &&
+            !(await offers(tx, room, from, call))
+          ) {
             return { outcome: 'unavailable' }
           }
           if (found.askBeforeRunning && !approved) {

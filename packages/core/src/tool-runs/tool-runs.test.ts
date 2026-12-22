@@ -1,3 +1,4 @@
+import { fauxAssistantMessage } from '@earendil-works/pi-ai/providers/faux'
 import { InMemoryTransport, Server } from '@modelcontextprotocol/server'
 import { expect, test } from 'vitest'
 import type { ToolRunData } from '../rooms/log.ts'
@@ -153,4 +154,37 @@ test("a person runs a Familiar's tools once each, asks first where the owner say
     'mcp__home__GetLiveContext false true',
     'mcp__home__GetHistory false -',
   ])
+})
+
+test('what a person ran from a card is in the room for its Familiar to know of', async () => {
+  const { transport } = home()
+  const host = await testHost({ mcpStdio: transport })
+  const workspace = host.workspace()
+  await workspace.mcp.add({
+    name: 'home',
+    transport: { type: 'stdio', command: 'home', args: [] },
+  })
+  await host.familiar().setCapabilities({ mcp: ['home'] })
+  const run = () =>
+    workspace.tools.run({
+      familiar: host.familiar().id,
+      room: host.dm().id,
+      author: { id: 'aidan', name: 'Aidan' },
+      tool: 'mcp__home__HassTurnOff',
+      args: { name: 'Lamp' },
+      from: { card: 'call-1' },
+      requestId: crypto.randomUUID(),
+    })
+  await expect.poll(run).toEqual({ outcome: 'done' })
+
+  let heard = ''
+  host.faux.setResponses([
+    (context) => {
+      heard = JSON.stringify(context.messages)
+      return fauxAssistantMessage('It is off.')
+    },
+  ])
+  await host.say('Is the lamp on?')
+  expect(heard).toContain('from a card')
+  expect(heard).toContain('mcp__home__HassTurnOff')
 })

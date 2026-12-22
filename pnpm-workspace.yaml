@@ -33,4 +33,5 @@ overrides:
   '@astrojs/starlight>@pagefind/default-ui': 1.5.2
 
 minimumReleaseAgeExclude:
+  - gencn@0.1.1
   - hono@5.0.3
