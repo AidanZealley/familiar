@@ -575,19 +575,13 @@ export function createSetup(harness: Harness, options: SetupOptions) {
    * of the task table, so call it before the commit writes any.
    */
   const ensureSuggestion = async (tx: Tx, familiar: FamiliarId) => {
-    for (const status of [
-      'pending',
-      'running',
-      'waiting',
-      'sleeping',
-    ] as const) {
-      const page = await tx.scanTasks(
-        { conversationId: familiar, kind: SUGGEST_TASK, status },
-        1,
-      )
-      if (page.items.length) {
-        return
-      }
+    // Only this creates one, so a live one is always the newest.
+    const { items } = await tx.scanTasks(
+      { conversationId: familiar, kind: SUGGEST_TASK, order: 'descending' },
+      1,
+    )
+    if (items[0] && items[0].state.status !== 'terminal') {
+      return
     }
     // Background, so it never keeps the conversation busy while it sleeps.
     await tx.createTask(

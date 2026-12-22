@@ -3,15 +3,16 @@ import type { JsonValue } from '@earendil-works/chord/json'
 import { withContextValue } from '@earendil-works/chord/context'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 
-import type {
-  EntryId,
-  EntryRecord,
-  TaskId,
-  ToolExecutionResult,
-  ToolExecutionApi,
-  ToolRegistration,
-  ToolTaskInput,
-  Tx,
+import {
+  LiveDoc,
+  type EntryId,
+  type EntryRecord,
+  type TaskId,
+  type ToolExecutionResult,
+  type ToolExecutionApi,
+  type ToolRegistration,
+  type ToolTaskInput,
+  type Tx,
 } from '@earendil-works/pi-durable'
 import type { PluginFetch, ToolAnnotations } from './connections/index.ts'
 import type { LiveOffer, LiveSource, LiveUpdate } from './live/index.ts'
@@ -29,7 +30,7 @@ import {
 } from './conversation/message.ts'
 import type { Form, FormContent } from './questions/form.ts'
 import type { Notification } from './notify.ts'
-import { entriesOf } from './pi/entries.ts'
+import { placedInput } from './pi/entries.ts'
 import { REPLY_KIND } from './rooms/log.ts'
 import { familiarFor, type FamiliarId } from './workspace/familiars.ts'
 
@@ -256,9 +257,9 @@ async function startedBy(
 /**
  * The input a tool call's run answers: a person's message, a scheduled
  * prompt or another Familiar's reply, whose data says who it's for and
- * which room it came from (`InRoom`). Nested calls follow their parent. The
- * assistant entry bounds the search, so later queued or placed messages
- * cannot steal it. Undefined for any other input, such as memory filing.
+ * which room it came from (`InRoom`), or any other input, such as memory
+ * filing's, which has no such data. Nested calls follow their parent. Read
+ * from the chat's live run, so call it while the tool runs.
  */
 export async function callInput(
   tx: Tx,
@@ -272,26 +273,8 @@ export async function callInput(
   if (input.kind === 'nested') {
     return callInput(tx, input.parent)
   }
-  for await (const entry of entriesOf(tx, {
-    conversationId: task.conversationId,
-    maxEntryId: input.assistant,
-  })) {
-    if (
-      entry.kind === MESSAGE_KIND ||
-      entry.kind === SCHEDULED_KIND ||
-      entry.kind === RELAY_KIND ||
-      entry.kind === HANDOFF_KIND
-    ) {
-      return entry
-    }
-    // Other input, e.g. memory filing, has no person behind it. Compaction summaries
-    // are history markers, not inputs, and must not hide the original input.
-    if (
-      !entry.head &&
-      entry.model?.some((message) => message.role === 'user')
-    ) {
-      return undefined
-    }
-  }
-  return undefined
+  const { run } = await tx.doc(LiveDoc, task.conversationId)
+  // Rooms deliver one input per run (see rooms/turn.ts).
+  const id = run?.inputs[0]
+  return id === undefined ? undefined : placedInput(tx, id)
 }

@@ -1036,7 +1036,7 @@ test('mode and tool settings change what is offered without reconnecting', async
     content: [
       {
         text: expect.stringContaining(
-          'mcp__test__echo is only called from codemode, as tools.mcp__test__echo(args).',
+          'call it from a codemode script, as `await tools.mcp__test__echo(args)`',
         ),
       },
     ],
