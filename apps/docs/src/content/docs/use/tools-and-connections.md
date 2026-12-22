@@ -23,7 +23,7 @@ Familiar can use tools from [Model Context Protocol](https://modelcontextprotoco
 - **HTTP**: the server's URL, with an optional bearer token. Familiar sends the token only to that server's origin and path. Use `https://` when the token crosses a network you don't trust. HTTP servers can be on your private network.
 - **Local command**: a program and its arguments, such as `uvx mcp-server-time`. Familiar starts it on the computer it runs on.
 
-Connections shows each server's status, for example **Ready**, **Needs a token** or **Failed**, and can reconnect or remove it.
+Connections shows each server's status, for example **Ready**, **Needs a token** or **Failed**, and can reconnect or remove it. Familiar remembers each server's tools, so they stay available while it reconnects. A call made then waits for the connection, or tells the Familiar why there isn't one.
 
 Each server's **Tool mode** is **Eager**, where its tools are sent with every message, or **Code**, where the Familiar writes a short script that calls the ones it needs. **Auto** picks code mode for a server whose tools would add more than about 3,000 tokens. Tools you turn off aren't sent at all, and a Familiar's **Tools** settings show roughly how many tokens its tools add to every message.
 

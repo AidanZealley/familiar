@@ -1,16 +1,15 @@
-import type { Tool } from '@modelcontextprotocol/client'
 import { expect, test } from 'vitest'
 import { mcpExtension } from './connection.ts'
-import { AUTO_CODE_TOKENS } from './servers.ts'
+import { AUTO_CODE_TOKENS, type McpTool } from './servers.ts'
 
-const tool = (name: string, description = `Does ${name}.`): Tool => ({
+const tool = (name: string, description = `Does ${name}.`): McpTool => ({
   name,
   description,
   inputSchema: { type: 'object' },
 })
 const call = () => Promise.reject(new Error('Not called here.'))
 const install = (
-  tools: Tool[],
+  tools: McpTool[],
   choices: Parameters<typeof mcpExtension>[2],
   instructions?: string,
 ) => mcpExtension('linear', tools, choices, call, instructions)

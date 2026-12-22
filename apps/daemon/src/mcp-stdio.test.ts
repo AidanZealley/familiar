@@ -121,12 +121,12 @@ test("a command gets literal arguments and none of the daemon's private environm
   expect(result.environment).not.toContain('FAMILIAR_DATA_DIR')
   expect(result.environment).not.toContain('NODE_OPTIONS')
 
-  // A process that exits takes its tools; reconnecting starts a new one.
+  // A process that exits leaves its tools listed; reconnecting starts a new one.
   process.kill(result.pid, 'SIGTERM')
   await expect.poll(() => status(familiar)).toBe('disconnected')
   expect(
     ((await familiar.connections.list())[0] as McpConnectionInfo).tools,
-  ).toEqual([])
+  ).toHaveLength(1)
   await familiar.mcp.reconnect('local')
   await expect.poll(() => status(familiar)).toBe('connected')
   const second = children[1].pid!
