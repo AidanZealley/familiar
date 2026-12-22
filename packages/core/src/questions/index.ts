@@ -212,38 +212,25 @@ export function createQuestions(
 
   /**
    * Asks the person and waits for their answer. Cancelling `context` stops
-   * waiting and withdraws the question. A gated call asked again after a
-   * restart reuses its question. An accepted private question returns its
-   * values here; they're never stored.
+   * waiting and withdraws the question. An accepted private question returns
+   * its values here; they're never stored.
    */
   const ask = async (draft: QuestionDraft, waiting: Context) => {
     waiting.abortSignal?.throwIfAborted()
-    const { question, asked } = await harness.commit(async (tx) => {
+    const question = await harness.commit(async (tx) => {
       const questions = await tx.doc(Questions)
-      const existing = Object.values(questions).find(
-        (question) =>
-          draft.kind === 'tool' &&
-          question.kind === 'tool' &&
-          question.familiar === draft.familiar &&
-          question.callId === draft.callId,
-      )
-      if (existing) {
-        return { question: existing as Question, asked: false }
-      }
       const question = {
         ...draft,
         id: crypto.randomUUID(),
         at: (options.now ?? Date.now)(),
       } as Question
       questions[question.id] = question
-      return { question, asked: true }
+      return question
     }, context)
     if (question.kind === 'private') {
       privateValues.set(question.id, undefined)
     }
-    if (asked) {
-      void announce(question).catch(() => {})
-    }
+    void announce(question).catch(() => {})
     // Fails only as the workspace closes, when no answer can commit either.
     const watch = (await harness.watchDoc(Questions, context))!
     try {
