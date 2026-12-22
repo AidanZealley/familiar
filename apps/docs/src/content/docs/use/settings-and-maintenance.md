@@ -56,6 +56,8 @@ Each Familiar's **Profile** then has a **Voice**, chosen from the service's voic
 
 Through a Home Assistant voice satellite, say you want to talk something over, as in "ask Printy if we can chat about filament", and it listens again after each reply without its wake word. Say you're done, or stay quiet, to finish. This needs a **Decision model** in **Settings › Models**.
 
+If you reach the wrong Familiar, it offers to pass your words on. Say yes, and the right one answers aloud, and keeps the conversation.
+
 Recordings go to that service and its providers; Familiar keeps none. The microphone needs the web app's HTTPS address, or the computer Familiar runs on. `FAMILIAR_VOICE_URL`, with `FAMILIAR_VOICE_TOKEN`, sets your own service from the environment instead, as a development daemon might.
 
 ### Usage and context

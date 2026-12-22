@@ -22,13 +22,15 @@ export type Understood = { familiar: number; kind: RequestKind; chat: boolean }
  * Familiar the device speaks to by default, what they ask for, and whether
  * they open a chat or, `chatting` already, end it. Never rejects: anything
  * that goes wrong means `usual`, asked to find something out, as the
- * acknowledgment that fits anything, with any chat left as it was.
+ * acknowledgment that fits anything, with any chat left as it was. `asked`
+ * is what `usual` just said, when the words answer it.
  */
 export type Understand = (
   text: string,
   familiars: readonly Candidate[],
   usual: number,
   chatting: boolean,
+  asked?: string,
 ) => Promise<Understood>
 
 /** How long understanding may hold up a spoken turn. */
@@ -72,7 +74,7 @@ const isKind = (value: string): value is RequestKind => value in KINDS
  * and no chat opens.
  */
 export function decidedUnderstanding(decide: Decide): Understand {
-  return async (text, familiars, usual, chatting) => {
+  return async (text, familiars, usual, chatting, asked) => {
     const fallback: Understood = {
       familiar: usual,
       kind: 'ask',
@@ -95,15 +97,22 @@ export function decidedUnderstanding(decide: Decide): Understand {
       questions.addressee = {
         type: 'choice',
         instructions:
-          'Which assistant is the person speaking to? Speech recognition may mishear a name, so a word that sounds like one counts as it.',
+          'Which assistant is the person speaking to? Speech recognition may mishear a name, so a word that sounds like one counts as it.' +
+          (asked === undefined
+            ? ''
+            : ` They are answering ${usualOne.name}, whose last words are in \`answering\`. An assistant named in the answer, as in 'yes, send it to them', is who they're talking about, not to.`),
         criteria: Object.fromEntries([
           [
             String(usualOne.id),
-            `${usualOne.name}: named, or no assistant is named`,
+            asked === undefined
+              ? `${usualOne.name}: named, or no assistant is named`
+              : `${usualOne.name}: they answer or go on talking to ${usualOne.name}, even if they mention another assistant or agree to have something passed on to one`,
           ],
           ...others.map(({ id, name }) => [
             String(id),
-            `${name}: named, or a word that sounds like ${name}, as who to ask, tell or talk to`,
+            asked === undefined
+              ? `${name}: named, or a word that sounds like ${name}, as who to ask, tell or talk to`
+              : `${name}: they turn to ${name} with something new, as in '${name}, …' or 'ask ${name} …', rather than answer ${usualOne.name}`,
           ]),
         ]),
       }
@@ -131,7 +140,13 @@ export function decidedUnderstanding(decide: Decide): Understand {
     // Charged to the Familiar the words are routed to: the usual one when
     // there are no answers.
     const answers = await decide(
-      { state: { spoken: text }, questions },
+      {
+        state: {
+          ...(asked !== undefined && { answering: asked }),
+          spoken: text,
+        },
+        questions,
+      },
       TIMEOUT,
       (answers) => understood(answers).familiar as FamiliarId,
     )
