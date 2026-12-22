@@ -24,7 +24,11 @@ const findInput = z.object({
     .min(1)
     .optional()
     .describe('Part of the sender’s name or address'),
-  since: day.optional().describe('Arrived on or after this day, YYYY-MM-DD'),
+  since: day
+    .optional()
+    .describe(
+      'Arrived on or after this day, YYYY-MM-DD. Days are the mail server’s, so near midnight allow one more',
+    ),
   before: day.optional().describe('Arrived before this day, YYYY-MM-DD'),
   junk: z
     .boolean()
@@ -59,9 +63,9 @@ type EmailId = {
 }
 
 /** A short name for the account a mailbox signs in to, for its emails' IDs. */
-const accountOf = ({ server, username }: Mailbox) =>
+const accountOf = ({ server, port, username }: Mailbox) =>
   createHash('sha256')
-    .update(`${server}\0${username}`)
+    .update(`${server}\0${port}\0${username}`)
     .digest('hex')
     .slice(0, 8)
 
@@ -153,6 +157,12 @@ async function findEmails(
 
   // UIDs only grow as mail arrives, so they page without missing or
   // repeating any, whatever arrives or goes meanwhile.
+  // A server that searches only so many at a time says how far back it got,
+  // which is where the next page starts.
+  let searchedTo: number | undefined = 1
+  client.once('messageLimit', ({ uid }) => {
+    searchedTo = uid
+  })
   const found = await client.search(
     {
       all: true,
@@ -164,13 +174,18 @@ async function findEmails(
     },
     { uid: true, strict: true },
   )
-  if (!found) {
+  if (!found || searchedTo === undefined) {
     throw new MailboxError("The mail server couldn't do that search.")
   }
   const newest = found.sort((a, b) => b - a)
   const page = newest.slice(0, PAGE)
+  const next = newest.length > PAGE ? page.at(-1)! : searchedTo
+  const older =
+    next > 1
+      ? `There may be older ones: pass older_than ${formatId({ account, folder, uidValidity, uid: next })} with the same search.`
+      : 'No older ones.'
   if (!page.length) {
-    return last ? 'No more emails.' : `No emails found in ${folder}.`
+    return `No emails found in ${folder}. ${older}`
   }
   const emails = new Map(
     (
@@ -197,9 +212,7 @@ async function findEmails(
   return [
     `${folder}, newest first: ID | arrived (${timeZone}) | from | subject`,
     ...lines,
-    newest.length > PAGE
-      ? `There are older ones: pass older_than ${formatId({ account, folder, uidValidity, uid: page.at(-1)! })} with the same search.`
-      : 'No older ones.',
+    older,
   ].join('\n')
 }
 

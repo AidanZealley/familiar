@@ -1,4 +1,9 @@
-import type { FamiliarId, PluginContext, PluginEnv } from '@familiar-ai/core'
+import type {
+  FamiliarId,
+  FamiliarSecrets,
+  PluginContext,
+  PluginEnv,
+} from '@familiar-ai/core'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
@@ -38,19 +43,20 @@ export function mailboxes() {
   /** The one workspace these are for, while it's open. */
   let opened: PluginContext | undefined
 
-  const read = async (familiar: FamiliarId) => {
-    const saved = await opened?.secretsFor?.(familiar).get(MAILBOX)
-    return saved ? (JSON.parse(saved) as Mailbox) : undefined
-  }
-  const write = (familiar: FamiliarId, mailbox: Mailbox | undefined) => {
+  /**
+   * `familiar`'s secrets. A request keeps the ones it began with, so one
+   * still running when its workspace closes can't save anywhere else.
+   */
+  const secretsOf = (familiar: FamiliarId) => {
     const secrets = opened?.secretsFor?.(familiar)
     if (!secrets) {
-      throw refusal(
-        503,
-        "This host keeps no secrets, so it can't save a mailbox.",
-      )
+      throw refusal(503, "This host keeps no secrets, so it can't use email.")
     }
-    return secrets.update(MAILBOX, () => mailbox && JSON.stringify(mailbox))
+    return secrets
+  }
+  const read = async (secrets: FamiliarSecrets) => {
+    const saved = await secrets.get(MAILBOX)
+    return saved ? (JSON.parse(saved) as Mailbox) : undefined
   }
 
   return {
@@ -64,14 +70,16 @@ export function mailboxes() {
         opened = undefined
       }
     },
-    read,
+    /** `familiar`'s mailbox, if it has one. */
+    read: async (familiar: FamiliarId) =>
+      opened?.secretsFor && read(secretsOf(familiar)),
     routes: new Hono<PluginEnv>()
       .get('/', async (c) => {
-        const saved = await read(c.get('familiar'))
+        const saved = await read(secretsOf(c.get('familiar')))
         return c.json(saved ? details.strip().parse(saved) : null)
       })
       .put('/', async (c) => {
-        const familiar = c.get('familiar')
+        const secrets = secretsOf(c.get('familiar'))
         const parsed = change.safeParse(await c.req.json().catch(() => null))
         if (!parsed.success) {
           throw refusal(400, 'Invalid mailbox')
@@ -81,7 +89,7 @@ export function mailboxes() {
         if (refused) {
           throw refusal(400, refused)
         }
-        const saved = await read(familiar)
+        const saved = await read(secrets)
         const password =
           given ??
           (saved?.server === wanted.server &&
@@ -105,11 +113,11 @@ export function mailboxes() {
             ? refusal(400, error.message)
             : error
         }
-        await write(familiar, mailbox)
+        await secrets.update(MAILBOX, () => JSON.stringify(mailbox))
         return c.body(null, 204)
       })
       .delete('/', async (c) => {
-        await write(c.get('familiar'), undefined)
+        await secretsOf(c.get('familiar')).update(MAILBOX, () => undefined)
         return c.body(null, 204)
       }),
   }

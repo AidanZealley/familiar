@@ -8,9 +8,8 @@ import { compile } from 'html-to-text'
  */
 const MAX_BYTES = 256 * 1024
 
-const isText = ({ type, disposition }: MessageStructureObject) =>
-  (type === 'text/html' || type === 'text/plain') &&
-  disposition !== 'attachment'
+const isText = ({ type }: MessageStructureObject) =>
+  type === 'text/html' || type === 'text/plain'
 
 /**
  * The parts to read an email from, in order: where it offers the same text
@@ -18,6 +17,10 @@ const isText = ({ type, disposition }: MessageStructureObject) =>
  * another app.
  */
 function textParts(node: MessageStructureObject): MessageStructureObject[] {
+  // An attached email's own parts are part of that file.
+  if (node.disposition === 'attachment' || node.type === 'message/rfc822') {
+    return []
+  }
   if (!node.childNodes) {
     return isText(node) ? [node] : []
   }
@@ -34,7 +37,6 @@ function textParts(node: MessageStructureObject): MessageStructureObject[] {
 
 /** The names of an email's files, leaving out pictures its HTML shows. */
 export function attachmentNames(node: MessageStructureObject): string[] {
-  // An attached email's own parts are part of that file.
   if (node.childNodes && node.type !== 'message/rfc822') {
     return node.childNodes.flatMap(attachmentNames)
   }

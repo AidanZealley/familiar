@@ -12,7 +12,7 @@ import {
   fauxToolCall,
 } from '@familiar-ai/core/models/faux'
 import { MemoryStorage } from '@familiar-ai/core/storage/memory'
-import imapkit from 'imapkit'
+import imapkit, { type IMAPServerOptions } from 'imapkit'
 import { email } from './index.ts'
 
 // Made-up mail as shops and people really send it, for the tests,
@@ -80,6 +80,23 @@ export const mixed = message(
   '--out--',
 )
 
+/** An email with another attached to it. */
+export const forwarded = message(
+  from('Bo <bo@example.test>', 'See attached'),
+  'Content-Type: multipart/mixed; boundary=out',
+  '',
+  '--out',
+  'Content-Type: text/plain',
+  '',
+  'Have a look.',
+  '--out',
+  'Content-Type: message/rfc822; name="old.eml"',
+  'Content-Disposition: attachment; filename="old.eml"',
+  '',
+  plain('Old', 'Inside the attached one.'),
+  '--out--',
+)
+
 /** Japanese in its old encoding. */
 export const japanese = Buffer.concat([
   Buffer.from(
@@ -95,7 +112,10 @@ export const japanese = Buffer.concat([
 ])
 
 /** A mail server with a mailbox for `ada`, whose certificate this process trusts. */
-export async function mailServer() {
+export async function mailServer({
+  plugins = [],
+  ...options
+}: Omit<IMAPServerOptions, 'plugins'> & { plugins?: string[] } = {}) {
   const cert = readFileSync(
     new URL('./cert/server.crt', import.meta.resolve('imapkit/package.json')),
     'utf8',
@@ -103,7 +123,8 @@ export async function mailServer() {
   setDefaultCACertificates([...getCACertificates('default'), cert])
   const server = imapkit({
     secureConnection: true,
-    plugins: ['SPECIAL-USE'],
+    ...options,
+    plugins: ['SPECIAL-USE', ...plugins],
     users: { ada: { password: 'secret' }, bo: { password: 'secret' } },
     storage: {
       INBOX: {},

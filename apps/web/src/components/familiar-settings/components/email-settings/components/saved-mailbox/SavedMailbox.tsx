@@ -25,9 +25,7 @@ export const SavedMailbox = ({
   const forget = useMutation({
     mutationFn: () => forgetMailbox(familiar.id),
     onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: mailboxQuery(familiar.id).queryKey,
-      }),
+      queryClient.setQueryData(mailboxQuery(familiar.id).queryKey, null),
   })
 
   return (

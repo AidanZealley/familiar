@@ -1,6 +1,9 @@
+import type { FamiliarId, FamiliarSecrets, PluginEnv } from '@familiar-ai/core'
+import { Hono } from 'hono'
 import { expect, onTestFinished, test } from 'vitest'
 import { email } from './index.ts'
 import {
+  forwarded,
   japanese,
   mailServer,
   mixed,
@@ -9,8 +12,8 @@ import {
   shopOrder,
 } from './testing.ts'
 
-const open = async () => {
-  const mail = await mailServer()
+const open = async (options?: Parameters<typeof mailServer>[0]) => {
+  const mail = await mailServer(options)
   onTestFinished(() => mail.server.stop())
   const opened = await openEmail()
   onTestFinished(() => opened.workspace.dismiss())
@@ -62,10 +65,10 @@ test('a mailbox is saved as it was tried, and its password goes nowhere else', a
 test('awkward emails read well, and stay unread', async () => {
   const { inbox, mailbox, settings, tool } = await open()
   await settings('PUT', mailbox)
-  for (const raw of [shopOrder, mixed, japanese]) {
+  for (const raw of [shopOrder, mixed, japanese, forwarded]) {
     inbox.addMessage('INBOX', { raw })
   }
-  const [hi, menu, order] = idsIn(await tool('find_emails'))
+  const [attached, hi, menu, order] = idsIn(await tool('find_emails'))
 
   expect(await tool('read_email', { id: order! })).toContain(
     `To: ada@example.test
@@ -83,8 +86,12 @@ Arrived: `,
   expect(menuText).toContain('Attachments: menu.pdf\n\nCrème brûlée')
   expect(menuText).not.toContain('another mail app')
   expect(await tool('read_email', { id: hi! })).toContain('こんにちは')
+  const attachedText = await tool('read_email', { id: attached! })
+  expect(attachedText).toContain('Attachments: old.eml\n\nHave a look.')
+  expect(attachedText).not.toContain('Inside')
 
   expect(inbox.listMessages('INBOX').map(({ flags }) => flags)).toEqual([
+    [],
     [],
     [],
     [],
@@ -136,6 +143,30 @@ test('paging misses and repeats nothing as mail comes and goes', async () => {
   )
 })
 
+test('a server that searches a few at a time hides nothing', async () => {
+  const { inbox, mailbox, settings, tool } = await open({
+    plugins: ['MESSAGELIMIT'],
+    messageLimit: 10,
+  })
+  await settings('PUT', mailbox)
+  for (let i = 1; i <= 25; i++) {
+    inbox.addMessage('INBOX', {
+      raw: plain(i === 2 || i === 24 ? `Match ${i}` : `Note ${i}`),
+    })
+  }
+  const seen: string[] = []
+  let older: string | undefined
+  do {
+    const page = await tool('find_emails', {
+      text: 'Match',
+      ...(older && { older_than: older }),
+    })
+    seen.push(...idsIn(page))
+    older = /older_than (\S+)/.exec(page)?.[1]
+  } while (older)
+  expect(seen.map((id) => Number(id.split('.')[0]))).toEqual([24, 2])
+})
+
 test('an ID from before the server renumbered its emails opens nothing', async () => {
   const { inbox, mailbox, settings, tool } = await open()
   await settings('PUT', mailbox)
@@ -167,11 +198,44 @@ test('an ID from one account opens nothing in another, though the server numbers
   expect(result).not.toContain('For Bo')
 })
 
-test('one plugin serves one workspace, so Familiars never share mailboxes', async () => {
+test('a save still running when its workspace closes goes nowhere else', async () => {
+  const { server, mailbox } = await mailServer()
+  onTestFinished(() => server.stop())
   const plugin = email()
-  const context = { watchFamiliars: () => {} }
-  const close = await plugin.open!(context)
-  expect(() => plugin.open!(context)).toThrow('its own email()')
+  const workspace = () => {
+    const values = new Map<string, string>()
+    const secrets: FamiliarSecrets = {
+      get: async (name) => values.get(name),
+      update: async (name, change) => {
+        values.set(name, change(values.get(name)) ?? '')
+      },
+    }
+    return {
+      values,
+      context: { watchFamiliars: () => {}, secretsFor: () => secrets },
+    }
+  }
+  const first = workspace()
+  const second = workspace()
+  const close = await plugin.open!(first.context)
+  expect(() => plugin.open!(second.context)).toThrow('its own email()')
+
+  const app = new Hono<PluginEnv>()
+    .use(async (c, next) => {
+      c.set('familiar', 1 as FamiliarId)
+      await next()
+    })
+    .route('/', plugin.routes!)
+  const signingIn = new Promise((resolve) => server.once('trace', resolve))
+  const saving = app.request('/mailbox', {
+    method: 'PUT',
+    body: JSON.stringify(mailbox),
+  })
+  await signingIn
   await close!()
-  await plugin.open!(context)
+  await plugin.open!(second.context)
+
+  expect((await saving).status).toBe(204)
+  expect(first.values.size).toBe(1)
+  expect(second.values.size).toBe(0)
 })

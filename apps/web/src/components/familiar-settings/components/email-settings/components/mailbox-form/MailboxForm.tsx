@@ -31,17 +31,18 @@ export const MailboxForm = ({ familiar, saved, onDone }: MailboxFormProps) => {
   const save = useMutation({
     mutationFn: (mailbox: Parameters<typeof saveMailbox>[1]) =>
       saveMailbox(familiar.id, mailbox),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: mailboxQuery(familiar.id).queryKey,
-      })
+    onSuccess: (_, { password: _password, ...details }) => {
+      queryClient.setQueryData(mailboxQuery(familiar.id).queryKey, details)
       onDone()
     },
   })
 
   const trimmed = address.trim()
   const provider = emailProvider(trimmed)
-  const refused = refusedMailbox(trimmed, provider ? undefined : server)
+  const refusedAddress = refusedMailbox(trimmed)
+  // The server's fields stay while it's what's refused, to change it.
+  const refused =
+    refusedAddress ?? (provider ? undefined : refusedMailbox(trimmed, server))
   const details = provider
     ? {
         address: trimmed,
@@ -85,7 +86,7 @@ export const MailboxForm = ({ familiar, saved, onDone }: MailboxFormProps) => {
           />
           <FieldError>{refused}</FieldError>
         </Field>
-        {!provider && !refused && /@.+\../.test(trimmed) && (
+        {!provider && !refusedAddress && /@.+\../.test(trimmed) && (
           <>
             <div className="flex gap-3">
               <Field>
