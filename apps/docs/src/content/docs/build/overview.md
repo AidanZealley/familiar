@@ -43,4 +43,5 @@ Familiar bounds what it admits, such as message and request sizes. It doesn't sa
 4. [Connect a frontend](/familiar/build/connect-a-frontend/) renders it in a browser.
 5. [Customise your assistant](/familiar/build/customise/) adds a persona, plugins and tools.
 6. [Give Familiars computers](/familiar/build/computers/) adds a browser and a shell in Docker.
-7. The [Node server example](/familiar/examples/node-server/) puts all of it together in one runnable app.
+7. [Give Familiars email](/familiar/build/email/) lets each read a mailbox of its own.
+8. The [Node server example](/familiar/examples/node-server/) puts all of it together in one runnable app.

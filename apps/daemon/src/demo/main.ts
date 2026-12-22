@@ -4,12 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { computer } from '@familiar-ai/computer'
 import { dockerHost } from '@familiar-ai/computer/docker'
+import { email } from '@familiar-ai/email'
 import { exportsIn, fileStoreIn, keptFiles } from '../kept-files.ts'
 import { resolvePaths } from '../paths.ts'
 import { openPush } from '../push.ts'
 import { serveWorkspace } from '../serve.ts'
 import { openDemo } from './demo.ts'
 import { environmentVoice, memoryVoiceSettings } from '../voice-setting.ts'
+import { serveDemoMailbox } from './mailbox.ts'
 import { demoTrouble } from './trouble.ts'
 
 // Keys and subscriptions last only until the demo restarts.
@@ -35,6 +37,7 @@ const computers = dockerHost({
 })
 const data = mkdtempSync(join(tmpdir(), 'familiar-demo-'))
 const files = fileStoreIn(keptFiles(join(data, 'files'), { days: 30 }))
+await serveDemoMailbox()
 const workspace = await openDemo({
   notify: async (notification) => {
     console.log('Notification:', JSON.stringify(notification))
@@ -46,6 +49,7 @@ const workspace = await openDemo({
       exports: exportsIn(keptFiles(join(data, 'exports'), { days: 1 })),
       files,
     }),
+    email(),
   ],
   files,
 })

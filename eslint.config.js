@@ -109,12 +109,13 @@ export default defineConfig([
   },
   {
     // Node-only: core's Node helpers, the computer agent and Docker host,
-    // and the computer image's build script.
+    // the computer image's build script, and email, which connects by TCP.
     files: [
       'packages/core/src/node/**/*.ts',
       'packages/computer/src/agent/**/*.ts',
       'packages/computer/src/docker/**/*.ts',
       'packages/computer/scripts/**/*.ts',
+      'packages/email/src/**/*.ts',
     ],
     rules: {
       '@typescript-eslint/no-restricted-imports': [

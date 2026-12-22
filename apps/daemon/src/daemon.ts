@@ -3,6 +3,7 @@ import { mkdirSync, realpathSync } from 'node:fs'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { computer } from '@familiar-ai/computer'
 import { dockerHost } from '@familiar-ai/computer/docker'
+import { email } from '@familiar-ai/email'
 import { FilingRejected } from '@familiar-ai/core/diagnostics'
 import {
   createNodePhotonImages,
@@ -71,6 +72,7 @@ export async function serve() {
         webPlugin,
         cardsPlugin,
         computer({ host: computers, exports: exportsIn(exported), files }),
+        email(),
       ]),
       // What Familiars call the owner, until they choose another name.
       people: [{ id: OWNER_ID, name: config.owner }],

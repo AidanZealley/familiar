@@ -3,6 +3,7 @@ import {
   BrainIcon,
   CpuIcon,
   DesktopTowerIcon,
+  EnvelopeSimpleIcon,
   StackIcon,
   TrashIcon,
   UserIcon,
@@ -15,9 +16,11 @@ import { PixelAvatar } from '@/components/pixel-avatar'
 import { ScheduleList } from '@/components/schedule-list'
 import { SettingsDialog } from '@/components/settings-dialog'
 import { isComputer } from '@/lib/computers'
+import { isEmail } from '@/lib/email'
 import { useFamiliar } from '@/lib/familiar'
 import { ComputerSettings } from '../computer-settings'
 import { ContextSettings } from '../context-settings'
+import { EmailSettings } from '../email-settings'
 import { MemorySettings } from '../memory-settings'
 import { ModelsSettings } from '../models-settings'
 import { ProfileSettings } from '../profile-settings'
@@ -29,9 +32,10 @@ import type { FamiliarDialogProps } from './types'
 export const FamiliarDialog = ({ familiar }: FamiliarDialogProps) => {
   const { id, name } = familiar
   const subjects = useFamiliar((state) => state.memory?.subjects)
-  // Only where the workspace has the computer plugin.
+  // Only where the workspace has each one's plugin.
   const { data: connections } = useQuery(connectionsQuery)
   const computers = connections?.some(isComputer)
+  const email = connections?.some(isEmail)
 
   return (
     <SettingsDialog
@@ -81,6 +85,18 @@ export const FamiliarDialog = ({ familiar }: FamiliarDialogProps) => {
                     keywords: 'browser shell docker machine',
                     description: `A browser and shell ${name} works with, beyond what plugins reach.`,
                     content: <ComputerSettings familiar={familiar} />,
+                  },
+                ]
+              : []),
+            ...(email
+              ? [
+                  {
+                    id: 'email',
+                    label: 'Email',
+                    icon: EnvelopeSimpleIcon,
+                    keywords: 'mailbox inbox imap gmail icloud fastmail',
+                    description: `A mailbox ${name} can read.`,
+                    content: <EmailSettings key={id} familiar={familiar} />,
                   },
                 ]
               : []),

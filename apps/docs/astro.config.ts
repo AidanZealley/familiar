@@ -75,6 +75,7 @@ export default defineConfig({
             'build/connect-a-frontend',
             'build/customise',
             'build/computers',
+            'build/email',
             'build/cloudflare',
           ],
         },
