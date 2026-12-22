@@ -758,6 +758,7 @@ export async function openWorkspace(
     }
     // The registries exist from the first open, so watches attach to them.
     await harness.commit(async (tx) => {
+      await questions.clear(tx)
       const missingWatches = Object.entries(
         (await tx.doc(Familiars)).familiars,
       ).filter(([, record]) => record.watching === undefined)
@@ -773,8 +774,8 @@ export async function openWorkspace(
       }
       await tx.doc(Rooms)
       await tx.doc(Shown)
-      await questions.clear(tx)
     }, context)
+    await questions.start()
     await harness.commit(
       (tx) =>
         prunePluginToolSettings(
