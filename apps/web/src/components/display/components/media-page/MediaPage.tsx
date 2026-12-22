@@ -1,11 +1,10 @@
-import { HouseIcon } from '@phosphor-icons/react'
 import { cn } from 'cn'
 import { plainText } from '@/lib/workspace'
 import { pageStyle } from '../../page-style'
 import { Figure } from '../figure'
+import { HomeKey } from '../home-key'
 import { MediaView } from '../media-view'
 import { NameLine } from '../name-line'
-import { PageKey } from '../page-key'
 import { useStage } from '../stage/size'
 import type { MediaPageProps } from './types'
 
@@ -64,13 +63,7 @@ export const MediaPage = ({
             >
               {column}
             </button>
-            <PageKey
-              label="Home"
-              onClick={onHome}
-              className="shrink-0 border-t border-(--divider)"
-            >
-              <HouseIcon />
-            </PageKey>
+            <HomeKey onClick={onHome} />
           </>
         ) : (
           <div className={layout}>{column}</div>

@@ -10,5 +10,7 @@ export const pageStyle = ({ paper, ink }: PageColours) =>
     background: paper,
     color: ink,
     '--paper': paper,
+    '--ink': ink,
+    '--tint': `color-mix(in srgb, ${ink} 15%, transparent)`,
     '--divider': `color-mix(in srgb, ${ink} 15%, transparent)`,
   }) as CSSProperties

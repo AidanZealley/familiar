@@ -1,6 +1,7 @@
-import { AppWindowIcon, HouseIcon } from '@phosphor-icons/react'
+import { AppWindowIcon } from '@phosphor-icons/react'
 import { pageStyle } from '../../page-style'
 import { Figure } from '../figure'
+import { HomeKey } from '../home-key'
 import { MessageText } from '../message-text'
 import { NameLine } from '../name-line'
 import { PageKey } from '../page-key'
@@ -24,12 +25,13 @@ export const MessagePage = ({
 
   return (
     <div className="flex h-full" style={pageStyle(colours)}>
-      <div className="flex shrink-0 items-end">
+      <div className="flex shrink-0 flex-col justify-end">
         <Figure
           character={character}
           size={SIZE}
           talking={mood === 'replying'}
         />
+        <HomeKey onClick={onHome} />
       </div>
       <section className="flex min-w-0 flex-1 flex-col border-l border-(--divider)">
         <NameLine
@@ -46,24 +48,17 @@ export const MessagePage = ({
         ) : (
           <div className="flex-1" />
         )}
-        {touch && (
-          <div className="flex shrink-0 divide-x divide-(--divider) border-t border-(--divider)">
-            {waiting && (
-              <PageKey
-                label={`Back to the ${waiting.toLowerCase()}`}
-                onClick={onReturn}
-                className="flex-1"
-              >
-                <span className="flex items-center gap-3 text-[23px] font-semibold">
-                  <AppWindowIcon className="size-[30px]" />
-                  {waiting}
-                </span>
-              </PageKey>
-            )}
-            <PageKey label="Home" onClick={onHome} className="flex-1">
-              <HouseIcon />
-            </PageKey>
-          </div>
+        {touch && waiting && (
+          <PageKey
+            label={`Back to the ${waiting.toLowerCase()}`}
+            onClick={onReturn}
+            className="shrink-0 border-t border-(--divider)"
+          >
+            <span className="flex items-center gap-3 text-[23px] font-semibold">
+              <AppWindowIcon className="size-[30px]" />
+              {waiting}
+            </span>
+          </PageKey>
         )}
       </section>
     </div>
