@@ -1,4 +1,6 @@
 import type { Client, ResourceContents } from '@modelcontextprotocol/client'
+import { TIMEOUT_MS } from './timeout.ts'
+import type { UpdateSession } from './update-session.ts'
 
 /** A subscribed resource's latest text, or why it's unknown now. */
 export type ResourceRead =
@@ -18,7 +20,6 @@ export type ServerResources = {
   deliver(uri: string, read: ResourceRead): void
 }
 
-const TIMEOUT_MS = 15_000
 /** The first wait before subscribing again after the server ended one. */
 const RESUBSCRIBE_MS = 1_000
 /** The longest wait between attempts to subscribe again. */
@@ -99,10 +100,32 @@ type Lifetime = {
  * of which: a URI no longer wanted is aborted, a newly wanted one starts.
  * Nothing is delivered once the period or a lifetime has ended, as every
  * call they make takes their signal.
+ *
+ * With `openSession`, subscriptions are made on a session of their own,
+ * shared by every lifetime: the first to need it opens it, again if it ended
+ * by itself, and it's closed once there are none. Reads stay on `client`.
  */
-export function openPeriod(client: Client, resources: ServerResources) {
+export function openPeriod(
+  client: Client,
+  resources: ServerResources,
+  openSession?: (changed: (uri: string) => void) => UpdateSession,
+) {
   const period = new AbortController()
   const lifetimes = new Map<string, Lifetime>()
+  const changed = (uri: string) => lifetimes.get(uri)?.changed()
+  // The latest session, which may be over.
+  let session: UpdateSession | undefined
+  /** The client to subscribe on; `onEnd` hears its session ending. */
+  const subscriber = (onEnd: () => void) => {
+    if (!openSession) {
+      return client
+    }
+    if (!session || session.over.aborted) {
+      session = openSession(changed)
+    }
+    session.over.addEventListener('abort', onEnd, { once: true })
+    return session.ready
+  }
   /**
    * When each URI's latest lifetime ended: the next one for it subscribes
    * only after, as a 2025 subscription belongs to the session, so a late
@@ -152,10 +175,16 @@ export function openPeriod(client: Client, resources: ServerResources) {
         // Before subscribing: the server may end it as soon as it's made.
         remoteEnded = false
         try {
-          const subscribed = await subscribe(client, uri, signal, () => {
+          const onEnd = () => {
             remoteEnded = true
             wake?.()
-          })
+          }
+          const subscribed = await subscribe(
+            await subscriber(onEnd),
+            uri,
+            signal,
+            onEnd,
+          )
           stop = subscribed.stop
           if (!subscribed.honored) {
             deliver({
@@ -239,14 +268,20 @@ export function openPeriod(client: Client, resources: ServerResources) {
           })
         }
       }
+      if (!lifetimes.size) {
+        void session?.close()
+      }
     },
     /** The server says `uri` changed. */
-    changed: (uri: string) => lifetimes.get(uri)?.changed(),
+    changed,
     /**
      * Ends the period: every lifetime stops. The connection says why its
-     * values are unknown.
+     * values are unknown. Resolves once any session of its own has closed.
      */
-    end: () => period.abort(),
+    end: async () => {
+      period.abort()
+      await session?.close()
+    },
     /** A dry run's current value. */
     read: (uri: string) => read(uri, period.signal),
     /** The resources that can be subscribed to, as the server lists them now. */

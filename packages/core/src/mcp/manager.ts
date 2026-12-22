@@ -19,6 +19,7 @@ import {
   openConnection,
   type McpChoices,
   type McpInvocation,
+  type McpListening,
 } from './connection.ts'
 import type { ResourceRead, SubscribableResource } from './subscriptions.ts'
 import { unavailableTools } from './unavailable.ts'
@@ -87,6 +88,7 @@ export async function createMcp(
     secrets?: SecretStore
     stdio?: McpStdioFactory
     questions?: Pick<QuestionsApi, 'ask'>
+    listening: McpListening
     monitorCount(name: string): number
     /** A tool that may change things on this server was called. */
     changing?(server: string): void

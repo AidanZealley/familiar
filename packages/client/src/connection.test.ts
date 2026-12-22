@@ -1,6 +1,8 @@
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { createStore } from 'zustand/vanilla'
+import type { LiveUpdate } from '@familiar-ai/core/http'
 import { createRoomStore, type RoomStore } from './room.ts'
 import { frame, testServer, tick, view } from './testing.ts'
 
@@ -252,4 +254,79 @@ test('each reconnect needs its own handshake, and the last view stays without on
   expect(store.getState().view).toEqual(view(1))
   await tick()
   expect(server.connections()).toBe(2)
+})
+
+test('every stream closes while the host says not to be connected, and catches up after without a problem', async () => {
+  const server = testServer()
+  const connected = createStore<boolean>(() => true)
+  const store = open('/api', {
+    // Without the signal, so the server counts what's cancelled.
+    fetch: (input, init) => server.fetch(input, { ...init, signal: undefined }),
+    connected,
+  })
+  await expect.poll(server.connections).toBe(1)
+  server.send(frame('view', view(1)))
+  await expect.poll(() => store.getState().view).toEqual(view(1))
+
+  const heard: LiveUpdate[] = []
+  const source = { tool: 'status', args: {} }
+  store.watch({ familiar: 1, source }, (update) => heard.push(update))
+  await expect.poll(server.connections).toBe(2)
+  const idle: LiveUpdate = { value: 'idle', at: 1 }
+  server.send(frame('live', { source: 0, update: idle }))
+  await expect.poll(() => heard).toEqual([idle])
+
+  const states: string[] = []
+  store.subscribe(({ connection }) => states.push(connection))
+  connected.setState(false, true)
+  await expect.poll(server.cancellations).toBe(2)
+  expect(store.getState()).toMatchObject({
+    connection: 'paused',
+    view: view(1),
+  })
+  // Watched while paused, it waits too.
+  store.watch({ familiar: 2, source }, () => {})
+  await tick()
+  expect(server.connections()).toBe(2)
+
+  connected.setState(true, true)
+  await expect.poll(server.connections).toBe(4)
+  await expect.poll(() => store.getState().connection).toBe('open')
+  expect(new Set(states)).toEqual(new Set(['paused', 'open']))
+  expect(
+    server.requests.map(({ url }) => url.replace(/.*\/rooms\/1/, '')).sort(),
+  ).toEqual(['/events', '/events?from=2', '/live/events', '/live/events'])
+  // Nothing said the value was lost.
+  expect(heard).toEqual([idle])
+
+  store.disconnect()
+  connected.setState(false, true)
+  connected.setState(true, true)
+  await tick()
+  expect(server.connections()).toBe(4)
+})
+
+test('coming back to a server that is down or refuses says so', async () => {
+  const server = testServer()
+  const connected = createStore<boolean>(() => true)
+  const store = open('/api', { fetch: server.fetch, connected })
+  await expect.poll(() => store.getState().connection).toBe('open')
+
+  connected.setState(false, true)
+  server.refuse(503)
+  connected.setState(true, true)
+  await expect.poll(() => store.getState().connection).toBe('reconnecting')
+
+  connected.setState(false, true)
+  server.refuse(401)
+  connected.setState(true, true)
+  await expect.poll(() => store.getState().connection).toBe('unauthorized')
+
+  // Over for good, as without `connected`.
+  const { length } = server.requests
+  connected.setState(false, true)
+  connected.setState(true, true)
+  await tick()
+  expect(server.requests).toHaveLength(length)
+  expect(store.getState().connection).toBe('unauthorized')
 })

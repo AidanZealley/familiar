@@ -57,7 +57,7 @@ Open a notice's menu to choose **See less**, which moves it down one level and c
 
 A monitor you stop stays stopped. Neither a suggestion nor the Familiar will watch the same thing again until you ask for it again.
 
-For HTTP servers, **Listen for live updates** allows background connections, which may increase costs on the connected service. It starts off for new HTTP connections. Switching it off asks you to confirm how many monitors will be removed across all Familiars, if any. You can still use the server’s tools, including for pictures and buttons on other monitors.
+For HTTP servers, **Listen for live updates** lets Familiar hear changes as they happen. It holds a connection to the server open all the time, which may increase costs on the connected service. [On Cloudflare](/familiar/build/cloudflare/#what-keeps-it-awake), where there are no monitors, it holds one only while someone is looking at a live value from that server. It starts off for new HTTP connections. Switching it off asks you to confirm how many monitors will be removed across all Familiars, if any. You can still use the server’s tools, including for pictures and buttons on other monitors.
 
 When you switch off a connection or webhook in a Familiar’s **Tools** settings, Familiar asks you to confirm if this will remove any monitors. It shows how many that Familiar will lose. Switching the source back on won’t restore them.
 

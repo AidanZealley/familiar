@@ -85,6 +85,7 @@ export const Chat = ({ room }: ChatProps) => {
         <ConversationHeader room={room} />
         {startup === 'connecting' ||
         startup === 'reconnecting' ||
+        startup === 'paused' ||
         startup === 'open' ? (
           <PaneLoader />
         ) : (

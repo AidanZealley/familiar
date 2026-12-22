@@ -8,7 +8,7 @@ export type { LiveRequest } from './live.ts'
 export type { Store, StoreOptions } from './mirror.ts'
 export { AUTO_CODE_TOKENS, createRequestId } from './commands.ts'
 export type { FamiliarChange, RoomChange, RoomSetup } from './commands.ts'
-export type { Connection } from './events.ts'
+export type { Connected, Connection } from './events.ts'
 export { composeMessage, type Picked } from './mentions.ts'
 export {
   FILE_LIMITS,

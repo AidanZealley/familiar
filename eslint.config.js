@@ -107,6 +107,12 @@ export default defineConfig([
     },
   },
   {
+    // The workerd tests run in Node, beside the Worker they start.
+    files: ['packages/cloudflare/test/**/*.ts'],
+    ignores: ['packages/cloudflare/test/{worker,model}.ts'],
+    rules: { '@typescript-eslint/no-restricted-imports': 'off' },
+  },
+  {
     // Node-only: core's Node helpers, the computer agent and Docker host,
     // and the computer image's build script.
     files: [

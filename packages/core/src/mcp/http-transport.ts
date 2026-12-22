@@ -1,18 +1,23 @@
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { authorizedFetch, type PluginFetch } from '../connections/index.ts'
-import {
-  allowsUpdates,
-  tokenDeclaration,
-  type McpHttpTransport,
-} from './servers.ts'
+import { tokenDeclaration, type McpHttpTransport } from './servers.ts'
 
-/** Only this owner-chosen endpoint may use the host's private-network access. */
+/**
+ * Handles the stream an older server sends its change notices on, which the
+ * SDK asks for once connected: calls `open` for it and returns its response.
+ */
+export type Listen = (open: () => Promise<Response>) => Promise<Response>
+
+/**
+ * Only this owner-chosen endpoint may use the host's private-network access.
+ * Without `listen`, the stream of change notices is never opened.
+ */
 export function httpTransport(
   config: McpHttpTransport,
   fetch: PluginFetch,
   token: () => Promise<string>,
   signal: AbortSignal,
-  onStream: (open: boolean) => void,
+  listen?: Listen,
 ) {
   return new StreamableHTTPClientTransport(new URL(config.url), {
     fetch: async (input, init) => {
@@ -27,7 +32,7 @@ export function httpTransport(
       // the optional standalone listener is disabled.
       const standalone =
         request.method === 'GET' && !request.headers.has('Last-Event-ID')
-      if (standalone && !allowsUpdates(config)) {
+      if (standalone && !listen) {
         return new Response(null, { status: 405, headers: { Allow: 'POST' } })
       }
       const settings: RequestInit = {
@@ -42,20 +47,17 @@ export function httpTransport(
         // refuse 'error'.
         redirect: 'manual',
       }
-      const response =
+      const send = () =>
         config.auth.type === 'bearer'
-          ? await authorizedFetch(
+          ? authorizedFetch(
               fetch,
               tokenDeclaration(config),
               token,
               request.url,
               settings,
             )
-          : await fetch(request.url, settings)
-      if (standalone) {
-        onStream(response.ok && response.body !== null)
-      }
-      return response
+          : fetch(request.url, settings)
+      return standalone && listen ? listen(send) : send()
     },
   })
 }

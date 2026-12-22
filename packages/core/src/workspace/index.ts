@@ -297,7 +297,8 @@ export type WorkspaceOptions = {
    * so arm a recovery wakeup before opening and before each call that can
    * start work. Must not block. Without it, an in-process timer resumes
    * sleeping work, as in the daemon. With it, Familiars can't create
-   * monitors, whose evaluator needs a process that stays up.
+   * monitors, whose evaluator needs a process that stays up, and MCP
+   * servers are listened to only while someone watches a live value of theirs.
    */
   onWake?: (wake: Wake) => void
   /**
@@ -723,6 +724,8 @@ export async function openWorkspace(
       stdio: options.mcpStdio,
       secrets: options.secrets,
       questions,
+      // An open stream would keep a host that can be evicted from sleeping.
+      listening: options.onWake ? 'while-watched' : 'always',
       monitorCount: (connection) => monitors.countReaders({ connection }),
       changing: (server) => live.called(server),
       // Losing a connection removes the monitors that read through it.

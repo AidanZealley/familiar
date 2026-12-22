@@ -26,10 +26,11 @@ import { settingsOf, type ToolOverrides } from '../connections/tool-settings.ts'
 import { parseForm, type QuestionsApi } from '../questions/index.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import { idleDeadline, type IdleDeadline } from './deadline.ts'
-import { httpTransport } from './http-transport.ts'
+import { httpTransport, type Listen } from './http-transport.ts'
 import {
   allowsUpdates,
   AUTO_CODE_TOKENS,
+  type McpHttpTransport,
   type McpMode,
   type McpServer,
   type McpStdioFactory,
@@ -41,7 +42,9 @@ import {
   type Period,
   type ServerResources,
 } from './subscriptions.ts'
+import { TIMEOUT_MS } from './timeout.ts'
 import { toolResult } from './tool-result.ts'
+import { openUpdateSession } from './update-session.ts'
 
 /** One call of a server tool, by a model or a person's run. */
 export type McpInvocation = {
@@ -54,7 +57,6 @@ export type McpInvocation = {
   tool: string
 }
 
-const TIMEOUT_MS = 15_000
 /** How long a local server has to answer the protocol probe (see below). */
 const STDIO_PROBE_MS = 3_000
 /** How long a call may go without the server answering or reporting progress. */
@@ -75,6 +77,14 @@ export const mcpServerOf = (extension: string) =>
   extension.startsWith(MCP_EXTENSION)
     ? extension.slice(MCP_EXTENSION.length)
     : undefined
+
+/**
+ * When a server that may push updates is listened to: `always`, so changes to
+ * its tools are heard too, or only `while-watched`, for a host that an open
+ * stream would keep from sleeping. Then nothing is open unless one of its
+ * resources is wanted, and its tools are as they were when it connected.
+ */
+export type McpListening = 'always' | 'while-watched'
 
 /** What the model calls a server's tool. */
 export const mcpToolName = (server: string, tool: string) =>
@@ -194,6 +204,7 @@ export function openConnection(
     stdio?: McpStdioFactory
     /** Where a server's questions for the person go; without it, it can't ask. */
     questions?: Pick<QuestionsApi, 'ask'>
+    listening: McpListening
     /** What's wanted of this server's resources: the connection subscribes to it. */
     resources: ServerResources
     /** A tool not declared read-only was called, whatever came of it. */
@@ -218,9 +229,24 @@ export function openConnection(
   // can receive resource updates.
   let period: Period | undefined
   const updates = allowsUpdates(server.transport)
+  const always = updates && options.listening === 'always'
   // Legacy HTTP delivers changes on a standalone GET. A server may decline
   // that stream with 405 even if it accepts resources/subscribe.
   let legacyStream = false
+  const listen: Listen = async (open) => {
+    const response = await open()
+    legacyStream = response.ok && response.body !== null
+    reconcile()
+    return response
+  }
+  /** An older HTTP server's changes, heard apart from its tools. */
+  const openSession = (changed: (uri: string) => void) =>
+    openUpdateSession({
+      server: server.name,
+      transport: (listen) =>
+        httpTransportFor(server.transport as McpHttpTransport, listen),
+      changed,
+    })
   /**
    * Brings resource subscriptions in step with the status and what's
    * wanted: while connected, the period's lifetimes; otherwise every
@@ -232,19 +258,24 @@ export function openConnection(
     if (signal.aborted) {
       return
     }
+    // Subscribing on the connection itself needs no stream it lacks.
+    const direct =
+      server.transport.type === 'stdio' || client.getProtocolEra() === 'modern'
     if (
       status.type === 'connected' &&
       updates &&
       client.getServerCapabilities()?.resources?.subscribe &&
-      (server.transport.type === 'stdio' ||
-        client.getProtocolEra() === 'modern' ||
-        legacyStream)
+      (direct || !always || legacyStream)
     ) {
-      period ??= openPeriod(client, options.resources)
+      period ??= openPeriod(
+        client,
+        options.resources,
+        direct || always ? undefined : openSession,
+      )
       period.reconcile()
       return
     }
-    period?.end()
+    void period?.end()
     period = undefined
     // Still connecting: unknown, with nothing to say yet.
     if (status.type === 'connecting') {
@@ -290,7 +321,7 @@ export function openConnection(
           probe: { timeoutMs: STDIO_PROBE_MS },
         }),
       },
-      listChanged: updates
+      listChanged: always
         ? {
             tools: {
               onChanged: (error, changed) => {
@@ -440,13 +471,7 @@ export function openConnection(
     options.secrets?.get({ kind: 'mcp', name: server.name }, 'token') ??
     Promise.resolve(undefined)
 
-  const transportFor = (config: McpServer['transport']): Transport => {
-    if (config.type === 'stdio') {
-      if (!options.stdio) {
-        throw new Error('This host has no MCP stdio transport.')
-      }
-      return options.stdio(config)
-    }
+  const httpTransportFor = (config: McpHttpTransport, listen?: Listen) => {
     if (!options.fetch) {
       throw new Error('This host has no MCP HTTP transport.')
     }
@@ -461,11 +486,18 @@ export function openConnection(
         return value
       },
       signal,
-      (open) => {
-        legacyStream = open
-        reconcile()
-      },
+      listen,
     )
+  }
+
+  const transportFor = (config: McpServer['transport']): Transport => {
+    if (config.type === 'stdio') {
+      if (!options.stdio) {
+        throw new Error('This host has no MCP stdio transport.')
+      }
+      return options.stdio(config)
+    }
+    return httpTransportFor(config, always ? listen : undefined)
   }
 
   // Set once connected: only an open session is ended on close.
@@ -552,6 +584,7 @@ export function openConnection(
       }
     },
     close: async () => {
+      const ended = period?.end()
       // Its values are unknown before the next connection reads them.
       update({ type: 'disconnected' })
       closing.abort()
@@ -565,6 +598,7 @@ export function openConnection(
         }
       }
       await client.close()
+      await ended
       status = { type: 'disconnected' }
       tools = []
     },

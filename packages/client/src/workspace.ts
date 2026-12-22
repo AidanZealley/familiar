@@ -49,7 +49,7 @@ export function createWorkspaceStore(
     rooms: undefined,
     me: undefined,
   }))
-  const mirror = openMirror(`${baseUrl}/events`, fetch, store)
+  const mirror = openMirror(`${baseUrl}/events`, options, store)
   mirror.on('account', (account) => store.setState({ account }))
   return {
     ...mirror.readable,

@@ -1,5 +1,5 @@
 import type { LiveSource, LiveUpdate } from '@familiar-ai/core/http'
-import { openEvents, type Connection } from './events.ts'
+import { openEvents, type Connected, type Connection } from './events.ts'
 
 /** A source as one of the room's Familiars, by ID, reads it. */
 export type LiveRequest = { familiar: number; source: LiveSource }
@@ -12,7 +12,8 @@ type Watched = {
   latest?: LiveUpdate
 }
 
-/** Why values are unknown while the stream is `connection`; open says nothing. */
+/** Why values are unknown while the stream is `connection`; open says nothing,
+ * and nor does paused, as nobody is looking. */
 const PROBLEMS: Partial<Record<Connection, string>> = {
   reconnecting: 'The connection was lost.',
   unauthorized: "You can't watch this.",
@@ -28,7 +29,11 @@ const SETTLE_MS = 20
  * a change to that opens it again. Values are kept across that, and across
  * a lost connection, whose problem each listener hears.
  */
-export function createLive(url: string, fetch: typeof globalThis.fetch) {
+export function createLive(
+  url: string,
+  fetch: typeof globalThis.fetch,
+  connected?: Connected,
+) {
   const watched = new Map<string, Watched>()
   let stream: { keys: string; disconnect(): void } | undefined
   let settling: ReturnType<typeof setTimeout> | undefined
@@ -67,7 +72,7 @@ export function createLive(url: string, fetch: typeof globalThis.fetch) {
           entries.forEach((entry) => tell(entry, { problem }))
         }
       },
-      { sources: entries.map(({ request }) => request) },
+      { body: { sources: entries.map(({ request }) => request) }, connected },
     )
     events.on('live', ({ source, update }) => {
       const entry = entries[source]

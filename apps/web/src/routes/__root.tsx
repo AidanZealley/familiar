@@ -67,6 +67,7 @@ const Root = () => {
   if (
     connection === 'connecting' ||
     connection === 'reconnecting' ||
+    connection === 'paused' ||
     connection === 'open'
   ) {
     return <AppLoader />

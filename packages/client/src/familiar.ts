@@ -40,7 +40,7 @@ export function createFamiliarStore(
   }))
   const mirror = openMirror(
     `${baseUrl}/familiars/${familiar}/events`,
-    fetch,
+    options,
     store,
   )
   return {

@@ -61,7 +61,7 @@ export class Bot extends DurableObject {
 
 The factory returns `openWorkspace`'s options except storage, the clock and wake handling, which the adapter supplies. It runs each time the object opens, including after eviction, then `setup`, before any request or alarm reaches the workspace. A real host registers its provider, credentials and notifications in the factory, and creates its Familiars and rooms in `setup`.
 
-MCP servers the owner adds connect over HTTP through the Worker's `fetch`; pass `mcpFetch` to restrict where. A connected server that holds its event stream open keeps the object awake, which Cloudflare bills for; one that doesn't lets it sleep. Local MCP commands can't run in a Worker.
+MCP servers the owner adds connect over HTTP through the Worker's `fetch`; pass `mcpFetch` to restrict where. See [What keeps it awake](#what-keeps-it-awake) for servers that push updates. Local MCP commands can't run in a Worker.
 
 To take images, pass `images: { processor: createCloudflarePiImages(), maxPixels: 16_000_000 }`, with the processor from `@familiar-ai/cloudflare/images`. The lower cap keeps decoding within the object's 128 MB of memory. A large image blocks the object for a second or two while it's prepared.
 
@@ -74,6 +74,16 @@ Configure a SQLite Durable Object binding and migration in Wrangler. The Cloudfl
 - `terminate()` permanently refuses that object ID. Its history stays in storage.
 
 The adapter keeps the alarm set: every `heartbeatMs` (default one minute) while work is running, so a lost process's work resumes, and for the next wake time, such as a reminder, while it sleeps.
+
+## What keeps it awake
+
+Cloudflare bills for the time an object stays awake, and an open connection or a waiting timer keeps it awake. Familiar leaves neither once nobody is using the workspace:
+
+- **Live values**, such as a card's, are read or subscribed to only while someone watches them.
+- **MCP servers with Listen for live updates on** are listened to only while someone watches one of their resources. So a change to a server's tools isn't heard until Familiar next connects to it, such as when the object next starts. In the daemon, those servers are listened to all the time.
+- **Browser tabs** each hold event streams. The web app closes them once its tab has been hidden for three minutes and opens them again when it's shown. In your own frontend, pass the stores [`connected`](/familiar/reference/client/#stores) to do the same.
+
+A tab left on screen keeps the object awake. So does a viewer that vanishes without closing its connection, such as a phone that loses signal, until Cloudflare's network gives up on it. How long that takes hasn't been measured.
 
 ## Serving HTTP
 
@@ -130,4 +140,4 @@ Call `registerSignIn()` from `@familiar-ai/cloudflare/sign-in` once, at the top 
 
 ## What's been verified
 
-Local workerd tests cover reminders across eviction, recovery of an interrupted reply, termination, MCP tools with a saved token, plugin WebSockets and starting a ChatGPT sign-in, with scripted models. On a deployed Worker, ChatGPT sign-in, replies from a real model, reminders, MCP tools, 15-megapixel images and stored logins surviving a redeploy were checked by hand in December 2026. Other providers' models haven't been.
+Local workerd tests cover reminders across eviction, recovery of an interrupted reply, termination, MCP tools with a saved token, plugin WebSockets, starting a ChatGPT sign-in, and going back to sleep once nobody watches a live value, with scripted models. On a deployed Worker, ChatGPT sign-in, replies from a real model, reminders, MCP tools, 15-megapixel images and stored logins surviving a redeploy were checked by hand in December 2026. Other providers' models haven't been.

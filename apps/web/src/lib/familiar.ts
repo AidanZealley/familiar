@@ -10,14 +10,18 @@ import {
 import { MutationCache, QueryClient } from '@tanstack/react-query'
 import { createContext, use } from 'react'
 import { useStore } from 'zustand'
+import { pagePresence } from './presence'
 import { pool } from './streams'
 
+/** What every store below follows: the one place that says when to connect. */
+const options = { connected: pagePresence(document) }
+
 /**
- * The app's workspace connection, open for its lifetime: the login, push,
+ * The app's workspace connection, open while anyone may be looking: the login, push,
  * connections, and which Familiars and rooms there are. Call commands on it
  * directly, such as `workspace.account.signIn()`.
  */
-export const workspace = createWorkspaceStore('/api')
+export const workspace = createWorkspaceStore('/api', options)
 
 /** Selects from the workspace's state, re-rendering when the selection changes. */
 export const useWorkspace = <T>(selector: (state: WorkspaceState) => T): T =>
@@ -27,10 +31,12 @@ export const useWorkspace = <T>(selector: (state: WorkspaceState) => T): T =>
  * Each Familiar's stream (model, memory, schedules), open while something
  * on screen shows it: its DM, or its settings. See `useStream`.
  */
-export const familiarStreams = pool((id) => createFamiliarStore('/api', id))
+export const familiarStreams = pool((id) =>
+  createFamiliarStore('/api', id, options),
+)
 
 /** Each room's stream (log and turns), open while the room is. See `useStream`. */
-export const roomStreams = pool((id) => createRoomStore('/api', id))
+export const roomStreams = pool((id) => createRoomStore('/api', id, options))
 
 /**
  * The Familiar a subtree is about: the open DM's, or the one whose settings

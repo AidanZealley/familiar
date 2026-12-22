@@ -67,7 +67,7 @@ export function createRoomStore(
       const from = log.resume()?.from
       return from === undefined ? events : `${events}?from=${from}`
     },
-    fetch,
+    options,
     store,
     (name, value) =>
       name === 'turns'
@@ -77,7 +77,11 @@ export function createRoomStore(
   mirror.on('view', (view) => set(log.receive(view)))
   mirror.on('ops', (ops) => set(log.apply(ops)))
 
-  const live = createLive(`${baseUrl}/rooms/${room}/live/events`, fetch)
+  const live = createLive(
+    `${baseUrl}/rooms/${room}/live/events`,
+    fetch,
+    options.connected,
+  )
 
   return {
     ...mirror.readable,

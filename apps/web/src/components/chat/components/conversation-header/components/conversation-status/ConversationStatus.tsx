@@ -24,7 +24,8 @@ export const ConversationStatus = ({ room, live }: ConversationStatusProps) => {
       </span>
     )
   }
-  if (connection !== 'open') {
+  // Paused, someone is only just back: it's open in a moment, or reconnecting.
+  if (connection !== 'open' && connection !== 'paused') {
     return (
       <span className={`${line} text-destructive`} role="alert">
         <span className="truncate">{connectionProblems[connection]}</span>

@@ -9,6 +9,8 @@ Declarations live in [`packages/client/src`](https://github.com/AidanZealley/fam
 
 Each store mirrors one of the API's [event streams](/familiar/reference/http/#events) and opens it when created. `url` is the API's base URL. `options.fetch` makes every request, including stream reconnects; it defaults to the platform `fetch`.
 
+`options.connected` says whether to be connected now: any store of a boolean with `getState()` and `subscribe(listener)`, such as a Zustand one. While it's false, every stream is closed and the last state kept; once true, each opens again and catches up. Share one between stores to let go of a hidden tab's streams. Without it, streams are always connected.
+
 | Function                                 | Mirrors                                                    |
 | ---------------------------------------- | ---------------------------------------------------------- |
 | `createWorkspaceStore(url, options?)`    | The Familiars, the rooms this person sees, them, the login |
@@ -26,7 +28,7 @@ await room.send('Hello')
 
 ## State
 
-Every store has `connection`: `'connecting' | 'open' | 'reconnecting' | 'unauthorized' | 'failed' | 'outdated'`.
+Every store has `connection`: `'connecting' | 'open' | 'reconnecting' | 'paused' | 'unauthorized' | 'failed' | 'outdated'`. `paused` is closed by `connected`, and lasts until the stream is open again.
 
 | Store     | Field        | Type                                  |
 | --------- | ------------ | ------------------------------------- |

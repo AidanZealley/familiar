@@ -15,6 +15,8 @@ export const ConnectionStatus = ({
   const connection = useWorkspace((state) => state.connection)
 
   switch (connection) {
+    // Paused, someone is only just back: it's open in a moment, or reconnecting.
+    case 'paused':
     case 'open':
       return <PixelCat animated={hopping} className="size-4" />
     case 'connecting':

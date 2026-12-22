@@ -26,6 +26,40 @@ import { MCP_TOKEN, testModels } from './model.ts'
 // Familiar on a scripted model, reached without auth because only the tests
 // can reach it.
 
+/**
+ * Every timer waiting in this process, by its delay: workerd has no such
+ * list, and a waiting timer keeps a deployed object from sleeping.
+ */
+const timers = new Map<unknown, number>()
+const { setTimeout, setInterval, clearTimeout } = globalThis
+Object.assign(globalThis, {
+  setTimeout: (
+    fire: (...args: unknown[]) => void,
+    ms = 0,
+    ...args: unknown[]
+  ) => {
+    const timer = setTimeout(() => {
+      timers.delete(timer)
+      fire(...args)
+    }, ms)
+    timers.set(timer, ms)
+    return timer
+  },
+  setInterval: (fire: () => void, ms = 0) => {
+    const timer = setInterval(fire, ms)
+    timers.set(timer, ms)
+    return timer
+  },
+  clearTimeout: (timer: number) => {
+    timers.delete(timer)
+    clearTimeout(timer)
+  },
+  clearInterval: (timer: number) => {
+    timers.delete(timer)
+    clearTimeout(timer)
+  },
+})
+
 type Env = {
   BOTS: DurableObjectNamespace<Bot>
   OUTBOX: DurableObjectNamespace<Outbox>
@@ -189,6 +223,9 @@ export default {
     const [, name, ...rest] = new URL(request.url).pathname.split('/')
     if (name === 'mcp') {
       return mcpServer(request)
+    }
+    if (name === 'timers') {
+      return Response.json([...timers.values()])
     }
     const id = env.BOTS.idFromName(name)
     const bot = env.BOTS.get(id)
