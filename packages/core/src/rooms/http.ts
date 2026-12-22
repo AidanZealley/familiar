@@ -1,9 +1,11 @@
 import type { EntryId } from '@earendil-works/pi-durable'
 import { Hono, type Context, type TypedResponse } from 'hono'
+import { HTTPException } from 'hono/http-exception'
 import { validator } from 'hono/validator'
 import { can, type AccessEnv } from '../access.ts'
 import type { JsonObject } from '@earendil-works/pi-durable'
 import { MESSAGE_LIMITS, MessageError } from '../conversation/message.ts'
+import type { LiveApi, LiveRequest, LiveSource } from '../live/index.ts'
 import type { ToolRead, ToolRun, ToolRunsApi } from '../tool-runs/index.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import { streamEvents } from '../http/events.ts'
@@ -112,6 +114,61 @@ const toolRequest = (body: unknown) => {
     : undefined
 }
 
+/** The most sources one live stream watches. */
+const MAX_LIVE = 100
+
+/** One source a live stream asks for, if it's well formed. */
+const liveSource = (body: unknown): Omit<LiveRequest, 'room'> | undefined => {
+  const { familiar, source } = (body ?? {}) as Record<string, unknown>
+  const { connection, resource, webhook, subject, every, ...rest } = (source ??
+    {}) as Record<string, unknown>
+  const from = (source: LiveSource) =>
+    Number.isSafeInteger(familiar)
+      ? { familiar: familiar as FamiliarId, source }
+      : undefined
+  if (typeof connection === 'string' && typeof resource === 'string') {
+    return from({ connection, resource })
+  }
+  if (
+    typeof webhook === 'string' &&
+    (subject === undefined || typeof subject === 'string')
+  ) {
+    return from({ webhook, ...(subject !== undefined && { subject }) })
+  }
+  const call = toolRequest({ familiar, ...rest })
+  return call && (every === undefined || Number.isFinite(every))
+    ? from({
+        tool: call.tool,
+        args: call.args,
+        ...(every !== undefined && { every: every as number }),
+      })
+    : undefined
+}
+
+/** The sources a live stream's body asks for, or a 400. */
+const liveSources = async (c: Context) => {
+  const body = (await c.req.json().catch(() => undefined)) as
+    { sources?: unknown } | undefined
+  const sources = Array.isArray(body?.sources)
+    ? body.sources.map(liveSource)
+    : []
+  if (
+    !sources.length ||
+    sources.length > MAX_LIVE ||
+    sources.includes(undefined)
+  ) {
+    throw new HTTPException(400, {
+      res: Response.json(
+        {
+          error: `sources is a list of 1 to ${MAX_LIVE}, each { familiar, source }`,
+        },
+        { status: 400 },
+      ),
+    })
+  }
+  return sources as Omit<LiveRequest, 'room'>[]
+}
+
 /**
  * A named room's setup, as far as the body gives it; `RoomsApi` checks the
  * rest. A change may unarchive it with `archived: false`.
@@ -149,6 +206,7 @@ export function roomRoutes(
   rooms: RoomsApi,
   images: ImagesApi,
   tools: ToolRunsApi,
+  live: LiveApi,
 ) {
   const roomOf = (c: Context<AccessEnv>) => findRoom(rooms, c)
 
@@ -466,5 +524,37 @@ export function roomRoutes(
           )
         },
       )
+      // Live values, such as for the cards on screen, by their place in the
+      // body. A POST, as what to watch can outgrow a URL.
+      .post('/:room/live/events', (c) => {
+        // The path is only readable until the stream starts.
+        const room = idOf(c)
+        // Read only once the stream is allowed.
+        let sources: Omit<LiveRequest, 'room'>[]
+        return streamEvents(
+          c,
+          [
+            {
+              operation: 'events.live',
+              open: async (stream) => {
+                sources.forEach((request, source) =>
+                  stream.onEnd(
+                    live.watch({ room, ...request }, (update) => {
+                      void stream
+                        .send({ event: 'live', data: { source, update } })
+                        .catch(() => {})
+                    }),
+                  ),
+                )
+              },
+            },
+          ],
+          { room },
+          async () => {
+            await roomOf(c)
+            sources = await liveSources(c)
+          },
+        )
+      })
   )
 }

@@ -231,11 +231,12 @@ A plugin's own routes are under `/plugins/<name>/familiars/:familiar`, asked as 
 
 ## Events
 
-Three server-sent event streams. Each source is its own `allow` operation:
+Four server-sent event streams. Each source is its own `allow` operation:
 
 - `GET /events`: `events.familiars`, `events.rooms`, `events.me` and `events.account`, each sending the document of that name (`account` as its own event).
 - `GET /familiars/:familiar/events`: `events.model`, `events.memory`, `events.schedules` and `events.monitors`.
 - `GET /rooms/:room/events`: `events.room`, sending the log's `view` and `ops`, then the `turns` document.
+- `POST /rooms/:room/live/events`: `events.live`, sending `live` events for the [live values](/familiar/reference/core/#live-values) its body names: `{ sources: [{ familiar, source }] }`, 1 to 100 of them. To watch others, open it again. A malformed list answers 400.
 
 `allow` is asked once per source when a stream connects, so revoking access applies from the next connection. A stream every source refuses answers 403.
 
@@ -247,6 +248,7 @@ Three server-sent event streams. Each source is its own `allow` operation:
 | `document`     | `{ name, value }`        | A whole document                                   |
 | `document.ops` | `{ name, ops }`          | Each commit's changes to that document             |
 | `account`      | `AccountState` or `null` | The sign-in state, whole; `null` with no `account` |
+| `live`         | `{ source, update }`     | A live value or problem, by its place in the body  |
 
 - Apply ops in order to the last whole value. After a reconnect, everything arrives whole again.
 - A room's view starts at its newest entries, or at `?from=<entry>`, so a reconnecting client misses nothing.

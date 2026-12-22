@@ -264,6 +264,11 @@ type EvaluatorOptions = {
    * their final counts. Comes before `onFire`, so it may read tasks.
    */
   onOver: (tx: Tx, runs: readonly Run[]) => Promise<void>
+  /**
+   * Called once a message to the webhook given is stored, or, with none,
+   * once a change to what's watched or who may read it is.
+   */
+  onStored?: (webhook?: string) => void
   /** Hears what failed without stopping the evaluator. */
   report: (error: unknown) => void
 }
@@ -725,6 +730,7 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
         }, context)
         Object.assign(states, seeded)
         await reconcile()
+        options.onStored?.()
         return result
       }),
     /** Reads storage again: after a change committed elsewhere, such as a monitor that ended with its notice. */
@@ -764,6 +770,7 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
           },
           kind === 'event' ? { webhook: id, message } : undefined,
         )
+        options.onStored?.(id)
         return 'stored'
       }),
     /**

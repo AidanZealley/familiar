@@ -115,11 +115,13 @@ Commands return promises that reject with the server's error. They aren't retrie
 | `read(entry)`                                            | Mark the room read up to `entry`. Never moves back     |
 | `loadOlder()`                                            | Load the page before the transcript's start            |
 | `loadGap(gap)`                                           | Load entries missing at a `gap` item                   |
+| `watch({ familiar, source }, onUpdate)`                  | Hear a value that stays current. Returns a stop        |
 
 - **Request IDs.** `send` and `note` make a fresh `requestId` unless given one. For a retry, make it once with `createRequestId()` and pass it to every attempt, so the message posts once. The room's view entries carry it in their data, so you can match a pending message to its entry.
 - **Uploads** reject with an `UploadError`. Its `code` is the server's reason; no `code` means it never reached the server and may work if tried again. Progress uses `XMLHttpRequest` unless the store was given its own `fetch`.
 - **Retry.** The transcript sets `retry` on a failed reply's last item while it can be retried.
 - **Loading.** `loadOlder()` works while `transcript.earlier` is true. Both loads reject on failure, so show it where you call them.
+- **Live values.** `watch` takes a [live source](/familiar/reference/core/#live-values) and calls `onUpdate` with `{ value, at }` or `{ problem }`. A lost connection is a problem too, and it recovers by itself, so keep showing the last value. Everything watched in a room shares one stream.
 - **Models.** `familiars.update` takes `{ name?, persona?, avatar?, chatModel?, memoryModel? }`; `null` returns one to the default.
 
 ## Transcript

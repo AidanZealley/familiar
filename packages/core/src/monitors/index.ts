@@ -156,7 +156,9 @@ export function createMonitors(
     proactive: ReturnType<typeof createProactive>
     timeZone: string
     now: () => number
-    setTimer?: SetTimer
+    setTimer: SetTimer
+    /** As the evaluator's (see evaluator.ts). */
+    onStored?: (webhook?: string) => void
     report: (error: unknown) => void
   },
 ) {
@@ -175,12 +177,7 @@ export function createMonitors(
   const evaluator = createEvaluator(harness, {
     subscribe: options.resources.subscribe,
     now,
-    setTimer:
-      options.setTimer ??
-      ((fire, delay) => {
-        const timer = setTimeout(fire, delay)
-        return () => clearTimeout(timer)
-      }),
+    setTimer: options.setTimer,
     // One delivery per occurrence, started with its firing or not at all.
     onFire: (tx, monitor, occurrence) =>
       startDelivery(tx, delivery, monitor, { occurrence }),
@@ -188,11 +185,15 @@ export function createMonitors(
       await startDelivery(tx, delivery, monitor, { silent: since })
     },
     onOver: runsOver,
+    onStored: options.onStored,
     report: options.report,
   })
   void harness.closed.then(evaluator.stop)
 
-  const { api, readableWebhooks } = createWebhookApi(harness, evaluator)
+  const { api, readableWebhooks, latestOf } = createWebhookApi(
+    harness,
+    evaluator,
+  )
   const create = createMonitorFactory(harness, evaluator, options)
 
   const list = async (familiar: FamiliarId): Promise<MonitorView[]> => {
@@ -239,6 +240,7 @@ export function createMonitors(
       health: evaluator.health,
       settled: evaluator.settled,
     } satisfies WorkspaceMonitorsApi,
+    latestOf,
     /** The set-up step's extension: install it, but select it only in `watching` conversations. */
     setupExtension: setup.extension,
     extension: defineExtension({

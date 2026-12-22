@@ -88,6 +88,7 @@ export type RoomOperation =
   | 'tools.run'
   | 'tools.read'
   | 'events.room'
+  | 'events.live'
 
 /** Everything the HTTP API can do, each named for `allow`. */
 export type Operation =

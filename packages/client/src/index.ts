@@ -4,6 +4,7 @@ export { createFamiliarStore } from './familiar.ts'
 export type { FamiliarState, FamiliarStore } from './familiar.ts'
 export { createRoomStore } from './room.ts'
 export type { RoomState, RoomStore } from './room.ts'
+export type { LiveRequest } from './live.ts'
 export type { Store, StoreOptions } from './mirror.ts'
 export { AUTO_CODE_TOKENS, createRequestId } from './commands.ts'
 export type { FamiliarChange, RoomChange, RoomSetup } from './commands.ts'
@@ -57,6 +58,8 @@ export type {
   ModelOption,
   ModelSetting,
   LatestValue,
+  LiveSource,
+  LiveUpdate,
   Monitor,
   MonitorView,
   MonitorsState,

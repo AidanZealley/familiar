@@ -196,6 +196,8 @@ export function openConnection(
     questions?: Pick<QuestionsApi, 'ask'>
     /** What's wanted of this server's resources: the connection subscribes to it. */
     resources: ServerResources
+    /** A tool not declared read-only was called, whatever came of it. */
+    changing?(): void
     /** The server forgot its session; the owner of connections replaces this one. */
     expired(): void
   },
@@ -406,6 +408,10 @@ export function openConnection(
     } finally {
       deadline.done()
       calls.splice(calls.indexOf(call), 1)
+      const tool = tools.find(({ name }) => name === input.name)
+      if (tool?.annotations?.readOnlyHint !== true) {
+        options.changing?.()
+      }
     }
   }
 

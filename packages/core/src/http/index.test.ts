@@ -276,10 +276,12 @@ test('each route asks about its own operation and resource alone, and is refused
       'events.monitors',
     ],
     '/rooms/9/events': ['events.room'],
+    '/rooms/9/live/events': ['events.live'],
   }
   for (const [path, operations] of Object.entries(streams)) {
     asked.length = 0
-    expect((await app.request(path)).status).toBe(403)
+    const method = path.includes('/live/') ? 'POST' : 'GET'
+    expect((await app.request(path, { method })).status).toBe(403)
     expect(asked).toEqual(
       operations.map((operation) => [operation, resourceIn(path)]),
     )

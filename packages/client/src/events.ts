@@ -30,12 +30,14 @@ export type Connection =
 
 /**
  * Opens the `/events` stream at `url` and mirrors its handshake into
- * `connection`. A function `url` is asked again for each reconnect.
+ * `connection`. A function `url` is asked again for each reconnect. With
+ * `body`, each request POSTs it as JSON.
  */
 export const openEvents = (
   url: string | (() => string),
   fetch: typeof globalThis.fetch,
   connection: (value: Connection) => void,
+  body?: unknown,
 ) => {
   const listeners = new AbortController()
   let accepted = false
@@ -46,7 +48,19 @@ export const openEvents = (
   }
   const urlOf = typeof url === 'string' ? () => url : url
   const events = new EventSource(urlOf(), {
-    fetch: (_url, init) => connect(fetch, urlOf(), init),
+    fetch: (_url, init) =>
+      connect(
+        fetch,
+        urlOf(),
+        body === undefined
+          ? init
+          : {
+              ...init,
+              method: 'POST',
+              headers: { ...init.headers, 'content-type': 'application/json' },
+              body: JSON.stringify(body),
+            },
+      ),
   })
   // EventSource fires open before reading each response, including reconnects.
   events.addEventListener(
@@ -125,7 +139,8 @@ export const openEvents = (
  */
 const connect = async (
   fetch: typeof globalThis.fetch,
-  ...[url, init]: Parameters<FetchLike>
+  url: string,
+  init: Parameters<FetchLike>[1] & Pick<RequestInit, 'method' | 'body'>,
 ) => {
   const response = await fetch(url, init)
 
