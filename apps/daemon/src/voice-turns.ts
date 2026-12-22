@@ -22,22 +22,32 @@ import type { RequestKind, Understand } from './voice-request.ts'
  * line for each tool it uses. Nothing is kept here: the DM holds the exchange, and a request
  * only reads it after posting, so a caller that hangs up loses only the
  * speech. The reply still lands in the DM.
+ *
+ * Someone who says they want to talk something over opens a chat: the
+ * device listens again after each reply, without its wake word, until they
+ * say they're done. The device keeps that state, as only it knows when no
+ * one answered: a turn's last line says a chat is open, and the next turn
+ * says so back.
  */
 
 /**
  * One line of a turn's NDJSON response: which Familiar is answering, first,
  * then its acknowledgment, said while it thinks, then a sentence to say, a
  * tool the Familiar is calling after what it has said so far, or how the
- * turn ended. Later `ack` lines say it's still working, after a while with
- * nothing said, naming the tool it's using if any; like the first, they're
- * never part of its reply.
+ * turn ended, with `chat` if the device should listen for more. Later `ack`
+ * lines say it's still working, after a while with nothing said, naming the
+ * tool it's using if any; like the first, they're never part of its reply.
  */
 export type VoiceLine =
   | { type: 'familiar'; id: number; name: string }
   | { type: 'ack'; text: string }
   | { type: 'say'; text: string }
   | { type: 'tool'; id: string; name: string }
-  | { type: 'done'; outcome: 'answered' | 'failed' | 'stopped' | 'question' }
+  | {
+      type: 'done'
+      outcome: 'answered' | 'failed' | 'stopped' | 'question'
+      chat?: true
+    }
 
 export type VoiceTurnOptions = {
   workspace: Pick<Workspace, 'familiars' | 'rooms'>
@@ -56,6 +66,9 @@ export const ACKNOWLEDGMENTS: Record<RequestKind, readonly string[]> = {
   ask: ['Let me check.', 'One sec.', 'Let me see.'],
   chat: ['Hmm.', 'Mm.'],
 }
+
+/** What's said at once to words that only end a chat. */
+export const FAREWELLS = ['Okay.', 'Alright.']
 
 /** What's said, after a while with nothing said, while it still works. */
 export const PROGRESS = [
@@ -106,19 +119,36 @@ export const QUIET = { first: 10_000, again: 20_000 }
 const pick = (phrases: readonly string[]) =>
   phrases[Math.floor(Math.random() * phrases.length)]!
 
-const acknowledgment = (kind: RequestKind) => pick(ACKNOWLEDGMENTS[kind])
-
 /** The longest `location` a device may name. */
 const LOCATION_LENGTH = 100
 
+/** Where words leave a chat: open for more, or ended by them. */
+type ChatState = 'open' | 'ended'
+
+/** What a Familiar is told of the chat it's in. */
+const CHAT_NOTES: Record<ChatState, string> = {
+  open:
+    ' This is a back-and-forth conversation: they can answer straight after ' +
+    'your reply, so talk it through with them a little at a time, and ' +
+    "don't ask whether there's anything else.",
+  ended:
+    ' They are ending the conversation, so do anything they just asked, ' +
+    "sign off in a few words and don't ask anything.",
+}
+
 /**
- * What a Familiar is told with spoken words: from where they were said, and
- * the acknowledgment already said for it.
+ * What a Familiar is told with spoken words: from where they were said, the
+ * acknowledgment already said for it, and the chat they're part of, if any.
  */
-export const spokenNote = (acknowledged: string, location?: string) =>
+export const spokenNote = (
+  acknowledged: string,
+  location?: string,
+  chat?: ChatState,
+) =>
   `Spoken aloud to a voice device${location ? ` in ${location}` : ''}. ` +
   'Your reply will be read aloud, so keep it brief and plain. ' +
-  `“${acknowledged}” has been said for you already, so don't acknowledge again.`
+  `“${acknowledged}” has been said for you already, so don't acknowledge again.` +
+  (chat ? CHAT_NOTES[chat] : '')
 
 export function voiceTurnRoutes({
   workspace,
@@ -128,10 +158,8 @@ export function voiceTurnRoutes({
   return new Hono().post(
     '/',
     validator('json', (body, c) => {
-      const { familiar, text, location, requestId } = (body ?? {}) as Record<
-        string,
-        unknown
-      >
+      const { familiar, text, location, requestId, chat } = (body ??
+        {}) as Record<string, unknown>
       if (!Number.isSafeInteger(familiar)) {
         return c.json({ error: 'familiar must be a Familiar’s ID' }, 400)
       }
@@ -149,24 +177,35 @@ export function voiceTurnRoutes({
           400,
         )
       }
+      if (chat !== undefined && typeof chat !== 'boolean') {
+        return c.json({ error: 'chat must be true or false' }, 400)
+      }
       return {
         familiar: familiar as number,
         text,
         requestId,
+        chatting: chat ?? false,
         location: (location as string | undefined)?.trim() || undefined,
       }
     }),
     async (c) => {
-      const { familiar, text, requestId, location } = c.req.valid('json')
+      const { familiar, text, requestId, location, chatting } =
+        c.req.valid('json')
       const familiars = await workspace.familiars.list()
       if (!familiars.some(({ id }) => id === familiar)) {
         return c.json({ error: 'No such Familiar.' }, 404)
       }
       const understood = understand
-        ? await understand(text, familiars, familiar)
-        : { familiar, kind: 'ask' as const }
+        ? await understand(text, familiars, familiar, chatting)
+        : { familiar, kind: 'ask' as const, chat: chatting }
       const found = familiars.find(({ id }) => id === understood.familiar)!
-      const ack = acknowledgment(understood.kind)
+      const { kind, chat } = understood
+      const state = chat ? 'open' : chatting ? 'ended' : undefined
+      const ack = pick(
+        state === 'ended' && kind === 'chat'
+          ? FAREWELLS
+          : ACKNOWLEDGMENTS[kind],
+      )
       const dm = await workspace.rooms.dm(found.id, person.id)
       const room = (await workspace.rooms.get(dm, person.id))!
       let entry: Awaited<ReturnType<RoomApi['post']>>
@@ -174,7 +213,7 @@ export function voiceTurnRoutes({
         entry = await room.post({
           author: person,
           text,
-          note: spokenNote(ack, location),
+          note: spokenNote(ack, location, state),
           requestId,
         })
       } catch (error) {
@@ -184,7 +223,7 @@ export function voiceTurnRoutes({
         throw error
       }
       const turns = await room.watchTurns()
-      return new Response(reading(room, turns, found, ack, entry), {
+      return new Response(reading(room, turns, found, ack, entry, chat), {
         headers: { 'content-type': 'application/x-ndjson' },
       })
     },
@@ -199,7 +238,8 @@ type Ending = ReplyData | 'question' | 'unreadable' | undefined
  * whenever it's been quiet a while, a
  * paragraph at a time as each is finished, then the rest once it has
  * replied, then how the turn ended. A question for the person ends the
- * reading early: it's theirs to answer in the app. `turns` is the room's
+ * reading early: it's theirs to answer in the app. An answered turn keeps
+ * its `chat` open; any other ends it. `turns` is the room's
  * activity, watched until the reading ends or the caller leaves.
  */
 function reading(
@@ -208,6 +248,7 @@ function reading(
   { id: familiar, name }: { id: number; name: string },
   ack: string,
   entry: Awaited<ReturnType<RoomApi['post']>>,
+  chat: boolean,
 ) {
   const encoder = new TextEncoder()
   const line = (value: VoiceLine) =>
@@ -322,7 +363,13 @@ function reading(
       }
       const outcome = end(ending)
       hush()
-      controller.enqueue(line({ type: 'done', outcome }))
+      controller.enqueue(
+        line({
+          type: 'done',
+          outcome,
+          ...(chat && outcome === 'answered' && { chat }),
+        }),
+      )
       controller.close()
     },
     cancel: async () => {

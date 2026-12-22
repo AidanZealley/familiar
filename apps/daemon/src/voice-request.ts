@@ -10,19 +10,25 @@ type Candidate = { id: number; name: string }
  */
 export type RequestKind = 'act' | 'ask' | 'chat'
 
-/** What's understood of spoken words before a Familiar answers them. */
-export type Understood = { familiar: number; kind: RequestKind }
+/**
+ * What's understood of spoken words before a Familiar answers them. `chat`
+ * is whether to keep listening after the reply, for a chat that these words
+ * open or carry on.
+ */
+export type Understood = { familiar: number; kind: RequestKind; chat: boolean }
 
 /**
  * Who of `familiars` spoken words are for, one named or else `usual`, the
- * Familiar the device speaks to by default, and what they ask for. Never
- * rejects: anything that goes wrong means `usual`, asked to find something
- * out, as the acknowledgment that fits anything.
+ * Familiar the device speaks to by default, what they ask for, and whether
+ * they open a chat or, `chatting` already, end it. Never rejects: anything
+ * that goes wrong means `usual`, asked to find something out, as the
+ * acknowledgment that fits anything, with any chat left as it was.
  */
 export type Understand = (
   text: string,
   familiars: readonly Candidate[],
   usual: number,
+  chatting: boolean,
 ) => Promise<Understood>
 
 /** How long understanding may hold up a spoken turn. */
@@ -34,17 +40,44 @@ const KINDS: Record<RequestKind, string> = {
   chat: 'nothing to be done or found out: a greeting, thanks or a remark',
 }
 
+/** Whether words said outside a chat open one. */
+const OPENING: ClassifierQuestion = {
+  type: 'choice',
+  instructions:
+    'Does the person want one reply, or to open a conversation that goes back and forth?',
+  criteria: {
+    once: 'one reply is enough: a question, a request or a remark, even one about a conversation or a message to pass on',
+    chat: "they say they want to talk back and forth with the assistant, such as 'I want to discuss…', 'let's chat', 'can we talk about…' or 'help me think through…'",
+  },
+}
+
+/** Whether words said in a chat end it. */
+const CLOSING: ClassifierQuestion = {
+  type: 'choice',
+  instructions:
+    'The person is in a spoken conversation with the assistant. Do these words end it?',
+  criteria: {
+    chat: "no: they ask, answer or add something, including a bare 'yes' or 'no', or thanks followed by more to talk about",
+    once: "yes: they are finished, such as 'ok thanks, I'm done', 'that's all', 'goodbye' or only thanks, even with a last request; or the words are clearly not meant for the assistant, such as a television",
+  },
+}
+
 const isKind = (value: string): value is RequestKind => value in KINDS
 
 /**
  * Asks the workspace's decision model, in one call: which Familiar is
  * spoken to, a choice between their names with the usual Familiar also
- * meaning no one in particular, and what's asked for. Without one, the
- * usual Familiar answers as if asked to find out.
+ * meaning no one in particular, what's asked for, and whether a chat opens
+ * or ends. Without one, the usual Familiar answers as if asked to find out,
+ * and no chat opens.
  */
 export function decidedUnderstanding(decide: Decide): Understand {
-  return async (text, familiars, usual) => {
-    const fallback: Understood = { familiar: usual, kind: 'ask' }
+  return async (text, familiars, usual, chatting) => {
+    const fallback: Understood = {
+      familiar: usual,
+      kind: 'ask',
+      chat: chatting,
+    }
     const usualOne = familiars.find(({ id }) => id === usual)
     if (!usualOne) {
       return fallback
@@ -56,6 +89,7 @@ export function decidedUnderstanding(decide: Decide): Understand {
         instructions: 'What is the person asking for?',
         criteria: KINDS,
       },
+      exchange: chatting ? CLOSING : OPENING,
     }
     if (others.length) {
       questions.addressee = {
@@ -82,11 +116,16 @@ export function decidedUnderstanding(decide: Decide): Understand {
       }
       const familiar = Number(choice('addressee'))
       const kind = choice('kind') ?? ''
+      const exchange = choice('exchange')
       return {
         familiar: familiars.some(({ id }) => id === familiar)
           ? familiar
           : usual,
         kind: isKind(kind) ? kind : fallback.kind,
+        chat:
+          exchange === 'chat' || exchange === 'once'
+            ? exchange === 'chat'
+            : fallback.chat,
       }
     }
     // Charged to the Familiar the words are routed to: the usual one when

@@ -13,6 +13,7 @@ import { expect, onTestFinished, test, vi } from 'vitest'
 import {
   ACKNOWLEDGMENTS,
   createSpeech,
+  FAREWELLS,
   PROGRESS,
   QUIET,
   sentences,
@@ -113,6 +114,7 @@ test('a spoken turn goes to the DM of the Familiar it names, with where it was s
     understand: async (text, familiars, usual) => ({
       familiar: familiars.find(({ name }) => text.includes(name))?.id ?? usual,
       kind: 'act',
+      chat: false,
     }),
   })
 
@@ -166,10 +168,14 @@ test('refuses an unknown Familiar or a malformed turn, posting nothing', async (
   expect(
     await status({ familiar: 1, text: 'Hi', requestId: 'a', location: 7 }),
   ).toBe(400)
+  expect(
+    await status({ familiar: 1, text: 'Hi', requestId: 'a', chat: 'yes' }),
+  ).toBe(400)
 })
 
 /** A room whose activity and replies the test plays out. */
-function playedRoom() {
+function playedRoom(understand?: VoiceTurnOptions['understand']) {
+  const notes: string[] = []
   let listener: ((call: never) => Promise<void>) | undefined
   let reply!: (replies: ReplyData[]) => void
   const watch = {
@@ -181,7 +187,10 @@ function playedRoom() {
     closed: new Promise(() => {}),
   }
   const room = {
-    post: async () => 5,
+    post: async ({ note }: { note: string }) => {
+      notes.push(note)
+      return 5
+    },
     watchTurns: async () => watch,
     replies: () => new Promise<ReplyData[]>((resolve) => (reply = resolve)),
   } as unknown as RoomApi
@@ -212,7 +221,12 @@ function playedRoom() {
       },
     } as unknown as RoomActivity)
   return {
-    app: voiceTurnRoutes({ workspace, person: AIDAN }),
+    app: voiceTurnRoutes({
+      workspace,
+      person: AIDAN,
+      ...(understand && { understand }),
+    }),
+    notes,
     running,
     reply: (data: Partial<ReplyData>) =>
       reply([{ familiar: 1, cause: 5, messages: [], ...data } as ReplyData]),
@@ -364,4 +378,48 @@ test('a failed or stopped reply is said as such', async () => {
     expect(await next()).toEqual({ type: 'say', text })
     expect(await next()).toEqual({ type: 'done', outcome })
   }
+})
+
+test('a chat stays open after each answer until words end it or a turn goes wrong', async () => {
+  const take = async (
+    chatting: boolean,
+    chat: boolean,
+    outcome: 'answered' | 'failed' = 'answered',
+  ) => {
+    const heard: boolean[] = []
+    const { app, notes, reply } = playedRoom(
+      async (_text, _familiars, usual, chatting) => {
+        heard.push(chatting)
+        return { familiar: usual, kind: 'chat', chat }
+      },
+    )
+    const response = await app.request(
+      '/',
+      turn({ familiar: 1, text: 'Hi', requestId: 'a', chat: chatting }),
+    )
+    reply({ outcome })
+    const all = await lines(response)
+    expect(heard).toEqual([chatting])
+    const ack = (all[1] as { text: string }).text
+    return { ack, note: notes[0], done: all.at(-1) }
+  }
+
+  // Opened, then carried on.
+  for (const chatting of [false, true]) {
+    const { ack, note, done } = await take(chatting, true)
+    expect(ACKNOWLEDGMENTS.chat).toContain(ack)
+    expect(note).toBe(spokenNote(ack, undefined, 'open'))
+    expect(done).toEqual({ type: 'done', outcome: 'answered', chat: true })
+  }
+
+  // Ended, and told so, with an acknowledgment to match.
+  const ended = await take(true, false)
+  expect(FAREWELLS).toContain(ended.ack)
+  expect(ended.note).toBe(spokenNote(ended.ack, undefined, 'ended'))
+  expect(ended.done).toEqual({ type: 'done', outcome: 'answered' })
+
+  expect((await take(true, true, 'failed')).done).toEqual({
+    type: 'done',
+    outcome: 'failed',
+  })
 })

@@ -23,8 +23,13 @@ const deciding = (choices?: Record<string, string>) =>
 test('one call chooses between the Familiars, the usual one meaning no one named, and what is asked', async () => {
   const decide = deciding({ addressee: '2', kind: 'act' })
   expect(
-    await decidedUnderstanding(decide)('Ask Printy to pause', familiars, 1),
-  ).toEqual({ familiar: 2, kind: 'act' })
+    await decidedUnderstanding(decide)(
+      'Ask Printy to pause',
+      familiars,
+      1,
+      false,
+    ),
+  ).toEqual({ familiar: 2, kind: 'act', chat: false })
   expect(decide).toHaveBeenCalledOnce()
   const [context, , forFamiliar] = decide.mock.calls[0]!
   // Charged to whoever answers: the one named, else the usual one.
@@ -44,16 +49,47 @@ test('one call chooses between the Familiars, the usual one meaning no one named
 test('alone, only what is asked; anything unexpected means the usual Familiar, asked to find out', async () => {
   const alone = deciding({ kind: 'chat' })
   expect(
-    await decidedUnderstanding(alone)('Hi', familiars.slice(0, 1), 1),
-  ).toEqual({ familiar: 1, kind: 'chat' })
-  expect(Object.keys(alone.mock.calls[0]![0].questions)).toEqual(['kind'])
+    await decidedUnderstanding(alone)('Hi', familiars.slice(0, 1), 1, false),
+  ).toEqual({ familiar: 1, kind: 'chat', chat: false })
+  expect(Object.keys(alone.mock.calls[0]![0].questions)).toEqual([
+    'kind',
+    'exchange',
+  ])
 
   for (const decide of [
     deciding(),
     deciding({ addressee: '9', kind: 'dance' }),
   ]) {
     expect(
-      await decidedUnderstanding(decide)('Ask Printy', familiars, 1),
-    ).toEqual({ familiar: 1, kind: 'ask' })
+      await decidedUnderstanding(decide)('Ask Printy', familiars, 1, false),
+    ).toEqual({ familiar: 1, kind: 'ask', chat: false })
+  }
+})
+
+test('words open a chat or end one; without an answer it stays as it was', async () => {
+  const chat = async (chatting: boolean, exchange?: string) => {
+    const decide = deciding(exchange ? { exchange } : undefined)
+    const understood = await decidedUnderstanding(decide)(
+      'Hi',
+      familiars,
+      2,
+      chatting,
+    )
+    return {
+      chat: understood.chat,
+      asked: decide.mock.calls[0]![0].questions.exchange!.instructions,
+    }
+  }
+  const opened = await chat(false, 'chat')
+  const ended = await chat(true, 'once')
+  expect(opened.chat).toBe(true)
+  expect(ended.chat).toBe(false)
+  // Opening and ending are different questions.
+  expect(opened.asked).not.toEqual(ended.asked)
+  expect((await chat(false, 'once')).chat).toBe(false)
+  expect((await chat(true, 'chat')).chat).toBe(true)
+  for (const chatting of [true, false]) {
+    expect((await chat(chatting)).chat).toBe(chatting)
+    expect((await chat(chatting, 'dance')).chat).toBe(chatting)
   }
 })
