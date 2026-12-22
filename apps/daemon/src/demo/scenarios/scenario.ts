@@ -29,6 +29,17 @@ export const textOf = (content: string | readonly object[] | undefined) =>
         .map((part) => ('text' in part ? String(part.text) : ''))
         .join('')
 
+/** What the person last said. */
+export const lastMessage = ({ messages }: TranscriptContext) => {
+  const from = '[Message from '
+  const message = messages.findLast(
+    (message) =>
+      message.role === 'user' && textOf(message.content).includes(from),
+  )
+  // Notes, such as recall's, can come with it.
+  return textOf(message?.content).split(from).at(-1)!
+}
+
 /** The tools a request offers, as its system messages add and remove them. */
 export const offeredTools = (context: TranscriptContext) => {
   const tools = new Set<string>()

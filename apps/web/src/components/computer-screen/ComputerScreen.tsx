@@ -40,6 +40,12 @@ const fullyDrawn = (canvas: HTMLCanvasElement) => {
   return data.every((value, index) => index % 4 !== 3 || value === 255)
 }
 
+const noteSizes: Record<NonNullable<ComputerScreenProps['size']>, string> = {
+  small: 'text-[11px]',
+  large: 'text-sm',
+  room: '@container [&>div]:text-[length:2.8cqw] [&>div]:leading-normal',
+}
+
 /** RFB's cursor pseudo-encodings: noVNC's own (-239) and VMware's. */
 const CURSOR_ENCODINGS = new Set([-239, 0x574d5664])
 
@@ -193,7 +199,7 @@ export const ComputerScreen = ({
               detail?.status?.state === 'asleep' &&
                 detail.since &&
                 `Went to sleep ${formatAgo(Date.parse(detail.since))}`,
-              size === 'large' && `it wakes when ${familiar.name} needs it`,
+              size !== 'small' && `it wakes when ${familiar.name} needs it`,
             ]
               .filter(Boolean)
               .join(' · '),
@@ -238,7 +244,7 @@ export const ComputerScreen = ({
         <div
           className={cn(
             'absolute inset-0 grid place-items-center p-2 text-center text-white/90',
-            size === 'large' ? 'text-sm' : 'text-[11px]',
+            noteSizes[size],
           )}
         >
           <div>

@@ -7,9 +7,12 @@ import {
   type Notify,
   type FamiliarPlugin,
   type FileStore,
+  type Workspace,
 } from '@familiar-ai/core'
 import { createNodePhotonImages } from '@familiar-ai/core/node'
 import { cardsPlugin } from '../cards/plugin.ts'
+import { openDisplays, type Displays } from '../displays/displays.ts'
+import { displaysPlugin } from '../displays/plugin.ts'
 import { WEB_RENDERING } from '../rendering.ts'
 import { OWNER_ID } from '../serve.ts'
 import { openDaemonWorkspace } from '../workspace.ts'
@@ -38,6 +41,8 @@ export type DemoOptions = {
   /** Joining the demo's own, such as ones that reach this machine. */
   plugins?: FamiliarPlugin[]
   files?: FileStore
+  /** The home's screens, for Familiars to show things on. */
+  displays?: Displays
   /** Where the workspace is kept; in memory by default. */
   storage?: Storage
   /** Whether each room's `live` message is sent; see `seedHousehold`. */
@@ -52,6 +57,7 @@ export async function openDemo({
   notify,
   plugins = [],
   files,
+  displays = openDisplays(),
   storage = new MemoryStorage(),
   live,
 }: DemoOptions = {}) {
@@ -63,6 +69,8 @@ export async function openDemo({
     prompt: async () => '',
     notify: () => {},
   })
+  let isOpen!: (workspace: Workspace) => void
+  const opened = new Promise<Workspace>((resolve) => (isOpen = resolve))
   const { workspace, familiar } = await openDaemonWorkspace(
     {
       storage,
@@ -75,7 +83,13 @@ export async function openDemo({
       // The owner signs in and out from the web UI, as on a real daemon.
       account: { provider: demoModelChoices[0].model.provider },
       notify,
-      plugins: [demoPlugin, workshopPlugin, cardsPlugin, ...plugins],
+      plugins: [
+        demoPlugin,
+        workshopPlugin,
+        cardsPlugin,
+        displaysPlugin(displays, opened),
+        ...plugins,
+      ],
       people: [{ id: OWNER_ID, name: 'demo' }],
       secrets: memorySecrets(),
       fetch: demoFetch,
@@ -86,6 +100,7 @@ export async function openDemo({
     },
     story.familiars[0].name,
   )
+  isOpen(workspace)
   await seedHousehold(workspace, familiar, story, clock, { live })
   return workspace
 }

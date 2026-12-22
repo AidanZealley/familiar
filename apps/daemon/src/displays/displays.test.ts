@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DisplayState } from '@familiar-ai/web/display'
@@ -40,7 +40,11 @@ test('a screen nobody added is forgotten when its last page closes', () => {
 
 test('a display keeps its view through a rename, a closed screen and a restart', () => {
   const path = join(mkdtempSync(join(tmpdir(), 'displays-')), 'displays.json')
-  const view = { kind: 'familiar', familiar: 3 } as const
+  const view = {
+    kind: 'familiar',
+    familiar: 3,
+    computer: 'browser',
+  } as const
   const before = openDisplays(path)
   before.save('a', kitchen)
   expect(before.show('a', view)).toBe(true)
@@ -54,11 +58,27 @@ test('a display keeps its view through a rename, a closed screen and a restart',
   expect(after.list().displays[0]!.online).toBe(true)
 })
 
+test('a display saved before one could show a computer still loads', () => {
+  const path = join(mkdtempSync(join(tmpdir(), 'displays-')), 'displays.json')
+  const view = { kind: 'familiar', familiar: 3 }
+  writeFileSync(
+    path,
+    JSON.stringify({
+      a: { ...kitchen, view },
+      b: { name: 'TV', location: 'Lounge', view: { kind: 'home' } },
+    }),
+  )
+  expect(openDisplays(path).list().displays).toMatchObject([
+    { id: 'a', view: { ...view, computer: null } },
+    { id: 'b', view: { kind: 'home' } },
+  ])
+})
+
 test('two displays never share a name, and only an added one can be pointed', () => {
   const displays = openDisplays()
   displays.save('a', kitchen)
   expect(() =>
-    displays.save('b', { ...kitchen, name: ' kitchen show' }),
+    displays.save('b', { ...kitchen, name: ' kitchenshow' }),
   ).toThrow(NameTaken)
   displays.save('a', kitchen)
   expect(displays.show('b', { kind: 'home' })).toBe(false)

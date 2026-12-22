@@ -21,6 +21,24 @@ The number only tells screens apart. Like anything else that can reach Familiar,
 - **A Familiar's page** shows its reply as it's written, following the newest words. Swipe back to reread; it follows again when you return to the end. If it asks you something, answer in the app.
 - **A card or picture** it shows takes most of the screen, and a card's controls work there. Tap the Familiar beside it to read the whole message, then **Card** or **Picture** to go back.
 
+- **A Familiar's computer or browser** can fill the same space, live. It's only to watch: touching it does nothing. A card or picture goes in front of it, and it comes back afterwards.
+
+## Ask a Familiar
+
+- "Move yourself to the Kitchen TV" shows it and its latest message there.
+- "Show me your browser on the Kitchen TV", or your computer, puts that up. The Familiar needs a computer of its own.
+- "Close that" goes Home, or puts only the computer away.
+
+The screen has to be on, with its page open. New Familiars have **Displays** switched on. For one you made before displays existed, turn it on in the Familiar's **Tools** settings.
+
+## Speak to one
+
+When you talk to a Familiar through a Home Assistant voice device, any display in the same area turns to whoever answers. If your words are passed on to another Familiar, the display follows. One already showing that Familiar stays as it is.
+
+The Familiar is told which displays are there, so "the TV" means the one in your room. This needs the display's location to match the area's name; capitals and spaces don't matter.
+
+## After a restart
+
 A display comes back to what it was showing after it, or Familiar, restarts. It reloads by itself when Familiar is updated.
 
 ## Change or remove one

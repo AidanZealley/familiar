@@ -6,7 +6,7 @@ import type { StageProps } from './types'
 export const Stage = ({ lost, children }: StageProps) => {
   const { height, scale } = useFit()
   const [touch] = useState(canTouch)
-  const size = useMemo(() => ({ height, touch }), [height, touch])
+  const size = useMemo(() => ({ height, scale, touch }), [height, scale, touch])
 
   return (
     <StageContext value={size}>

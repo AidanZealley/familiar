@@ -77,7 +77,7 @@ export const MediaPage = ({
         )}
       </aside>
       <div className="min-w-0 flex-1">
-        <MediaView media={media} familiar={familiar.id} />
+        <MediaView media={media} familiar={familiar} />
       </div>
     </div>
   )

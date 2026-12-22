@@ -6,12 +6,15 @@ export const STAGE_WIDTH = 960
 export type StageSize = {
   /** As tall as the screen's shape makes it: 480 on an Echo Show 5, 540 on a TV. */
   height: number
+  /** How much larger the screen shows it. */
+  scale: number
   /** Someone can tap or click it. A TV's screen only shows. */
   touch: boolean
 }
 
 export const StageContext = createContext<StageSize>({
   height: 480,
+  scale: 1,
   touch: true,
 })
 

@@ -6,8 +6,11 @@ export type ComputerScreenProps = {
   familiar: FamiliarSummary
   /** Which part's screen. */
   part: ComputerPart
-  /** Full screen says more while asleep; small views say less. */
-  size?: 'small' | 'large'
+  /**
+   * Full screen says more while asleep; small views say less. `room` is as
+   * large, to read from across one.
+   */
+  size?: 'small' | 'large' | 'room'
   /**
    * Whether it takes the mouse, keys and touches while this tab has
    * control. Default true; a preview that opens something when clicked

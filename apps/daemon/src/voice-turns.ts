@@ -14,6 +14,7 @@ import {
 } from '@familiar-ai/core'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
+import { openDisplays, sameWords, type Displays } from './displays/displays.ts'
 import { speakable } from './speakable.ts'
 import type { RequestKind, Understand } from './voice-request.ts'
 
@@ -33,6 +34,8 @@ import type { RequestKind, Understand } from './voice-request.ts'
  * one answered: a turn's last line says a chat is open, and the next turn
  * says so back. It says too when words answer the Familiar it last heard, as
  * after a question, so a name in the answer isn't taken for who it's for.
+ *
+ * Displays where the words were said turn to whoever answers.
  */
 
 /**
@@ -65,6 +68,8 @@ export type VoiceTurnOptions = {
    * Familiar answers, acknowledging as if asked to find something out.
    */
   understand?: Understand
+  /** The home's screens; without it, there are none to turn. */
+  displays?: Pick<Displays, 'list' | 'show'>
 }
 
 /** What a Familiar says at once, while it thinks, by what's asked of it. */
@@ -97,6 +102,7 @@ const TOOL_ACTIVITIES: Record<string, string> = {
   recall: 'checking my memory',
   read_memory: 'checking my memory',
   forward_message: 'passing that on',
+  show_on_display: 'changing the display',
 }
 
 const words = (name: string) => name.replace(/[_-]+/g, ' ').trim()
@@ -146,14 +152,17 @@ const CHAT_NOTES: Record<ChatState, string> = {
 
 /**
  * What a Familiar is told with spoken words: from where they were said, the
- * acknowledgment already said for it, and the chat they're part of, if any.
+ * acknowledgment already said for it, the chat they're part of, if any, and
+ * the names of the displays there, so it knows which one "the TV" is.
  */
 export const spokenNote = (
   acknowledged: string,
   location?: string,
   chat?: ChatState,
+  displays: readonly string[] = [],
 ) =>
   `Spoken aloud to a voice device${location ? ` in ${location}` : ''}. ` +
+  (displays.length ? `Displays there: ${displays.join(', ')}. ` : '') +
   'Your reply will be read aloud, so keep it brief and plain. ' +
   `“${acknowledged}” has been said for you already, so don't acknowledge again.` +
   (chat ? CHAT_NOTES[chat] : '')
@@ -189,7 +198,22 @@ export function voiceTurnRoutes({
   workspace,
   person,
   understand,
+  displays = openDisplays(),
 }: VoiceTurnOptions) {
+  const displaysAt = (location: string | undefined) =>
+    location === undefined
+      ? []
+      : displays
+          .list()
+          .displays.filter((display) => sameWords(display.location, location))
+  /** One already on `familiar` stays as it is, its computer included. */
+  const turnDisplays = (location: string | undefined, familiar: number) => {
+    for (const { id, view } of displaysAt(location)) {
+      if (view.kind !== 'familiar' || view.familiar !== familiar) {
+        displays.show(id, { kind: 'familiar', familiar, computer: null })
+      }
+    }
+  }
   return new Hono().post(
     '/',
     validator('json', (body, c) => {
@@ -261,7 +285,12 @@ export function voiceTurnRoutes({
         entry = await room.post({
           author: person,
           text,
-          note: spokenNote(ack, location, state),
+          note: spokenNote(
+            ack,
+            location,
+            state,
+            displaysAt(location).map(({ name }) => name),
+          ),
           requestId,
         })
       } catch (error) {
@@ -270,17 +299,20 @@ export function voiceTurnRoutes({
         }
         throw error
       }
+      turnDisplays(location, found.id)
       const turns = await room.watchTurns()
       const follow = async (to: ForwardedDetails) => {
         const theirs = await workspace.rooms.get(to.room, person.id)
-        return (
-          theirs && {
-            room: theirs,
-            turns: await theirs.watchTurns(),
-            familiar: { id: to.familiar, name: to.name },
-            entry: to.entry,
-          }
-        )
+        if (!theirs) {
+          return undefined
+        }
+        turnDisplays(location, to.familiar)
+        return {
+          room: theirs,
+          turns: await theirs.watchTurns(),
+          familiar: { id: to.familiar, name: to.name },
+          entry: to.entry,
+        }
       }
       const { id, name } = found
       return new Response(

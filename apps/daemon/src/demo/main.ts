@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { computer } from '@familiar-ai/computer'
 import { dockerHost } from '@familiar-ai/computer/docker'
+import { openDisplays } from '../displays/displays.ts'
 import { exportsIn, fileStoreIn, keptFiles } from '../kept-files.ts'
 import { resolvePaths } from '../paths.ts'
 import { openPush } from '../push.ts'
@@ -35,6 +36,7 @@ const computers = dockerHost({
 })
 const data = mkdtempSync(join(tmpdir(), 'familiar-demo-'))
 const files = fileStoreIn(keptFiles(join(data, 'files'), { days: 30 }))
+const displays = openDisplays()
 const workspace = await openDemo({
   notify: async (notification) => {
     console.log('Notification:', JSON.stringify(notification))
@@ -48,6 +50,7 @@ const workspace = await openDemo({
     }),
   ],
   files,
+  displays,
 })
 // `apps/web/vite.config.ts` looks for the daemon on the same port.
 const { PORT, FAMILIAR_DEMO_PORT } = process.env
@@ -61,6 +64,7 @@ serveWorkspace(workspace, {
   push: push.host,
   computerLimit,
   computers,
+  displays,
   // Real, where the environment names a service.
   voice: memoryVoiceSettings(environmentVoice()),
   middleware: demoTrouble(),

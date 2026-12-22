@@ -2,10 +2,17 @@
  * What the daemon says about displays: the home's screens that each show one
  * Familiar at a time. Types only, shared with the daemon, which keeps them.
  */
+import type { ComputerPart } from '@familiar-ai/computer'
 
 /** What a display is pointed at. The messages themselves stay in the chat. */
 export type DisplayView =
-  { kind: 'home' } | { kind: 'familiar'; familiar: number }
+  | { kind: 'home' }
+  | {
+      kind: 'familiar'
+      familiar: number
+      /** The part of its computer to show when its reply shows nothing. */
+      computer: ComputerPart | null
+    }
 
 export type Display = {
   /** Made by the screen and kept in its browser. */

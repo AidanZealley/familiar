@@ -183,12 +183,10 @@ export function daemonApp(
       }),
     )
   }
+  const displays = options.displays ?? openDisplays()
   app.use('/api/displays', ownersOnly)
   app.use('/api/displays/*', ownersOnly)
-  app.route(
-    '/api/displays',
-    displayRoutes(options.displays ?? openDisplays(), workspace),
-  )
+  app.route('/api/displays', displayRoutes(displays, workspace))
   // Spoken turns need no speech service here: the device's does the speaking.
   app.use('/api/voice/turns', ownersOnly)
   app.route(
@@ -197,6 +195,7 @@ export function daemonApp(
       workspace,
       person: { id: OWNER_ID, name: options.owner },
       understand: decidedUnderstanding(workspace.decide),
+      displays,
     }),
   )
   // Every Familiar's computer at once, which the plugin's routes, each

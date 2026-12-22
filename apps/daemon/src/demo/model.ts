@@ -18,6 +18,7 @@ import { card } from './scenarios/card.ts'
 import { compact } from './scenarios/compaction.ts'
 import { computer } from './scenarios/computer.ts'
 import { key } from './scenarios/connections.ts'
+import { display } from './scenarios/display.ts'
 import { file } from './scenarios/file.ts'
 import { login } from './scenarios/login.ts'
 import { mcp, script } from './scenarios/mcp.ts'
@@ -36,6 +37,8 @@ const scenarios = {
   card,
   slow,
   compact,
+  // Before `computer`, which a message about a display may also mention.
+  display,
   computer,
   file,
   login,
