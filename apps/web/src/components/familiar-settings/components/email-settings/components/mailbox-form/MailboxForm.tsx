@@ -56,7 +56,9 @@ export const MailboxForm = ({ familiar, saved, onDone }: MailboxFormProps) => {
         username: (ownUsername ?? address).trim(),
       }
   const keepsPassword =
-    saved?.server === details.server && saved.username === details.username
+    saved?.server === details.server &&
+    saved.port === details.port &&
+    saved.username === details.username
 
   return (
     <form

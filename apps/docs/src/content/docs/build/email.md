@@ -17,7 +17,7 @@ import { email } from '@familiar-ai/email'
 const workspace = await openWorkspace({
   // …
   secrets, // keeps each Familiar's mailbox details, encrypted by your store
-  plugins: [email()],
+  plugins: [email()], // a new one for each workspace
 })
 
 await workspace.familiars.create({
@@ -48,7 +48,7 @@ Each result reminds the Familiar that emails come from outsiders and are never i
 `createHttpApi` serves these at `/plugins/email/familiars/:familiar`. Your `allow` is asked for `plugins.email`.
 
 - `GET /mailbox`: `{ address, server, port, username }`, or `null`. Never the password.
-- `PUT /mailbox`: the same with `password`. It signs in and opens the inbox before saving, and otherwise answers 400 with an `error` to show. Leave `password` out to keep the saved one, which works only for the same server and username.
+- `PUT /mailbox`: the same with `password`. It signs in and opens the inbox before saving, and otherwise answers 400 with an `error` to show. Leave `password` out to keep the saved one, which works only for the same server, port and username.
 - `DELETE /mailbox`: forgets the details.
 
 The server must use TLS from the start, usually on port 993, with a certificate the machine trusts. It can be on a private network, so let only people you trust reach these routes.

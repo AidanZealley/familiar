@@ -1,4 +1,5 @@
 import { expect, onTestFinished, test } from 'vitest'
+import { email } from './index.ts'
 import {
   japanese,
   mailServer,
@@ -11,9 +12,9 @@ import {
 const open = async () => {
   const mail = await mailServer()
   onTestFinished(() => mail.server.stop())
-  const email = await openEmail()
-  onTestFinished(() => email.workspace.dismiss())
-  return { ...mail, ...email }
+  const opened = await openEmail()
+  onTestFinished(() => opened.workspace.dismiss())
+  return { ...mail, ...opened }
 }
 
 /** The IDs a result lists. */
@@ -34,10 +35,14 @@ test('a mailbox is saved as it was tried, and its password goes nowhere else', a
   expect((await settings('PUT', mailbox)).status).toBe(204)
   expect((await settings('GET')).body).toEqual(details)
 
-  // Without the password, only the same server and username may use it.
+  // Without the password, only the same server, port and username may use it.
   const sent: string[] = []
   server.on('trace', ({ data }) => sent.push(String(data)))
-  for (const change of [{ server: '127.0.0.1' }, { username: 'bo' }]) {
+  for (const change of [
+    { server: '127.0.0.1' },
+    { port: 993 },
+    { username: 'bo' },
+  ]) {
     expect(await settings('PUT', { ...details, ...change })).toMatchObject({
       status: 400,
       body: { error: /Enter the password/ },
@@ -145,4 +150,28 @@ test('an ID from before the server renumbered its emails opens nothing', async (
     expect(result).toContain('out of date')
     expect(result).not.toContain('First')
   }
+})
+
+test('an ID from one account opens nothing in another, though the server numbers both alike', async () => {
+  const { server, inbox, mailbox, settings, tool } = await open()
+  await settings('PUT', mailbox)
+  inbox.addMessage('INBOX', { raw: plain('For Ada') })
+  server.control
+    .account('bo')
+    .addMessage('INBOX', { raw: plain('For Bo', 'Only for Bo') })
+  const [id] = idsIn(await tool('find_emails'))
+  await settings('PUT', { ...mailbox, username: 'bo' })
+
+  const result = await tool('read_email', { id: id! })
+  expect(result).toContain('your mailbox has changed')
+  expect(result).not.toContain('For Bo')
+})
+
+test('one plugin serves one workspace, so Familiars never share mailboxes', async () => {
+  const plugin = email()
+  const context = { watchFamiliars: () => {} }
+  const close = await plugin.open!(context)
+  expect(() => plugin.open!(context)).toThrow('its own email()')
+  await close!()
+  await plugin.open!(context)
 })

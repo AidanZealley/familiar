@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { defineTool, familiar, localMinute } from '@familiar-ai/core'
 import type { ImapFlow, MessageAddressObject } from 'imapflow'
 import { z } from 'zod'
@@ -46,21 +47,44 @@ const readInput = z.object({
 })
 
 /**
- * Which email an ID means: a UID is only one email's while its folder keeps
- * its UIDVALIDITY, so both come with it.
+ * Which email an ID means. A UID is only one email's in one account, while
+ * its folder keeps its UIDVALIDITY, so all of those come with it: accounts
+ * on some servers share the same few UIDVALIDITYs.
  */
-type EmailId = { folder: string; uidValidity: bigint; uid: number }
+type EmailId = {
+  account: string
+  folder: string
+  uidValidity: bigint
+  uid: number
+}
 
-const formatId = ({ folder, uidValidity, uid }: EmailId) =>
-  `${uid}.${uidValidity}.${folder}`
+/** A short name for the account a mailbox signs in to, for its emails' IDs. */
+const accountOf = ({ server, username }: Mailbox) =>
+  createHash('sha256')
+    .update(`${server}\0${username}`)
+    .digest('hex')
+    .slice(0, 8)
 
-function parseId(id: string): EmailId {
-  const [, uid, uidValidity, folder] =
-    /^([1-9]\d{0,9})\.(\d{1,10})\.(.+)$/.exec(id.trim()) ?? []
+const formatId = ({ account, folder, uidValidity, uid }: EmailId) =>
+  `${uid}.${uidValidity}.${account}.${folder}`
+
+function parseId(id: string, mailbox: Mailbox): EmailId {
+  const [, uid, uidValidity, account, folder] =
+    /^([1-9]\d{0,9})\.(\d{1,10})\.([0-9a-f]{8})\.(.+)$/.exec(id.trim()) ?? []
   if (!folder) {
     throw new MailboxError(`${id} isn't an email ID. Use one from find_emails.`)
   }
-  return { folder, uidValidity: BigInt(uidValidity!), uid: Number(uid) }
+  if (account !== accountOf(mailbox)) {
+    throw new MailboxError(
+      'That ID is out of date: your mailbox has changed since. Find the email again.',
+    )
+  }
+  return {
+    account,
+    folder,
+    uidValidity: BigInt(uidValidity!),
+    uid: Number(uid),
+  }
 }
 
 /** Opens an ID's folder, unless the server has renumbered it since. */
@@ -99,8 +123,10 @@ const arrival = (at: Date | string | undefined, timeZone: string) =>
 async function findEmails(
   client: ImapFlow,
   { text, from, since, before, junk, older_than }: z.output<typeof findInput>,
+  mailbox: Mailbox,
   timeZone: string,
 ) {
+  const account = accountOf(mailbox)
   const folder = junk
     ? (await client.list()).find(({ specialUse }) => specialUse === '\\Junk')
         ?.path
@@ -108,7 +134,8 @@ async function findEmails(
   if (!folder) {
     return 'This mailbox has no junk folder.'
   }
-  const last = older_than === undefined ? undefined : parseId(older_than)
+  const last =
+    older_than === undefined ? undefined : parseId(older_than, mailbox)
   if (last && last.folder !== folder) {
     throw new MailboxError(
       `${older_than} is from another folder. Keep junk the same from page to page.`,
@@ -159,7 +186,7 @@ async function findEmails(
     return email
       ? [
           [
-            formatId({ folder, uidValidity, uid }),
+            formatId({ account, folder, uidValidity, uid }),
             arrival(email.internalDate, timeZone),
             people(email.envelope?.from) || '(no sender)',
             line(email.envelope?.subject) || '(no subject)',
@@ -171,7 +198,7 @@ async function findEmails(
     `${folder}, newest first: ID | arrived (${timeZone}) | from | subject`,
     ...lines,
     newest.length > PAGE
-      ? `There are older ones: pass older_than ${formatId({ folder, uidValidity, uid: page.at(-1)! })} with the same search.`
+      ? `There are older ones: pass older_than ${formatId({ account, folder, uidValidity, uid: page.at(-1)! })} with the same search.`
       : 'No older ones.',
   ].join('\n')
 }
@@ -179,9 +206,10 @@ async function findEmails(
 async function readEmail(
   client: ImapFlow,
   { id, offset = 0 }: z.output<typeof readInput>,
+  mailbox: Mailbox,
   timeZone: string,
 ) {
-  const email = parseId(id)
+  const email = parseId(id, mailbox)
   await openIdFolder(client, email)
   const message = await client.fetchOne(
     String(email.uid),
@@ -244,6 +272,7 @@ const mailboxTool = <T extends z.ZodType>(
   work: (
     client: ImapFlow,
     args: z.output<T>,
+    mailbox: Mailbox,
     timeZone: string,
   ) => Promise<string>,
 ) =>
@@ -269,7 +298,7 @@ const mailboxTool = <T extends z.ZodType>(
       try {
         return reply(
           await visit(mailbox, context.abortSignal, (client) =>
-            work(client, args as z.output<T>, timeZone),
+            work(client, args as z.output<T>, mailbox, timeZone),
           ),
         )
       } catch (error) {

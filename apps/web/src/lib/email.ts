@@ -29,7 +29,7 @@ export const mailboxQuery = (familiar: FamiliarSummary['id']) =>
 
 /**
  * Tries the mailbox, then saves it. Without a password it keeps the saved
- * one, which works only for the same server and username.
+ * one, which works only for the same server, port and username.
  */
 export const saveMailbox = async (
   familiar: FamiliarSummary['id'],

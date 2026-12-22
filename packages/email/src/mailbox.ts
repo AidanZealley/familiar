@@ -32,29 +32,37 @@ const refusal = (status: 400 | 503, error: string) =>
  * Each Familiar's mailbox, as one secret that only these routes write. A
  * change is tried first and saved whole, exactly as it was tried, so two at
  * once can't mix: the last to finish wins. A saved password goes only to
- * the server and username it was saved with.
+ * the server, port and username it was saved with.
  */
 export function mailboxes() {
-  let secretsFor: PluginContext['secretsFor']
+  /** The one workspace these are for, while it's open. */
+  let opened: PluginContext | undefined
 
-  const secrets = (familiar: FamiliarId) => {
-    const secrets = secretsFor?.(familiar)
+  const read = async (familiar: FamiliarId) => {
+    const saved = await opened?.secretsFor?.(familiar).get(MAILBOX)
+    return saved ? (JSON.parse(saved) as Mailbox) : undefined
+  }
+  const write = (familiar: FamiliarId, mailbox: Mailbox | undefined) => {
+    const secrets = opened?.secretsFor?.(familiar)
     if (!secrets) {
       throw refusal(
         503,
         "This host keeps no secrets, so it can't save a mailbox.",
       )
     }
-    return secrets
-  }
-  const read = async (familiar: FamiliarId) => {
-    const saved = await secrets(familiar).get(MAILBOX)
-    return saved ? (JSON.parse(saved) as Mailbox) : undefined
+    return secrets.update(MAILBOX, () => mailbox && JSON.stringify(mailbox))
   }
 
   return {
+    /** Refuses a second workspace, whose Familiars' IDs would mean this one's. */
     open: (context: PluginContext) => {
-      secretsFor = context.secretsFor
+      if (opened) {
+        throw new Error('Give each workspace its own email().')
+      }
+      opened = context
+      return () => {
+        opened = undefined
+      }
     },
     read,
     routes: new Hono<PluginEnv>()
@@ -76,7 +84,9 @@ export function mailboxes() {
         const saved = await read(familiar)
         const password =
           given ??
-          (saved?.server === wanted.server && saved.username === wanted.username
+          (saved?.server === wanted.server &&
+          saved.port === wanted.port &&
+          saved.username === wanted.username
             ? saved.password
             : undefined)
         if (!password) {
@@ -95,11 +105,11 @@ export function mailboxes() {
             ? refusal(400, error.message)
             : error
         }
-        await secrets(familiar).update(MAILBOX, () => JSON.stringify(mailbox))
+        await write(familiar, mailbox)
         return c.body(null, 204)
       })
       .delete('/', async (c) => {
-        await secrets(c.get('familiar')).update(MAILBOX, () => undefined)
+        await write(c.get('familiar'), undefined)
         return c.body(null, 204)
       }),
   }
