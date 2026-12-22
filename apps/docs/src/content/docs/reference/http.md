@@ -66,6 +66,7 @@ Operations `rooms.*`, asked with `{ room }` except `list` and `create`.
 | `POST /rooms/:room/images`      | `rooms.post`    | the image's bytes                                 | 201 `ImageRef`         |
 | `POST /rooms/:room/files?name=` | `rooms.post`    | the file's bytes                                  | 201 `FileRef`          |
 | `GET /rooms/:room/images/:id`   | `rooms.history` |                                                   | 200 the image          |
+| `GET /rooms/:room/files/:id`    | `rooms.history` |                                                   | 200 the file           |
 | `POST /rooms/:room/notes`       | `rooms.note`    | `{ text, requestId }`                             | 202 `{ entry }`        |
 | `POST /rooms/:room/read`        | `rooms.read`    | `{ entry }`                                       | 204                    |
 | `GET /rooms/:room/history`      | `rooms.history` |                                                   | 200 `{ items, next? }` |
@@ -99,7 +100,7 @@ Upload each file as soon as it's attached, then post the message with the IDs, u
 
 - The upload body is the raw bytes, up to 256 MB, streamed to the host's store. `maxBodySize` doesn't apply.
 - Refusals answer `{ error, code }`: 413 `too-large`, 507 `full`, and 501 `unavailable` when the host passed no `files` option. A message naming a file that isn't kept answers 400 `missing`.
-- There's no route to download one.
+- `GET /rooms/:room/files/:id` downloads one a message or reply carries, or answers 404 once the host no longer keeps it. It's always an attachment of type `application/octet-stream`, as its name and bytes may come from a Familiar's computer: don't show one inline from your app's origin. Knowing the ID is enough in any room the person can read.
 
 ## Memory and schedules
 

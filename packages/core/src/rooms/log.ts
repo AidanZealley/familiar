@@ -121,6 +121,11 @@ export type ReplyData = {
   depth?: number
   /** The stored images its tools meant the person to see. */
   images?: ImageRef[]
+  /**
+   * The files its tools attached for the person, which the host's store may
+   * have removed since.
+   */
+  files?: FileRef[]
   /** The Familiars its text names with `@[Name]`, found as it's posted. */
   mentions?: Mention[]
   /**
@@ -388,6 +393,8 @@ export type RoomPreview = {
       /** Its name at the time. */
       name: string
       outcome: Exclude<ReplyData['outcome'], 'quiet'>
+      /** How many files it carries. */
+      files?: number
     }
   | {
       /**
@@ -424,7 +431,7 @@ function previewOf(
       }
     }
     case REPLY_KIND: {
-      const { familiar, name, outcome, at } = entry.data
+      const { familiar, name, outcome, files, at } = entry.data
       return outcome === 'quiet'
         ? undefined
         : {
@@ -435,6 +442,7 @@ function previewOf(
             familiar,
             name,
             outcome,
+            ...(files?.length && { files: files.length }),
           }
     }
     case HANDOFF_KIND: {

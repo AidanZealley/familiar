@@ -22,13 +22,14 @@ import { demoForecast } from './scenarios/chat.ts'
 import { fillContext } from './scenarios/compaction.ts'
 import { checkDemoKey, demoFetch, demoSecret } from './scenarios/connections.ts'
 import { demoMcpFetch, demoMcpStdio } from './scenarios/mcp.ts'
+import { demoModel } from './scenarios/file.ts'
 import { DEMO_TIME_ZONE } from './scenarios/scenario.ts'
 
 const demoPlugin = definePlugin({
   name: 'demo',
   title: 'Demo',
   secrets: [demoSecret],
-  tools: [fillContext, seedMemory, checkDemoKey, demoForecast],
+  tools: [fillContext, seedMemory, checkDemoKey, demoForecast, demoModel],
 })
 
 export type DemoOptions = {

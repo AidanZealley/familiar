@@ -12,6 +12,7 @@ import { browserFileTools } from './browser-files.ts'
 import { callComputer } from './call.ts'
 import { exportTool, type ComputerExports } from './export-tool.ts'
 import { importTool } from './import-tool.ts'
+import { sendTool } from './send-tool.ts'
 import { loginTools } from './login-tools.ts'
 import { computerLogins, LOGINS } from './logins.ts'
 import { annotationsOf, computerTools } from './tools.ts'
@@ -51,8 +52,8 @@ export type ComputerOptions = {
   /** Where `export_file` puts files. Without it there's no such tool. */
   exports?: ComputerExports
   /**
-   * Where the files people send are kept: the workspace's own `files`.
-   * Without it there's no `import_file`.
+   * Where the files sent in chat are kept: the workspace's own `files`.
+   * Without it there's no `import_file` or `send_file`.
    */
   files?: FileStore
 }
@@ -99,7 +100,7 @@ export function computer({ host, exports, files }: ComputerOptions) {
       ),
       ...browserFileTools(host),
       ...(exports ? [exportTool(host, exports)] : []),
-      ...(files ? [importTool(host, files)] : []),
+      ...(files ? [importTool(host, files), sendTool(host)] : []),
       ...loginTools(host, logins),
     ],
     familiarSecrets: [LOGINS],

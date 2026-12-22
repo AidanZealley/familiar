@@ -15,6 +15,7 @@ import type {
 } from '@earendil-works/pi-durable'
 import type { PluginFetch, ToolAnnotations } from './connections/index.ts'
 import type { ConnectionTool } from './tool-runs/tools.ts'
+import { withAttached, type FileRef, type FilesApi } from './files/index.ts'
 import {
   HANDOFF_KIND,
   MESSAGE_KIND,
@@ -116,6 +117,15 @@ export type ToolServices = {
    */
   connectionTools(): Promise<ConnectionTool[]>
   /**
+   * Keeps a file and attaches it to the Familiar's reply, for the person to
+   * download, once this call succeeds. The reply is posted when the run
+   * ends; one that's stopped, fails or stays quiet shows no files. Rejects
+   * with a FileError for a file that's refused, or `unavailable` when the
+   * host keeps none. The call must then return, not park, and its
+   * `details`, if any, must be an object.
+   */
+  attachFile(name: string, bytes: AsyncIterable<Uint8Array>): Promise<FileRef>
+  /**
    * Asks the person for values only this plugin tool gets, such as a
    * password or an API key, in a form in the chat, and waits. The values
    * come back here and are never stored. Throws for core's tools.
@@ -150,12 +160,14 @@ export function withServices<P extends object, D extends JsonValue>(
     tool: FamiliarTool<P, D>,
     api: ToolExecutionApi,
     context: Context,
-  ) => Omit<ToolServices, 'author' | 'familiarId'>,
+  ) => Omit<ToolServices, 'author' | 'familiarId' | 'attachFile'>,
+  files: Pick<FilesApi, 'upload'>,
 ): ToolRegistration<P, D> {
   return {
     ...tool,
-    execute: (args, api, context) =>
-      tool.execute(
+    execute: async (args, api, context) => {
+      const attached: FileRef[] = []
+      const result = await tool.execute(
         args,
         api,
         withContextValue(
@@ -166,10 +178,20 @@ export function withServices<P extends object, D extends JsonValue>(
               api.commit((tx) => toolAuthor(tx, api.taskId), context),
             familiarId: () =>
               api.commit((tx) => familiarFor(tx, api.conversationId), context),
+            attachFile: async (name, bytes) => {
+              const file = await files.upload(name, bytes)
+              attached.push(file)
+              return file
+            },
           },
           context,
         ),
-      ),
+      )
+      // A park has a `kind`, and no details.
+      return attached.length && !result.kind && !result.isError
+        ? { ...result, details: withAttached(result.details, attached) as D }
+        : result
+    },
   }
 }
 

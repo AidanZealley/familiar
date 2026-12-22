@@ -2,6 +2,7 @@ import type { Extension, ToolExecutionApi } from '@earendil-works/pi-durable'
 import type { Context } from '@earendil-works/chord/context'
 import type { QuestionsApi } from '../questions/index.ts'
 import { familiarFor, type FamiliarId } from '../workspace/familiars.ts'
+import { createFiles, type FilesApi } from '../files/index.ts'
 import type { ConnectionTool } from '../tool-runs/tools.ts'
 import { defaultFetch } from '#default-fetch'
 import type { Notify } from '../notify.ts'
@@ -128,6 +129,8 @@ export type PluginsOptions = {
   notify?: Notify
   timeZone: string
   questions?: Pick<QuestionsApi, 'ask'>
+  /** Where tools keep the files they attach; without it, they can't. */
+  files?: Pick<FilesApi, 'upload'>
   /** A Familiar's connection tools as it has them now (see `ToolRunsApi.list`). */
   connectionTools?: (familiar: FamiliarId) => Promise<ConnectionTool[]>
 }
@@ -139,6 +142,7 @@ export type PluginsOptions = {
 export function createPlugins(options: PluginsOptions) {
   checkPlugins(options.plugins)
   const fetch = options.fetch ?? defaultFetch
+  const files = options.files ?? createFiles(undefined)
   const connections = createConnections(options.plugins, options.secrets)
 
   const services =
@@ -147,7 +151,7 @@ export function createPlugins(options: PluginsOptions) {
       tool: Pick<FamiliarTool, 'name'>,
       api: ToolExecutionApi,
       context: Context,
-    ): Omit<ToolServices, 'author' | 'familiarId'> => ({
+    ): Omit<ToolServices, 'author' | 'familiarId' | 'attachFile'> => ({
       timeZone: options.timeZone,
       // Without a schedule's context: tools can't claim one.
       notify: async (notification) => options.notify?.(notification),
@@ -201,7 +205,9 @@ export function createPlugins(options: PluginsOptions) {
     const provided = services(plugin)
     return {
       ...extension,
-      tools: extension.tools?.map((tool) => withServices(tool, provided)),
+      tools: extension.tools?.map((tool) =>
+        withServices(tool, provided, files),
+      ),
     }
   }
 

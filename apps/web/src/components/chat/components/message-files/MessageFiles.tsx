@@ -1,15 +1,19 @@
-import { FileLabel } from '../file-label'
+import { cn } from 'cn'
+import { MessageFile } from './components/message-file'
 import type { MessageFilesProps } from './types'
 
-/** A message's files, above its words, for its Familiars to collect. */
-export const MessageFiles = ({ files }: MessageFilesProps) => (
+/** A message or reply's files, above its words, each to download. */
+export const MessageFiles = ({ files, align = 'start' }: MessageFilesProps) => (
   <ul
     aria-label="Files"
-    className="flex max-w-[min(80%,24rem)] flex-col items-end gap-1"
+    className={cn(
+      'flex max-w-[min(80%,24rem)] flex-col gap-1',
+      align === 'end' ? 'items-end' : 'items-start',
+    )}
   >
-    {files.map(({ id, name, size }) => (
-      <li key={id} className="max-w-full">
-        <FileLabel name={name} size={size} />
+    {files.map((file) => (
+      <li key={file.id} className="max-w-full">
+        <MessageFile file={file} />
       </li>
     ))}
   </ul>
