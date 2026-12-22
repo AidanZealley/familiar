@@ -1,3 +1,4 @@
+import { cn } from 'cn'
 import { lazy, Suspense } from 'react'
 import type { ReplyTextProps } from './types'
 
@@ -13,7 +14,12 @@ export const ReplyText = (props: ReplyTextProps) => (
   <Suspense
     // Until then, the text as written: readable, and close to its final shape.
     fallback={
-      <p className="min-w-0 text-sm leading-relaxed whitespace-pre-wrap">
+      <p
+        className={cn(
+          'min-w-0 text-sm leading-relaxed whitespace-pre-wrap',
+          props.className,
+        )}
+      >
         {props.text}
       </p>
     }

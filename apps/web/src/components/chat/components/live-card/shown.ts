@@ -1,5 +1,5 @@
 import type { ToolCall } from '@familiar-ai/client'
-import { SHOW_CARD, type CardDetails } from '@/cards/catalog'
+import { SHOW_CARD, type CardDetails } from '../../../../cards/catalog'
 
 /** The card `call` showed, if it showed one. */
 export const shownCard = ({ name, status, details }: ToolCall) =>

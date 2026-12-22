@@ -8,6 +8,7 @@ import {
   ArrowClockwiseIcon,
   KeyIcon,
   MicrophoneIcon,
+  MonitorIcon,
   PaletteIcon,
   PlugIcon,
   SparkleIcon,
@@ -26,6 +27,7 @@ import { SettingsDialog } from '@/components/settings-dialog'
 import { Badge } from '@/components/ui/badge'
 import { useWebhookPages, Webhooks } from '@/components/webhooks'
 import { computerLimitQuery } from '@/lib/computers'
+import { displaysQuery } from '@/lib/displays'
 import { useWorkspace } from '@/lib/familiar'
 import { availableQuery, updateFor, updateQuery } from '@/lib/updates'
 import { voiceQuery } from '@/lib/voice'
@@ -33,6 +35,7 @@ import { AppearanceSettings } from './components/appearance-settings'
 import { ComputerLimit } from './components/computer-limit'
 import { ComputersOverview } from './components/computers-overview'
 import { DefaultTools } from './components/default-tools'
+import { Displays } from './components/displays'
 import { ModelDefaults } from './components/model-defaults'
 import { Providers } from './components/providers'
 import { RestartAction } from './components/restart-action'
@@ -57,6 +60,8 @@ export const AppSettings = () => {
   })
   // Only where the daemon has voice.
   const { data: voice } = useQuery(voiceQuery)
+  // Only where the daemon keeps displays.
+  const { data: displays } = useQuery(displaysQuery)
 
   return (
     <SettingsDialog
@@ -173,6 +178,19 @@ export const AppSettings = () => {
                         voice={voice}
                       />
                     ),
+                  },
+                ]
+              : []),
+            ...(displays
+              ? [
+                  {
+                    id: 'displays',
+                    label: 'Displays',
+                    icon: MonitorIcon,
+                    keywords: 'screen tv echo show tablet kitchen room',
+                    description:
+                      'Screens around your home that show a Familiar, such as a TV or an Echo Show.',
+                    content: <Displays />,
                   },
                 ]
               : []),

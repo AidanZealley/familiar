@@ -5,7 +5,8 @@ export type Theme = 'light' | 'dark' | 'system'
 /**
  * The page's theme, applied as soon as this module loads so the first paint
  * and any startup error already have it. Follows the system while it's
- * `system`, and a change made in another tab.
+ * `system`, and a change made in another tab. A page that's always one theme,
+ * such as a display's, says so in its `data-theme`.
  */
 
 const STORAGE_KEY = 'theme'
@@ -14,7 +15,7 @@ const systemDark = window.matchMedia('(prefers-color-scheme: dark)')
 const listeners = new Set<() => void>()
 
 const stored = (): Theme => {
-  const value = localStorage.getItem(STORAGE_KEY)
+  const value = root.dataset.theme ?? localStorage.getItem(STORAGE_KEY)
   return value === 'light' || value === 'dark' ? value : 'system'
 }
 

@@ -2,6 +2,7 @@ import { createCodePlugin } from '@streamdown/code'
 import { createMathPlugin } from '@streamdown/math'
 import { createMermaidPlugin } from '@streamdown/mermaid'
 import 'katex/dist/katex.min.css'
+import { cn } from 'cn'
 import { Streamdown, defaultRemarkPlugins, type Components } from 'streamdown'
 import { useTheme } from '@/lib/theme'
 import { Mention } from '../../../mention'
@@ -29,7 +30,7 @@ const components: Components = {
     typeof children === 'string' ? <Mention>{children}</Mention> : null,
 }
 
-export const Markdown = ({ text, mentions }: MarkdownProps) => {
+export const Markdown = ({ text, mentions, className }: MarkdownProps) => {
   const { dark } = useTheme()
 
   return (
@@ -51,7 +52,10 @@ export const Markdown = ({ text, mentions }: MarkdownProps) => {
         enabled: true,
         renderModal: (props) => <LinkConfirmation {...props} />,
       }}
-      className="min-w-0 text-sm leading-relaxed [&_[data-streamdown=link]]:text-(--link)"
+      className={cn(
+        'min-w-0 text-sm leading-relaxed [&_[data-streamdown=link]]:text-(--link)',
+        className,
+      )}
     >
       {text}
     </Streamdown>

@@ -22,6 +22,14 @@ export default defineConfig({
       (RELEASE_VERSION ?? '').replace(/^v/, ''),
     ),
   },
+  build: {
+    rolldownOptions: {
+      // The app, and a display's page, which loads without it.
+      input: ['index.html', 'display.html'].map((page) =>
+        resolve(import.meta.dirname, page),
+      ),
+    },
+  },
   resolve: {
     alias: {
       '@': resolve(import.meta.dirname, './src'),

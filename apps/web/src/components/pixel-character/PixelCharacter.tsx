@@ -25,21 +25,24 @@ export const PixelCharacter = ({
     isTalking.current = talking
   }, [talking])
 
-  useEffect(
-    () =>
-      watch({
-        element: svg.current!,
-        talking: () => isTalking.current,
-        draw: (look, lid, bob) => {
-          eyes.current?.setAttribute('d', eyesPath(character.eyes, look, lid))
-          figure.current?.setAttribute(
-            'transform',
-            `translate(0 ${bob > 0.3 ? -1 : 0})`,
-          )
-        },
-      }),
-    [character],
-  )
+  useEffect(() => {
+    // Drawn only when it moves a whole pixel, not on every frame.
+    let drawn = ''
+    return watch({
+      element: svg.current!,
+      talking: () => isTalking.current,
+      draw: (look, lid, bob) => {
+        const path = eyesPath(character.eyes, look, lid)
+        const up = bob > 0.3 ? -1 : 0
+        if (drawn === `${path} ${up}`) {
+          return
+        }
+        drawn = `${path} ${up}`
+        eyes.current?.setAttribute('d', path)
+        figure.current?.setAttribute('transform', `translate(0 ${up})`)
+      },
+    })
+  }, [character])
 
   return (
     <svg

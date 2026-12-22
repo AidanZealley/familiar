@@ -56,7 +56,7 @@ async function daemon(
   /** A Stop, which has no body, as a page or client sends it. */
   const post = (headers: Record<string, string>) =>
     app.request(`/api/rooms/${dm.id}/stop`, { method: 'POST', headers })
-  return { abort, post, app }
+  return { abort, post, app, familiar }
 }
 
 const local = '127.0.0.1:4317'
@@ -120,13 +120,22 @@ test.each<Record<string, string>>([
 test("the daemon's own UI refuses to be framed", async () => {
   const webDir = mkdtempSync(join(tmpdir(), 'familiar-web-'))
   writeFileSync(join(webDir, 'index.html'), '<!doctype html><title>UI</title>')
+  writeFileSync(
+    join(webDir, 'display.html'),
+    '<!doctype html><title>Display</title>',
+  )
   const { app } = await daemon({ webDir })
 
   // The page itself, and the client-side routes it answers for.
-  for (const path of ['/', '/schedules']) {
+  for (const [path, title] of [
+    ['/', 'UI'],
+    ['/schedules', 'UI'],
+    ['/display', 'Display'],
+  ]) {
     const page = await app.request(path, { headers: { host: local } })
     expect(page.status).toBe(200)
     expect(page.headers.get('content-type')).toMatch(/^text\/html/)
+    expect(await page.text()).toContain(`<title>${title}</title>`)
     expect(page.headers.get('content-security-policy')).toBe(
       "frame-ancestors 'none'",
     )
@@ -524,4 +533,45 @@ test('spoken turns are open to the owner’s addresses only, with or without a v
   expect((await turn('evil.example')).status).toBe(401)
   // Reached: no such Familiar.
   expect((await turn('100.97.253.21:4320')).status).toBe(404)
+})
+
+test('a screen that opens its stream can be added, then pointed at a Familiar', async () => {
+  const { app, familiar } = await daemon()
+  const id = 'a'.repeat(32)
+  const send = async (path: string, body: unknown) => {
+    const response = await app.request(`/api/displays/${path}`, {
+      method: 'PUT',
+      headers: { host: local, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    return response.status
+  }
+  const list = async () =>
+    (await app.request('/api/displays', { headers: { host: local } })).json()
+
+  const events = (
+    await app.request(`/api/displays/${id}/events`, {
+      headers: { host: local },
+    })
+  ).body!.pipeThrough(new TextDecoderStream())
+  const reader = events.getReader()
+  const next = async () =>
+    JSON.parse((await reader.read()).value!.replace(/^data: /, ''))
+
+  const { code } = await next()
+  expect(await list()).toEqual({ displays: [], waiting: [{ id, code }] })
+
+  expect(await send(id, { name: ' ', location: 'Kitchen' })).toBe(400)
+  expect(await send(id, { name: 'Show', location: 'Kitchen' })).toBe(204)
+  expect(await next()).toMatchObject({ display: { view: { kind: 'home' } } })
+
+  expect(await send(`${id}/view`, { kind: 'familiar', familiar: 99 })).toBe(404)
+  const view = { kind: 'familiar', familiar }
+  expect(await send(`${id}/view`, view)).toBe(204)
+  expect(await next()).toMatchObject({ kind: 'added', display: { view } })
+
+  await reader.cancel()
+  await vi.waitFor(async () =>
+    expect(await list()).toMatchObject({ displays: [{ online: false }] }),
+  )
 })

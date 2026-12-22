@@ -15,6 +15,8 @@ import type { Models } from '@earendil-works/pi-ai'
 import { WebSocketServer } from 'ws'
 import { avatarRoutes } from './avatars.ts'
 import { computerLimitRoutes, type ComputerLimit } from './computer-limit.ts'
+import { openDisplays, type Displays } from './displays/displays.ts'
+import { displayRoutes } from './displays/routes.ts'
 import { providerRoutes } from './providers.ts'
 import { updateRoutes, type Updater } from './updates.ts'
 import { voiceRoutes } from './voice.ts'
@@ -49,6 +51,8 @@ export type ServeOptions = {
   voice?: VoiceSettings
   /** Each Familiar's voice; in memory without it, as in the demo. */
   voices?: FamiliarVoices
+  /** The home's screens; in memory without it, as in the demo. */
+  displays?: Displays
   /** Runs before every route, such as the demo's rough network. */
   middleware?: MiddlewareHandler
 }
@@ -136,6 +140,7 @@ export function daemonApp(
     | 'updater'
     | 'voice'
     | 'voices'
+    | 'displays'
     | 'middleware'
   >,
 ) {
@@ -178,6 +183,12 @@ export function daemonApp(
       }),
     )
   }
+  app.use('/api/displays', ownersOnly)
+  app.use('/api/displays/*', ownersOnly)
+  app.route(
+    '/api/displays',
+    displayRoutes(options.displays ?? openDisplays(), workspace),
+  )
   // Spoken turns need no speech service here: the device's does the speaking.
   app.use('/api/voice/turns', ownersOnly)
   app.route(
@@ -225,6 +236,11 @@ export function daemonApp(
   if (options.webDir && existsSync(options.webDir)) {
     app.use(unframed)
     app.use(serveStatic({ root: options.webDir }))
+    // A screen's own page, apart from the app.
+    app.get(
+      '/display',
+      serveStatic({ root: options.webDir, path: 'display.html' }),
+    )
     app.get('*', serveStatic({ root: options.webDir, path: 'index.html' }))
   }
   return app
