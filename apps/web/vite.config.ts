@@ -4,6 +4,11 @@ import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
+// PORT moves the web app, and the demo daemon to the port after it, so demos
+// from several worktrees can run at once.
+const { PORT, FAMILIAR_DEMO_PORT, FAMILIAR_API } = process.env
+const demoPort = FAMILIAR_DEMO_PORT ?? (PORT ? Number(PORT) + 1 : 4318)
+
 export default defineConfig({
   plugins: [
     tanstackRouter({ target: 'react', autoCodeSplitting: true }),
@@ -19,7 +24,7 @@ export default defineConfig({
     // Reachable over the LAN and tailnet for reviewing on other devices.
     host: true,
     allowedHosts: ['.ts.net'],
-    port: 5174,
+    port: PORT ? Number(PORT) : 5174,
     strictPort: true,
     // The daemon owns the API; same origin in dev as in production. Plain
     // `vite` reaches the demo daemon, never the installed assistant, which
@@ -29,7 +34,7 @@ export default defineConfig({
     // over HTTP.
     proxy: {
       '/api': {
-        target: process.env.FAMILIAR_API ?? 'http://127.0.0.1:4318',
+        target: FAMILIAR_API ?? `http://127.0.0.1:${demoPort}`,
         changeOrigin: false,
         // Plugins' WebSocket routes, such as a computer's screen.
         ws: true,

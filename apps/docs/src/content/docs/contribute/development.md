@@ -21,6 +21,8 @@ pnpm dev
 
 This starts a daemon on port 4318 with a scripted model and in-memory storage, and the web app on port 5174. It needs no sign-in and touches no installed assistant's data. Vite accepts LAN and tailnet connections, so you can open it from another device.
 
+To run demos from several worktrees at once, give each its own `PORT`, such as `PORT=5200 pnpm dev`. The web app uses that port and the daemon the one after it.
+
 The demo opens on Rowan's household: four Familiars with their own tools, memory and schedules, their DMs and named rooms. The story is data in `apps/daemon/src/demo/household/story.ts`. Anything it doesn't script falls back to a scenario: type `tool`, `memory`, `remind`, `key`, `mcp`, `ask`, `slow`, `compact`, `computer`, `login` or `error` in Juniper's DM. Add scenarios under `apps/daemon/src/demo/scenarios/` and register them in `apps/daemon/src/demo/model.ts`.
 
 To see sending's slow and failing states, put `#slow`, `#fail` or `#trouble` in a message. See `apps/daemon/src/demo/trouble.ts`.
