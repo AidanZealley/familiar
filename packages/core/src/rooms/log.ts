@@ -19,6 +19,7 @@ import {
   textOf,
   type Addressed,
   type Author,
+  type ForwardedBy,
 } from '../conversation/message.ts'
 import type { FileRef } from '../files/types.ts'
 import type { ImageRef } from '../images/types.ts'
@@ -66,6 +67,8 @@ export type RoomMessageData = {
   text: string
   /** The host's context for it, which Familiars see with it (see `MessageData`). */
   note?: string
+  /** The Familiar that passed it on here from its own DM, if one did. */
+  forwardedBy?: ForwardedBy
   /**
    * The stored images it carries. Messages posted before images were stored
    * apart have them inline, with no `id`.

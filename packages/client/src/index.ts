@@ -44,6 +44,8 @@ export type {
   McpMode,
   McpServer,
   MemoryState,
+  ForwardedBy,
+  ForwardedDetails,
   FileErrorCode,
   FileRef,
   ImageErrorCode,

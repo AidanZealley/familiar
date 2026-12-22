@@ -15,6 +15,7 @@ import type { FamiliarsState } from '../workspace/index.ts'
 // with Pi's own types.
 export type {
   Author,
+  ForwardedBy,
   HANDOFF_KIND,
   MESSAGE_KIND,
   NOTE_KIND,
@@ -35,6 +36,8 @@ export type {
 export type { HistoryQuery, HistoryPage } from '../rooms/index.ts'
 export type { ToolRead, ToolRun } from '../tool-runs/index.ts'
 export type {
+  FORWARD_MESSAGE,
+  ForwardedDetails,
   HandoffData,
   Mention,
   NOTICE_KIND,

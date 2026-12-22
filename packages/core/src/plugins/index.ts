@@ -63,6 +63,7 @@ export const CORE_TOOLS: ReadonlySet<string> = new Set([
   'stay_quiet',
   'create_room',
   'add_to_room',
+  'forward_message',
   'hand_off',
 ])
 

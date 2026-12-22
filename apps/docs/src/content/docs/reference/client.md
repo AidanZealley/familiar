@@ -137,6 +137,8 @@ type TranscriptItem =
       files?: FileRef[]
       at: number
       mentions?: Mention[]
+      // the Familiar that passed it on from its own DM
+      forwardedBy?: { familiar: number; name: string; context?: string }
     }
   | {
       type: 'reply'

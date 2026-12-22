@@ -89,6 +89,8 @@ export {
   WATCHING_KIND,
   REPLY_KIND,
   RoomError,
+  FORWARD_MESSAGE,
+  type ForwardedDetails,
   type HandoffData,
   type Mention,
   type NoteData,

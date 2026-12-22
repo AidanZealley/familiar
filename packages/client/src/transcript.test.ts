@@ -432,6 +432,18 @@ test("a script's tool calls show while it runs and from its result once done", (
   ])
 })
 
+test('a message a Familiar passed on says which, with what it added', () => {
+  const forwardedBy = { familiar: 3, name: 'Ada', context: 'For tonight.' }
+  const { items } = toRoomTranscript(
+    viewOf(
+      entry(1, MESSAGE_KIND, { author: aidan, text: 'Hi', forwardedBy, at: 1 }),
+      said(2, 'Hello'),
+    ),
+  )
+  expect(items[0]).toMatchObject({ type: 'message', text: 'Hi', forwardedBy })
+  expect(items[1]).not.toHaveProperty('forwardedBy')
+})
+
 test('a notice shows its repeat count and keeps a successful action over later failures', () => {
   const ran = (id: number, action: number, outcome: string) =>
     entry(id, TOOL_RUN_KIND, { outcome, from: { notice: 1, action } })

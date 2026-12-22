@@ -149,8 +149,8 @@ export type {
 
 export type WorkspaceOptions = {
   /**
-   * Host policy for room tool calls. Supplying it enables the approval-gated
-   * tools and shares familiar personas with one another in this workspace.
+   * Host policy for room tool calls. Supplying it enables the tools
+   * that involve other Familiars and shares familiar personas with one another in this workspace.
    * Hosts can pass the same policy they use for HTTP.
    */
   allowRoomTools?: Allow

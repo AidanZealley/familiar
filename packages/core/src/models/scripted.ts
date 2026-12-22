@@ -10,17 +10,13 @@ import {
   fauxToolCall,
   type RegisterFauxProviderOptions,
 } from '@earendil-works/pi-ai/providers/faux'
-import {
-  readMessage,
-  textOf,
-  type MessageData,
-} from '../conversation/message.ts'
+import { readMessage, textOf } from '../conversation/message.ts'
 import { withoutRecall } from '../memory/recall.ts'
 import { introducedAs } from '../persona.ts'
 import { readRelay } from '../rooms/log.ts'
 import { SCHEDULED_PREFIX } from '../schedules/task.ts'
 
-type Said = Pick<MessageData, 'author' | 'text' | 'note'>
+type Said = NonNullable<ReturnType<typeof readMessage>>
 
 /** A person's message, after the people's earlier messages in this request. */
 export type ScriptedMessage = { type: 'message'; earlier: Said[] } & Said

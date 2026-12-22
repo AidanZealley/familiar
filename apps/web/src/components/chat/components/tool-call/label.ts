@@ -39,6 +39,13 @@ export const toolLabel = (name: string, status: Status) => {
       error: "Couldn't look for tools",
     }[status]
   }
+  if (name === 'forward_message') {
+    return {
+      running: 'Passing your message on…',
+      done: 'Passed your message on',
+      error: "Couldn't pass your message on",
+    }[status]
+  }
   const shown = toolName(name)
   return {
     running: `Running ${shown}…`,
