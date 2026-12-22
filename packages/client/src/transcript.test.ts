@@ -93,8 +93,9 @@ test('maps stored room mention spans to the assistant message that contains them
   })
 })
 
-test("a reply's images are on its last item", () => {
+test("a reply's images and files are on its last item", () => {
   const image = { id: 'a', mimeType: 'image/png', width: 1, height: 1 }
+  const file = { id: 'f', name: 'clock.stl', size: 1 }
   const reply = replied(3, 2, [
     assistant([clock]),
     toolResult('c1', '12:00'),
@@ -103,11 +104,16 @@ test("a reply's images are on its last item", () => {
   const { items } = toRoomTranscript(
     viewOf({
       ...reply,
-      data: { ...(reply.data as object), images: [image] },
+      data: { ...(reply.data as object), images: [image], files: [file] },
     } as unknown as EntryRecord),
   )
   expect(items[0]).not.toHaveProperty('images')
-  expect(items[1]).toMatchObject({ text: 'Noon.', images: [image] })
+  expect(items[0]).not.toHaveProperty('files')
+  expect(items[1]).toMatchObject({
+    text: 'Noon.',
+    images: [image],
+    files: [file],
+  })
 })
 
 test("people's messages and copied replies render in order, with each reply's tool calls settled", () => {

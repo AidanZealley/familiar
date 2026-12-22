@@ -125,6 +125,8 @@ export type TranscriptItem =
       toolCalls: ToolCall[]
       /** The images its tools showed the person: on a reply's last item. */
       images?: ImageRef[]
+      /** The files it gave the person, also on its last item. */
+      files?: FileRef[]
       /** When it was written, in ms since the epoch. */
       at?: number
       /** Someone stopped it before it finished. */
@@ -462,6 +464,9 @@ function toReplies(id: string, reply: ReplyData): TranscriptItem[] {
   const shown = items.at(-1)
   if (shown && reply.images?.length) {
     shown.images = reply.images
+  }
+  if (shown && reply.files?.length) {
+    shown.files = reply.files
   }
   const error =
     reply.outcome === 'failed' ? failureText(reply.failure) : undefined

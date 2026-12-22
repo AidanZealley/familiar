@@ -161,7 +161,10 @@ export const previewOf = (
                 : ''),
     }
   }
-  return { text: summaryOf(last, familiars, dm) }
+  return {
+    ...(last.kind === 'reply' && last.files && { files: last.files }),
+    text: summaryOf(last, familiars, dm),
+  }
 }
 
 /** Any other entry's preview, as one line of words. */
@@ -175,7 +178,12 @@ const summaryOf = (
       if (dm) {
         return last.outcome === 'failed'
           ? "Couldn't answer"
-          : last.text || (last.outcome === 'stopped' ? 'Stopped' : 'Answered')
+          : last.text ||
+              (last.outcome === 'stopped'
+                ? 'Stopped'
+                : last.files
+                  ? 'Sent a file'
+                  : 'Answered')
       }
       const name = nameOf(familiars, last.familiar, last.name)
       if (last.outcome === 'failed') {
@@ -183,7 +191,7 @@ const summaryOf = (
       }
       return last.text
         ? `${name}: ${last.text}`
-        : `${name} ${last.outcome === 'stopped' ? 'was stopped' : 'answered'}`
+        : `${name} ${last.outcome === 'stopped' ? 'was stopped' : last.files ? 'sent a file' : 'answered'}`
     }
     case 'notice':
       return dm

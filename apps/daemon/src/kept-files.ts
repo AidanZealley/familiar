@@ -109,7 +109,7 @@ export const exportsIn = (kept: KeptFiles): ComputerExports => ({
   save: async (name, bytes) => (await kept.save(name, bytes)).path,
 })
 
-/** `kept` as where the files people send are kept. */
+/** `kept` as where the files sent in chat are kept. */
 export const fileStoreIn = (kept: KeptFiles): FileStore => ({
   save: async (name, bytes) => {
     const { path: _, ...ref } = await kept.save(name, bytes)

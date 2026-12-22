@@ -43,7 +43,7 @@ export async function serve() {
     maxComputers: computerLimit.get,
   })
   const exported = keptFiles(dataPath('exports'), { days: 1 })
-  const sent = keptFiles(dataPath('files'), { days: 7 })
+  const sent = keptFiles(dataPath('files'), { days: 30 })
   await Promise.all([exported.clean(), sent.clean()])
   const files = fileStoreIn(sent)
   const { modelChoices, chatModel } = await offeredModels(

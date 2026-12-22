@@ -147,7 +147,7 @@ const deliveryHandlers = new Map<string, PrepareInput>([
       const name = names(reply.familiar)
       const text = replyText(reply)
       return {
-        input: formatRelay(name, text),
+        input: formatRelay(name, withFiles(text, reply.files)),
         query: text,
         entry: {
           kind: RELAY_KIND,

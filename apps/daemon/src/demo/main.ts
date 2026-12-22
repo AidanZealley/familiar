@@ -29,7 +29,7 @@ const computers = dockerHost({
   maxComputers: computerLimit.get,
 })
 const data = mkdtempSync(join(tmpdir(), 'familiar-demo-'))
-const files = fileStoreIn(keptFiles(join(data, 'files'), { days: 7 }))
+const files = fileStoreIn(keptFiles(join(data, 'files'), { days: 30 }))
 const workspace = await openDemo({
   notify: async (notification) => {
     console.log('Notification:', JSON.stringify(notification))
