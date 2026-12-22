@@ -59,9 +59,9 @@ export type ResourceRef = { connection: string; uri: string }
 export type McpResources = {
   /**
    * Hears `resource`'s reads, and why it's unknown when it is, until the
-   * returned function is called: the server is subscribed to while it
-   * listens, through each connection to it. One listener per resource:
-   * a second throws until the first unsubscribes.
+   * returned function is called: the server is subscribed to while anyone
+   * listens, through each connection to it. Listeners share one
+   * subscription, and a later one first hears the latest read.
    */
   subscribe(
     resource: ResourceRef,
@@ -88,6 +88,8 @@ export async function createMcp(
     stdio?: McpStdioFactory
     questions?: Pick<QuestionsApi, 'ask'>
     monitorCount(name: string): number
+    /** A tool that may change things on this server was called. */
+    changing?(server: string): void
     /** Remove dependent monitors in the same commit as losing their source. */
     commitRemoval<T>(
       source: { connection: string } | { updates: string; confirmed: number },
@@ -97,10 +99,17 @@ export async function createMcp(
 ) {
   const entries = new Map<string, ReturnType<typeof openConnection>>()
   /**
-   * What's wanted of each server's resources: the listener by server and
-   * URI. Written only by `resources.subscribe` and what it returns.
+   * What's wanted of each server's resources: who listens, by server and
+   * URI, and the latest read. Listeners are written only by
+   * `resources.subscribe` and what it returns.
    */
-  const wanted = new Map<string, Map<string, (read: ResourceRead) => void>>()
+  const wanted = new Map<
+    string,
+    Map<
+      string,
+      { listeners: Set<(read: ResourceRead) => void>; latest?: ResourceRead }
+    >
+  >()
   const lifetime = new AbortController()
   // Only owner edits serialize. Servers connect independently in the background.
   let edits = Promise.resolve()
@@ -127,8 +136,17 @@ export async function createMcp(
       ...options,
       resources: {
         wanted: () => new Set(wanted.get(server.name)?.keys()),
-        deliver: (uri, read) => wanted.get(server.name)?.get(uri)?.(read),
+        deliver: (uri, read) => {
+          const resource = wanted.get(server.name)?.get(uri)
+          if (resource) {
+            resource.latest = read
+            for (const hear of [...resource.listeners]) {
+              hear(read)
+            }
+          }
+        },
       },
+      changing: () => options.changing?.(server.name),
       expired: () => {
         void edit(async () => {
           if (entries.get(server.name) === entry) {
@@ -309,17 +327,29 @@ export async function createMcp(
   saved.forEach(({ server, choices }) => start(server, choices))
   const resources: McpResources = {
     subscribe: ({ connection, uri }, listener) => {
-      const uris = wanted.get(connection) ?? new Map()
-      if (uris.has(uri)) {
-        throw new Error(`${uri} on ${connection} already has a listener.`)
-      }
+      const uris: NonNullable<ReturnType<typeof wanted.get>> =
+        wanted.get(connection) ?? new Map()
       wanted.set(connection, uris)
+      const resource = uris.get(uri) ?? { listeners: new Set() }
+      const first = resource.listeners.size === 0
+      uris.set(uri, resource)
       // Each registration owns its unsubscribe, even if a callback is reused.
-      const deliver = (read: ResourceRead) => listener(read)
-      uris.set(uri, deliver)
-      entries.get(connection)?.resubscribe()
+      let listening = true
+      const hear = (read: ResourceRead) => {
+        if (listening) {
+          listener(read)
+        }
+      }
+      resource.listeners.add(hear)
+      if (first) {
+        entries.get(connection)?.resubscribe()
+      } else if (resource.latest) {
+        // After this returns, as a first listener's reads come.
+        queueMicrotask(() => hear(resource.latest!))
+      }
       return () => {
-        if (uris.get(uri) !== deliver) {
+        listening = false
+        if (!resource.listeners.delete(hear) || resource.listeners.size) {
           return
         }
         uris.delete(uri)

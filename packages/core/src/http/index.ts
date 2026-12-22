@@ -85,7 +85,12 @@ const routes = (workspace: Workspace, push: PushHost | undefined) =>
     .route('/defaults', defaultRoutes(workspace))
     .route(
       '/rooms',
-      roomRoutes(workspace.rooms, workspace.images, workspace.tools),
+      roomRoutes(
+        workspace.rooms,
+        workspace.images,
+        workspace.tools,
+        workspace.live,
+      ),
     )
     .route('/me', meRoutes(workspace))
     .route('/usage', usageRoutes(workspace.usage))

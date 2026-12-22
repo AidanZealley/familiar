@@ -144,5 +144,18 @@ export function createWebhookApi(harness: Harness, evaluator: Evaluator) {
     )
   }
 
-  return { api, readableWebhooks }
+  /**
+   * The webhook `id`'s latest value about `subject`, or of messages with
+   * none; `unavailable` if it isn't switched on for `familiar`.
+   */
+  const latestOf = async (
+    familiar: FamiliarId,
+    id: string,
+    subject: string | undefined,
+  ) =>
+    usesWebhook(await allWebhooks(), id, familiar)
+      ? (await storedValues(id)).find((value) => value.subject === subject)
+      : ('unavailable' as const)
+
+  return { api, readableWebhooks, latestOf }
 }

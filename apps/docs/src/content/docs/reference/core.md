@@ -165,6 +165,7 @@ Each `RoomApi` has:
 | `monitors.webhooks.list()`, `add({ name })`, `remove(id)`, `values(id)`                 | Webhooks, and the latest value about each subject. Throw `WebhookError` |
 | `monitors.webhooks.use(id, familiar, on)`                                               | Switch one on or off for a Familiar; new ones are off for all           |
 | `monitors.receive(token, { kind, subject?, value })`                                    | A message to a webhook: `'stored'`, `'unknown'` or `'full'`             |
+| `live.watch({ room, familiar, source }, listener)`                                      | A value that stays current. See [Live values](#live-values)             |
 | `account`                                                                               | The account's API, if `account` was passed                              |
 
 **Lifecycle**
@@ -176,6 +177,22 @@ Each `RoomApi` has:
 | `closed`             | Settles on dismissal or a storage failure. A failed instance must be reopened |
 | `dismiss()`          | Close the workspace, its account, MCP connections and plugins                 |
 | `plugins`            | The plugins it was opened with, whose routes `createHttpApi` mounts           |
+
+## Live values
+
+`live.watch` tells `listener` a source's value, then each change, until you call the function it returns. The `familiar` must be in the `room`, and a source is one of:
+
+| Source                     | Read                                                                                                            |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `{ connection, resource }` | An MCP resource by URI, each time its server says it changed. The connection must push updates                  |
+| `{ webhook, subject? }`    | A webhook's latest value about `subject`, or from messages with none                                            |
+| `{ tool, args, every? }`   | A read-only MCP tool that doesn't ask first, every `every` ms (default 10 seconds, at least 2, at most an hour) |
+
+- An update is `{ value, at }`, the whole value and when it took it, or `{ problem }` while it's unknown. A value follows a problem once there is one again.
+- JSON text arrives parsed; any other text is a string.
+- Everyone watching a source shares one subscription or poll, monitors' included, and it stops when the last one leaves.
+- A polled tool is also read at once after any call to a tool on its server that isn't read-only, so a change made through Familiar shows straight away.
+- Switching a connection or webhook off for the Familiar turns its values into a problem at once.
 
 ## Images
 

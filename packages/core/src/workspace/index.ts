@@ -11,6 +11,7 @@ import {
   type Tx,
   type Wake,
   type WatchHandle,
+  type SetTimer,
 } from '@earendil-works/pi-durable'
 import {
   createCodemodeExtension,
@@ -76,7 +77,7 @@ import {
 } from '../images/index.ts'
 import { createRooms, type RoomsApi } from '../rooms/index.ts'
 import { Shown } from '../rooms/log.ts'
-import { Rooms } from '../rooms/rooms.ts'
+import { membersOf, Rooms } from '../rooms/rooms.ts'
 import {
   checkMaxSchedules,
   createSchedules,
@@ -123,6 +124,7 @@ import {
   type DecisionOption,
 } from './decisions.ts'
 import { createToolRuns, type ToolRunsApi } from '../tool-runs/index.ts'
+import { createLive, type LiveApi } from '../live/index.ts'
 import {
   createMonitors,
   createProactive,
@@ -472,6 +474,8 @@ export type Workspace = {
   mcp: McpApi
   /** A Familiar's connection tools, run by a person with no model. */
   tools: ToolRunsApi
+  /** Values that stay current while someone watches them, such as a card's. */
+  live: LiveApi
   /** The webhooks Familiars can watch, and the way in for their messages. */
   monitors: WorkspaceMonitorsApi
   /** Questions for the person while Familiars work, which the chat shows. */
@@ -596,6 +600,12 @@ export async function openWorkspace(
       now,
       context,
     })
+    const setTimer: SetTimer =
+      options.setTimer ??
+      ((fire, delay) => {
+        const timer = setTimeout(fire, delay)
+        return () => clearTimeout(timer)
+      })
     const monitors = createMonitors(harness, {
       tools: toolRuns,
       proactive,
@@ -640,7 +650,10 @@ export async function openWorkspace(
         },
       },
       now,
-      ...(options.setTimer && { setTimer: options.setTimer }),
+      setTimer,
+      // Every change to who may read what goes through monitors.
+      onStored: (webhook) =>
+        webhook === undefined ? live.changed() : live.received(webhook),
       report: (error) =>
         options.onReport?.({
           kind: 'extension_error',
@@ -648,6 +661,20 @@ export async function openWorkspace(
           error,
         }),
     })
+    const live = createLive({
+      subscribe: (resource, listener) =>
+        mcp.resources.subscribe(resource, listener),
+      tools: toolRuns,
+      inRoom: async (room, familiar) => {
+        const record = (await harness.snapshot(Rooms, context))?.rooms[room]
+        return !!record && membersOf(record).includes(familiar)
+      },
+      connections: async (familiar) => (await capabilities(familiar)).mcp,
+      webhook: monitors.latestOf,
+      now,
+      setTimer,
+    })
+    void harness.closed.then(live.close)
 
     const plugins = createPlugins({
       plugins: options.plugins ?? [],
@@ -697,6 +724,7 @@ export async function openWorkspace(
       secrets: options.secrets,
       questions,
       monitorCount: (connection) => monitors.countReaders({ connection }),
+      changing: (server) => live.called(server),
       // Losing a connection removes the monitors that read through it.
       commitRemoval: (source, remove) =>
         monitors.change(async (tx) => {
@@ -974,6 +1002,7 @@ export async function openWorkspace(
       account: account?.api,
       mcp: mcp.api,
       tools: toolRuns,
+      live: live.api,
       monitors: monitors.api,
       connections: allConnections(
         plugins.api,

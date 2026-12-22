@@ -2,6 +2,7 @@ import type { RoomActivity } from '@familiar-ai/core/http'
 import { createStore } from 'zustand/vanilla'
 import { createApi, roomCommands } from './commands.ts'
 import type { Connection } from './events.ts'
+import { createLive, type Live } from './live.ts'
 import { createLog, type LogState } from './log.ts'
 import type { TranscriptGap } from './transcript.ts'
 import { fetchOf, openMirror, type Store, type StoreOptions } from './mirror.ts'
@@ -21,6 +22,13 @@ export type RoomStore = Store<RoomState> &
      * gap; rejects if that fails, so its caller shows the failure.
      */
     loadGap(gap: TranscriptGap): Promise<void>
+    /**
+     * Hears a source's value as one of the room's Familiars reads it, then
+     * each change, until the returned function is called. It says when the
+     * value is unknown, such as with no connection, and recovers by itself.
+     * Everything watched shares one stream, open only while something is.
+     */
+    watch: Live['watch']
   }
 
 /**
@@ -69,9 +77,16 @@ export function createRoomStore(
   mirror.on('view', (view) => set(log.receive(view)))
   mirror.on('ops', (ops) => set(log.apply(ops)))
 
+  const live = createLive(`${baseUrl}/rooms/${room}/live/events`, fetch)
+
   return {
     ...mirror.readable,
+    disconnect: () => {
+      mirror.readable.disconnect()
+      live.disconnect()
+    },
     ...commands,
+    watch: live.watch,
     loadOlder: log.loadOlder,
     loadGap: log.loadGap,
   }

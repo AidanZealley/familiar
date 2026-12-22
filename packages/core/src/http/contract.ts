@@ -1,6 +1,7 @@
 import type { Op } from '@earendil-works/chord/delta'
 import type { AgentState, ConversationView } from '@earendil-works/pi-durable'
 import type { AccountState } from '../account/index.ts'
+import type { LiveUpdate } from '../live/index.ts'
 import type { MemoryState } from '../memory/index.ts'
 import type { Author } from '../conversation/message.ts'
 import type { RoomActivity, RoomsState } from '../rooms/index.ts'
@@ -34,6 +35,7 @@ export type {
   ImageRef,
 } from '../images/types.ts'
 export type { HistoryQuery, HistoryPage } from '../rooms/index.ts'
+export type { LiveSource, LiveUpdate } from '../live/index.ts'
 export type { ToolRead, ToolRun } from '../tool-runs/index.ts'
 export type {
   FORWARD_MESSAGE,
@@ -202,3 +204,5 @@ export type StreamEvent =
    * manages credentials itself and offers no sign-in.
    */
   | { event: 'account'; data: AccountState | null }
+  /** The room's live stream: a value of what it watches, by its place in the request. */
+  | { event: 'live'; data: { source: number; update: LiveUpdate } }
