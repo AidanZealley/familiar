@@ -18,14 +18,14 @@ export type FileRef = {
 }
 
 /**
- * Where a host keeps the files people send, such as a folder. A file never
+ * Where a host keeps the files people and Familiars send, such as a folder. A file never
  * changes once saved, and the store decides when to remove it: messages
  * outlive it and keep its name and size.
  */
 export type FileStore = {
   /**
    * Keeps a file and answers its ref once it's complete, under a new ID.
-   * `name` and `bytes` come from whoever uploads: the store chooses the
+   * `name` and `bytes` come from whoever sends it: the store chooses the
    * place and the name to keep. If `bytes` fails, so does this, keeping
    * nothing. Rejects with a FileError `full` when it can take no more.
    */

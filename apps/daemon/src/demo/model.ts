@@ -17,6 +17,7 @@ import { ask } from './scenarios/ask.ts'
 import { compact } from './scenarios/compaction.ts'
 import { computer } from './scenarios/computer.ts'
 import { key } from './scenarios/connections.ts'
+import { file } from './scenarios/file.ts'
 import { login } from './scenarios/login.ts'
 import { mcp, script } from './scenarios/mcp.ts'
 import { memory } from './scenarios/memory.ts'
@@ -34,6 +35,7 @@ const scenarios = {
   slow,
   compact,
   computer,
+  file,
   login,
   error,
 }

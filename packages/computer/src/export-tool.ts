@@ -20,7 +20,7 @@ export const exportTool = (host: ComputerHost, exports: ComputerExports) =>
   defineTool({
     name: EXPORT_TOOL,
     description:
-      "Copies a finished file from the computer to the host, for tools that run there, and returns its path on the host. The copy is kept for a day. A relative path starts in the computer's home directory.",
+      "Copies a finished file from the computer to the host, for tools that run there, and returns its path on the host. The person can't open that path: to give them a file, use send_file. The copy is kept for a day. A relative path starts in the computer's home directory.",
     parameters: z.toJSONSchema(z.object({ path: z.string() })) as object,
     // Running it again only makes another copy.
     replay: 'safe',

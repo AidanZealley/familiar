@@ -488,3 +488,62 @@ test("a file goes from the computer to its browser and back whole, unless it's t
     expect(Buffer.concat(written[tool]!).equals(bytes)).toBe(true)
   }
 })
+
+test("send_file attaches a file from the computer to the reply, and a failure is the Familiar's to read", async () => {
+  const { host } = fakeHost(async () => '')
+  const file = 'solid part'
+  host.call = async (_id, tool, args) => {
+    expect(tool).toBe('export_file')
+    if (args.path === 'missing') {
+      return { content: [{ type: 'text', text: 'No file.' }], isError: true }
+    }
+    const offset = args.offset as number
+    const blob = btoa(file.slice(offset, offset + 4))
+    return {
+      content: [{ type: 'resource', resource: { uri: 'file:///part', blob } }],
+    }
+  }
+  let kept = ''
+  const { faux, workspace, dm } = await open(
+    host,
+    undefined,
+    undefined,
+    undefined,
+    {
+      save: async (name, bytes) => {
+        for await (const part of bytes) {
+          kept += new TextDecoder().decode(part)
+        }
+        return { id: 'f1', name, size: kept.length }
+      },
+      open: async () => undefined,
+    },
+  )
+  onTestFinished(() => workspace.dismiss())
+  const ada = await workspace.familiars.create({ name: 'Ada' })
+  const results: string[] = []
+  faux.setResponses([
+    call('send_file', { path: 'missing' }),
+    (context: Context) => {
+      results.push(lastResult(context))
+      return call('send_file', { path: 'out/part.stl' })
+    },
+    (context: Context) => {
+      results.push(lastResult(context))
+      return fauxAssistantMessage('Here it is.')
+    },
+  ])
+  const room = await dm(ada.id)
+  const reply = await replyTo(
+    room,
+    await room.post({ author: owner, text: 'Send it', requestId: 'send' }),
+  )
+  expect(kept).toBe(file)
+  expect(results).toEqual([
+    'Not sent: No file.',
+    'Attached part.stl to your reply.',
+  ])
+  expect(reply.files).toEqual([
+    { id: 'f1', name: 'part.stl', size: file.length },
+  ])
+})
