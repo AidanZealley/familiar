@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,11 +22,13 @@ const computerLimit = {
     maxComputers = value
   },
 }
-// Real computers where Docker is installed, under their own host ID so the
-// installation's are left alone. No Familiar has one when the demo starts,
-// so starting it removes any an earlier run left.
+// Real computers where Docker is installed, under this checkout's own host ID
+// so the installation's and other checkouts' demos' are left alone. No
+// Familiar has one when the demo starts, so starting it removes any an
+// earlier run left.
+const checkout = createHash('sha256').update(import.meta.dirname).digest('hex')
 const computers = dockerHost({
-  hostId: 'demo',
+  hostId: `demo-${checkout.slice(0, 8)}`,
   maxComputers: computerLimit.get,
 })
 const data = mkdtempSync(join(tmpdir(), 'familiar-demo-'))
@@ -44,9 +47,11 @@ const workspace = await openDemo({
   ],
   files,
 })
+// `apps/web/vite.config.ts` looks for the daemon on the same port.
+const { PORT, FAMILIAR_DEMO_PORT } = process.env
 serveWorkspace(workspace, {
   host: '127.0.0.1',
-  port: Number(process.env.FAMILIAR_DEMO_PORT ?? 4318),
+  port: Number(FAMILIAR_DEMO_PORT ?? (PORT ? Number(PORT) + 1 : 4318)),
   owner: 'demo',
   label: 'Familiar demo',
   // Only read, so the demo shows the owner's portraits without touching their data.
