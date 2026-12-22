@@ -284,10 +284,10 @@ export function createRooms(
     ).turns
 
   // A room's turns are background tasks, which only a background abort reaches.
-  const stop = async (id: RoomId) =>
-    (await harness.conversation(id, context))!.abort(context, {
-      background: true,
-    })
+  const stop = async (id: RoomId) => {
+    const room = (await harness.conversation(id, context))!
+    await room.abort(context, { background: true })
+  }
 
   const open = (id: RoomId): RoomApi => ({
     id,
