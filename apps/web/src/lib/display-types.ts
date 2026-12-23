@@ -12,6 +12,11 @@ export type DisplayView =
       familiar: number
       /** The part of its computer to show when its reply shows nothing. */
       computer: ComputerPart | null
+      /**
+       * When it goes Home, in epoch milliseconds, as speaking to the Familiar
+       * put it here. Only the daemon sets it; without it, it stays.
+       */
+      until?: number
     }
 
 export type Display = {

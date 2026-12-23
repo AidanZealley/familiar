@@ -1,9 +1,9 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DisplayState } from '@familiar-ai/web/display'
-import { expect, test } from 'vitest'
-import { NameTaken, openDisplays } from './displays.ts'
+import { expect, onTestFinished, test, vi } from 'vitest'
+import { NameTaken, openDisplays, QUIET_MS } from './displays.ts'
 
 const kitchen = { name: 'Kitchen Show', location: 'Kitchen' }
 
@@ -82,4 +82,56 @@ test('two displays never share a name, and only an added one can be pointed', ()
   ).toThrow(NameTaken)
   displays.save('a', kitchen)
   expect(displays.show('b', { kind: 'home' })).toBe(false)
+})
+
+test('speaking to a Familiar shows it until it has been quiet a while', () => {
+  vi.useFakeTimers()
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const path = join(mkdtempSync(join(tmpdir(), 'displays-')), 'displays.json')
+  const displays = openDisplays(path)
+  displays.save('a', kitchen)
+  displays.save('b', { name: 'TV', location: 'Lounge' })
+  const view = (from = displays) => from.list().displays[0]!.view
+  const told: DisplayState[] = []
+  displays.watch('a', (state) => told.push(state))
+
+  displays.turn(' KITCHEN', 3)
+  expect(view()).toMatchObject({ familiar: 3, computer: null })
+  expect(displays.list().displays[1]!.view).toEqual({ kind: 'home' })
+
+  // Still talking, then spoken to again: the quiet starts over each time.
+  for (const go of [displays.keep, displays.turn]) {
+    vi.advanceTimersByTime(QUIET_MS - 1)
+    go('Kitchen', 3)
+  }
+  vi.advanceTimersByTime(QUIET_MS - 1)
+  expect(view()).toMatchObject({ familiar: 3 })
+  // Only told when what it shows changes: Home, 3, then Home.
+  expect(told).toHaveLength(2)
+  vi.advanceTimersByTime(1)
+  expect(view()).toEqual({ kind: 'home' })
+  expect(told).toHaveLength(3)
+
+  // One put there to stay does, however often it's spoken to.
+  const chosen = { kind: 'familiar', familiar: 3, computer: 'browser' } as const
+  displays.turn('Kitchen', 3)
+  displays.show('a', chosen)
+  displays.turn('Kitchen', 3)
+  displays.keep('Kitchen', 3)
+  vi.advanceTimersByTime(QUIET_MS * 2)
+  expect(view()).toEqual(chosen)
+
+  // Its time counts while nothing runs: here, one read back part way through,
+  // and one after it.
+  displays.turn('Kitchen', 4)
+  vi.advanceTimersByTime(QUIET_MS / 2)
+  const saved = readFileSync(path, 'utf8')
+  const back = openDisplays(path)
+  expect(view(back)).toMatchObject({ familiar: 4 })
+  vi.advanceTimersByTime(QUIET_MS / 2)
+  expect(view(back)).toEqual({ kind: 'home' })
+  writeFileSync(path, saved)
+  expect(view(openDisplays(path))).toEqual({ kind: 'home' })
 })

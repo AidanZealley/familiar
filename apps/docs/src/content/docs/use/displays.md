@@ -36,6 +36,10 @@ The screen has to be on, with its page open. New Familiars have **Displays** swi
 
 When you talk to a Familiar through a Home Assistant voice device, any display in the same area turns to whoever answers. If your words are passed on to another Familiar, the display follows. One already showing that Familiar stays as it is.
 
+To carry on, just use the wake word: words that don't name anyone go to the Familiar on the display in your room. Name another to talk to them instead. With Home on the display, or different Familiars on two displays there, they go to your voice device's usual Familiar.
+
+A display that turned because you spoke goes Home after five quiet minutes. One you chose by tapping, or asked a Familiar to change, stays.
+
 The Familiar is told which displays are there, so "the TV" means the one in your room. This needs the display's location to match the area's name; capitals and spaces don't matter.
 
 ## After a restart

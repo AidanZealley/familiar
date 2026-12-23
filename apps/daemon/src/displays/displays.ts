@@ -10,6 +10,9 @@ import type {
 /** Another display already has the name, which people and Familiars go by. */
 export class NameTaken extends Error {}
 
+/** How long a display stays on who someone spoke to, once it's quiet. */
+export const QUIET_MS = 5 * 60_000
+
 /** An open screen, by the page or pages showing it. */
 type Screen = { code: string; watchers: Set<(state: DisplayState) => void> }
 
@@ -28,8 +31,18 @@ export type Displays = {
   watch(id: string, watcher: (state: DisplayState) => void): () => void
   /** Adds a screen, on Home, or changes what an added one is called. */
   save(id: string, about: Pick<Display, 'name' | 'location'>): void
-  /** Points a display at `view`; false if there's no such display. */
+  /** The displays where someone is; none if that isn't known. */
+  at(location: string | undefined): DisplaysList['displays']
+  /** Points a display at `view`, to stay; false if there's no such display. */
   show(id: string, view: DisplayView): boolean
+  /**
+   * Turns the displays at `location` to `familiar`, as someone there speaks
+   * to it, until it's been quiet for `QUIET_MS`. One already on it stays as it
+   * is, its computer included, and for good if it was put there to stay.
+   */
+  turn(location: string | undefined, familiar: number): void
+  /** Starts the quiet over where `turn` put `familiar`, as it's still talking. */
+  keep(location: string | undefined, familiar: number): void
   /** Forgets a display. If its screen is open it shows a number again. */
   remove(id: string): void
 }
@@ -74,13 +87,64 @@ export function openDisplays(path?: string): Displays {
     return code
   }
 
+  let timer: ReturnType<typeof setTimeout> | undefined
+  /** Sends Home each display whose time is up, then waits for the next. */
+  const expire = () => {
+    clearTimeout(timer)
+    const now = Date.now()
+    let next = Infinity
+    for (const [id, saved] of Object.entries(file.value)) {
+      const { view } = saved
+      if (view.kind !== 'familiar' || view.until === undefined) {
+        continue
+      }
+      if (view.until <= now) {
+        saved.view = { kind: 'home' }
+        changed(id)
+      } else {
+        next = Math.min(next, view.until)
+      }
+    }
+    if (next < Infinity) {
+      timer = setTimeout(expire, next - now)
+      timer.unref()
+    }
+  }
+  // Any whose time came while this wasn't running.
+  expire()
+
+  const all = () =>
+    Object.entries(file.value).map(([id, saved]) => ({
+      id,
+      ...saved,
+      online: screens.has(id),
+    }))
+  const at = (location: string | undefined) =>
+    location === undefined
+      ? []
+      : all().filter((display) => sameWords(display.location, location))
+  const keep = (location: string | undefined, familiar: number) => {
+    let moved = false
+    for (const { view } of at(location)) {
+      if (
+        view.kind === 'familiar' &&
+        view.familiar === familiar &&
+        view.until !== undefined
+      ) {
+        // Its screen shows the same, so it isn't told. The timer finds the
+        // later time when it fires.
+        view.until = Date.now() + QUIET_MS
+        moved = true
+      }
+    }
+    if (moved) {
+      file.save()
+    }
+  }
+
   return {
     list: () => ({
-      displays: Object.entries(file.value).map(([id, saved]) => ({
-        id,
-        ...saved,
-        online: screens.has(id),
-      })),
+      displays: all(),
       waiting: [...screens]
         .filter(([id]) => !file.value[id])
         .map(([id, { code }]) => ({ id, code })),
@@ -124,6 +188,23 @@ export function openDisplays(path?: string): Displays {
       changed(id)
       return true
     },
+    at,
+    turn: (location, familiar) => {
+      for (const { id, view } of at(location)) {
+        if (view.kind !== 'familiar' || view.familiar !== familiar) {
+          file.value[id]!.view = {
+            kind: 'familiar',
+            familiar,
+            computer: null,
+            until: Date.now() + QUIET_MS,
+          }
+          changed(id)
+        }
+      }
+      keep(location, familiar)
+      expire()
+    },
+    keep,
     remove: (id) => {
       delete file.value[id]
       changed(id)
