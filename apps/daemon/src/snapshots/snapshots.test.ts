@@ -167,7 +167,8 @@ test('a restore cut off after any step is finished by the next start, and before
   }
   expect(decidedAt).toBeGreaterThan(0)
   expect(steps).toBeGreaterThan(decidedAt! + 5)
-})
+  // Dozens of restores, each flushed to the disk: slow on Windows.
+}, 60_000)
 
 test('a snapshot cut off while it is made leaves none, and the next one clears up', () => {
   for (let steps = 1; ; steps++) {

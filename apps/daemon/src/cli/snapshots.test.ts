@@ -158,7 +158,7 @@ test('changes nothing while Familiar runs outside its service, or an update runs
   expect(name()).toBe('Wren')
   await restore(taken, { yes: true })
   expect(name()).toBe('Willow')
-}, 20000)
+}, 60_000)
 
 test('data too damaged to save stops a restore, unless told to go on, which copies it aside', async () => {
   const taken = willow()
