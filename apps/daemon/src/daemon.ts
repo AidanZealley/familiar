@@ -4,17 +4,12 @@ import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite
 import { computer } from '@familiar-ai/computer'
 import { dockerHost } from '@familiar-ai/computer/docker'
 import { FilingRejected } from '@familiar-ai/core/diagnostics'
-import {
-  createNodePhotonImages,
-  fileSecretStore,
-  lockDataDir,
-} from '@familiar-ai/core/node'
+import { createNodePhotonImages, fileSecretStore } from '@familiar-ai/core/node'
 import { cardsPlugin } from './cards/plugin.ts'
 import { settingsComputerLimit } from './computer-limit.ts'
 import { config, dataPath, deviceId } from './config.ts'
 import { stdioTransport } from './mcp-stdio.ts'
 import { exportsIn, fileStoreIn, keptFiles } from './kept-files.ts'
-import { ensureDataDir } from './paths.ts'
 import { modelChoicesIn } from './model-choices.ts'
 import { offeredModels, openModels } from './models.ts'
 import { WEB_RENDERING } from './rendering.ts'
@@ -22,14 +17,14 @@ import { loadPlugins } from './plugins.ts'
 import { openPush } from './push.ts'
 import { OWNER_ID, serveWorkspace } from './serve.ts'
 import { webPlugin } from './web/plugin.ts'
+import { keepSnapshots } from './snapshot-keeper.ts'
 import { installationUpdater } from './updates.ts'
 import { familiarVoices } from './familiar-voices.ts'
 import { fileVoiceSettings } from './voice-setting.ts'
 import { openDaemonWorkspace } from './workspace.ts'
 
+/** Runs Familiar on the data folder this process has claimed (`openDataDir`). */
 export async function serve() {
-  ensureDataDir(config.dataDir)
-  lockDataDir(dataPath('daemon.lock'))
   // Created so the owner can find where their own plugins and portraits go.
   mkdirSync(config.pluginsDir, { recursive: true })
   mkdirSync(config.avatarsDir, { recursive: true })
@@ -104,6 +99,7 @@ export async function serve() {
     computerLimit,
     computers,
     updater: installationUpdater(),
+    snapshots: keepSnapshots(config.dataDir),
     voice: fileVoiceSettings(dataPath('voice.json'), dataPath('vault.key')),
     voices: familiarVoices(dataPath('voices.json')),
   })

@@ -1,5 +1,6 @@
 import { createInterface } from 'node:readline/promises'
 import { ensureDataDir, resolvePaths } from '../paths.ts'
+import { withMaintenanceLock } from './maintenance.ts'
 import { openService } from './service/index.ts'
 import { readSettings, saveSettings } from '../settings.ts'
 import { publishedUrl, unpublish } from './tailnet.ts'
@@ -20,12 +21,17 @@ export function uninstall() {
 }
 
 export async function signIn() {
+  const paths = resolvePaths()
+  ensureDataDir(paths.dataDir)
   const login = await import('./sign-in.ts')
-  if (['linux', 'darwin', 'win32'].includes(process.platform)) {
-    await openService(resolvePaths()).withStopped(() => login.signIn())
-  } else {
-    await login.signIn()
-  }
+  // Until it's saved, as a restore would replace it.
+  await withMaintenanceLock(paths.dataDir, async () => {
+    if (['linux', 'darwin', 'win32'].includes(process.platform)) {
+      await openService(paths).withStopped(() => login.signIn())
+    } else {
+      await login.signIn()
+    }
+  })
 }
 
 export function restart() {
@@ -80,11 +86,15 @@ export async function rename(newName?: string) {
     return
   }
   const service = openService(paths)
-  const running = service.isRunning()
   ensureDataDir(paths.dataDir)
-  saveSettings(paths.dataDir, { ...settings.explicit, name })
-  if (running) {
-    service.restart()
-  }
+  await withMaintenanceLock(paths.dataDir, () => {
+    const running = service.isRunning()
+    // Read again: a restore may have replaced them while this asked.
+    const { explicit } = readSettings(paths.dataDir, {})
+    saveSettings(paths.dataDir, { ...explicit, name })
+    if (running) {
+      service.restart()
+    }
+  })
   console.log(`Renamed ${settings.name} to ${name}.`)
 }

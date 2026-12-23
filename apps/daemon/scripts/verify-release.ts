@@ -214,6 +214,8 @@ worker.once('message', (reply) => {
   assert(address && typeof address !== 'string')
   const port = address.port
   await new Promise<void>((done) => reservation.close(() => done()))
+  let snapshot: string
+  let storedImage: string
   const child = spawn(executable, [...entryArgs, 'serve'], {
     cwd: temporary,
     env: { ...env, FAMILIAR_PORT: String(port) },
@@ -305,6 +307,11 @@ worker.once('message', (reply) => {
     assert.equal(image.mimeType, 'image/png')
     const stored = await api(`/rooms/${room}/images/${image.id}`)
     assert.equal(stored.headers.get('content-type'), 'image/png')
+
+    // Taken while Familiar runs, and restored below as on another machine.
+    storedImage = `/rooms/${room}/images/${image.id}`
+    snapshot = run(['snapshot']).match(/^Saved (.+\.snapshot) \(/m)?.[1] ?? ''
+    assert(existsSync(snapshot), 'The snapshot must be where it says')
   } finally {
     child.kill('SIGTERM')
     const forceStop = setTimeout(() => child.kill('SIGKILL'), 5000)
@@ -319,8 +326,28 @@ worker.once('message', (reply) => {
       true,
     )
   }
+
+  // The snapshot brings everything to an empty data folder.
+  env.FAMILIAR_DATA_DIR = resolve(temporary, 'restored')
+  assert.match(run(['restore', snapshot, '--yes']), /Restored/)
+  const restored = spawn(executable, [...entryArgs, 'serve'], {
+    cwd: temporary,
+    env: { ...env, FAMILIAR_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  const restoredExit = once(restored, 'exit')
+  try {
+    await once(restored.stdout, 'data', { signal: AbortSignal.timeout(15000) })
+    const image = await fetch(`http://127.0.0.1:${port}/api${storedImage}`, {
+      signal: AbortSignal.timeout(5000),
+    })
+    assert.equal(image.headers.get('content-type'), 'image/png')
+  } finally {
+    restored.kill('SIGKILL')
+    await restoredExit
+  }
   console.log(
-    `Release verified on ${process.platform}: installed CLI, web assets, SQLite, HTML worker and image uploads. ${process.platform === 'linux' ? 'Bundled sign-in and fake-service lifecycle checks also passed.' : 'Native service lifecycle remains a separate check.'}`,
+    `Release verified on ${process.platform}: installed CLI, web assets, SQLite, HTML worker, image uploads, and a snapshot restored elsewhere. ${process.platform === 'linux' ? 'Bundled sign-in and fake-service lifecycle checks also passed.' : 'Native service lifecycle remains a separate check.'}`,
   )
 } finally {
   await rm(temporary, { recursive: true, force: true })

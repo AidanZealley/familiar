@@ -20,7 +20,7 @@ irm https://github.com/AidanZealley/familiar/releases/latest/download/install.ps
 
 The installer downloads Node if needed, asks for a name and starts Familiar in the background. Open the URL it prints, connect your ChatGPT subscription or a provider's API key, and chat. Optional [Tailscale](https://tailscale.com/download) access gives your other devices a private HTTPS URL.
 
-This is one personal assistant per user, with no separate app login. Anyone who can reach its address controls the assistant and its tools, so keep it private. Linux and macOS have real-machine testing; Windows has CI coverage only. Export, import and update backups aren't supported yet.
+This is one personal assistant per user, with no separate app login. Anyone who can reach its address controls the assistant and its tools, so keep it private. Linux and macOS have real-machine testing; Windows has CI coverage only. [Snapshots](https://aidanzealley.github.io/familiar/use/settings-and-maintenance/#snapshots) save everything it knows each night and before every update, and restore it, here or on a new machine.
 
 ## Packages
 

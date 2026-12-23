@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import type { DataFile } from './data-files.ts'
 import { resolvePaths } from './paths.ts'
 import { readSettings } from './settings.ts'
 
@@ -20,7 +21,7 @@ export const config = {
     process.env.FAMILIAR_PUSH_CONTACT ?? 'mailto:familiar@example.com',
 }
 
-export const dataPath = (name: string) => resolve(config.dataDir, name)
+export const dataPath = (name: DataFile) => resolve(config.dataDir, name)
 
 /** This installation's stable ID; OpenAI identifies the app's logins by it. */
 export function deviceId() {

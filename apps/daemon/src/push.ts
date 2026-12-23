@@ -8,7 +8,7 @@ export type PushOptions = {
    * Where to keep the VAPID keys and subscriptions (`vapid.json` and
    * `push.json`). Without it, both last as long as the process.
    */
-  path?: (name: string) => string
+  path?: (name: 'vapid.json' | 'push.json') => string
   /** Who push services can contact about this sender: a mailto: or https: URL. */
   contact: string
   /** Sends one push; replaceable in tests. */
