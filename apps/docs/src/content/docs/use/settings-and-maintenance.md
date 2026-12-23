@@ -58,7 +58,7 @@ Through a Home Assistant voice satellite, say you want to talk something over, a
 
 If you reach the wrong Familiar, it offers to pass your words on. Say yes, and the right one answers aloud, and keeps the conversation.
 
-A [display](/familiar/use/displays/) in the same area as the satellite turns to whoever answers.
+A [display](/familiar/use/displays/) in the same area as the satellite turns to whoever answers, and what you say next goes to them.
 
 Recordings go to that service and its providers; Familiar keeps none. The microphone needs the web app's HTTPS address, or the computer Familiar runs on. `FAMILIAR_VOICE_URL`, with `FAMILIAR_VOICE_TOKEN`, sets your own service from the environment instead, as a development daemon might.
 

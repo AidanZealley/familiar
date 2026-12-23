@@ -470,7 +470,12 @@ test("a message passed on is followed into the other Familiar's reply, for spoke
   const displays = openDisplays()
   displays.save('tv', { name: 'Kitchen TV', location: 'Living Kitchen' })
   displays.save('hall', { name: 'Hall Show', location: 'Hall' })
-  const show = vi.spyOn(displays, 'show')
+  const seen: DisplayView[] = []
+  displays.watch('tv', (state) => {
+    if (state.kind === 'added') {
+      seen.push(state.display.view)
+    }
+  })
   const app = voiceTurnRoutes({
     workspace,
     displays,
@@ -488,7 +493,7 @@ test("a message passed on is followed into the other Familiar's reply, for spoke
       ),
     )
 
-  const on = (familiar: number) => ({
+  const on = (familiar: number): DisplayView => ({
     kind: 'familiar',
     familiar,
     computer: null,
@@ -497,7 +502,7 @@ test("a message passed on is followed into the other Familiar's reply, for spoke
   // Nowhere, or nowhere with a display, turns none.
   await speak('How is my print going?')
   await speak('And now?', { location: 'Bathroom' })
-  expect(show).not.toHaveBeenCalled()
+  expect(seen).toEqual([{ kind: 'home' }])
   const all = await speak('Yes, send it to Printy', {
     chat: true,
     location: ' living kitchen',
@@ -520,18 +525,35 @@ test("a message passed on is followed into the other Familiar's reply, for spoke
   // Printy knows it's read aloud, in a chat.
   expect(notes).toEqual([expect.stringContaining('back-and-forth')])
   // The display there follows, and is named to both.
-  expect(show.mock.calls).toEqual([
-    ['tv', on(glados.id)],
-    ['tv', on(printy.id)],
-  ])
+  expect(seen.slice(1)).toMatchObject([on(glados.id), on(printy.id)])
   expect(notes[0]).toContain('Displays there: Kitchen TV. ')
 
   await speak('Thanks', { answering: true })
   expect(heard.at(-1)).toBe('Passing you to Printy.')
 
   // One already on whoever answers keeps their computer there.
-  displays.show('tv', { ...on(glados.id), computer: 'browser' } as DisplayView)
-  show.mockClear()
+  const browser = { ...on(glados.id), computer: 'browser' } as DisplayView
+  displays.show('tv', browser)
   await speak('Thanks again', { location: 'Living kitchen' })
-  expect(show).not.toHaveBeenCalled()
+  expect(seen.at(-1)).toEqual(browser)
+
+  // Words that name no one are for whoever's on the open displays there, and
+  // for the device's own Familiar if those disagree. One on Home has no say.
+  const answers = async (text: string, more: object = {}) =>
+    (await speak(text, { location: 'Living kitchen', ...more }))[0]
+  displays.save('hall', { name: 'Kitchen Show', location: 'Living Kitchen' })
+  displays.show('tv', on(printy.id))
+  expect(await answers('Hello')).toMatchObject({ name: 'Printy' })
+  displays.watch('hall', () => {})
+  displays.show('hall', { kind: 'home' })
+  expect(await answers('Hello again')).toMatchObject({ name: 'Printy' })
+  displays.show('hall', on(glados.id))
+  expect(await answers('Which of you?')).toMatchObject({ name: 'GLaDOS' })
+
+  // An answer is for who it answers, whoever's on screen.
+  displays.show('tv', on(printy.id))
+  displays.show('hall', on(printy.id))
+  expect(await answers('No', { answering: true })).toMatchObject({
+    name: 'GLaDOS',
+  })
 })
