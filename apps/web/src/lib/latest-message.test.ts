@@ -1,4 +1,9 @@
-import type { Question, Transcript, TranscriptItem } from '@familiar-ai/client'
+import type {
+  Question,
+  RoomJobs,
+  Transcript,
+  TranscriptItem,
+} from '@familiar-ai/client'
 import { expect, test, vi } from 'vitest'
 import { SHOW_CARD } from '../cards/catalog'
 import { latestMessage, waitingQuestion } from './latest-message'
@@ -47,6 +52,23 @@ test('keeps the last message while it thinks, then shows the reply as it is writ
   expect(said(items, [{ familiar: 2, text: 'Other' }])?.text).toBe('Before')
 })
 
+test('a background job’s question waits its turn with the chat’s, and says whose it is', () => {
+  const ask = (id: string, at: number) => ({ id, at }) as Question
+  const jobs = (at: number) =>
+    ({
+      1: { familiar: 1, title: 'Tidy up', questions: [ask('job', at)] },
+      2: { familiar: 2, title: 'Other', questions: [ask('other', 0)] },
+    }) as unknown as RoomJobs
+  const chat = { replying: [{ familiar: 1, questions: [ask('chat', 5)] }] }
+  const waiting = { question: ask('job', 3), job: 'Tidy up' }
+  expect(waitingQuestion(1, { replying: [] }, jobs(3))).toEqual(waiting)
+  expect(waitingQuestion(1, chat, jobs(3))).toEqual(waiting)
+  expect(waitingQuestion(1, chat, jobs(9))).toEqual({
+    question: ask('chat', 5),
+  })
+  expect(waitingQuestion(3, chat, jobs(3))).toBeUndefined()
+})
+
 test('says so when a reply failed, rather than showing an old one as new', () => {
   expect(
     said([reply('a', 'Before'), reply('b', '', { error: 'No model' })])?.text,
@@ -86,12 +108,12 @@ test('a reply follows the same message while it is written and once it is posted
 })
 
 test('a question waits beside the last message, oldest first and only its own', () => {
-  const [first, second] = ['q1', 'q2'].map((id) => ({ id }) as Question)
+  const [first, second] = ['q1', 'q2'].map((id, at) => ({ id, at }) as Question)
   const replying = [
     { familiar: 2, questions: [second!] },
     { familiar: 1, questions: [first!, second!] },
   ]
-  expect(waitingQuestion({ replying }, 1)).toBe(first)
-  expect(waitingQuestion({ replying: [{ familiar: 1 }] }, 1)).toBeUndefined()
+  expect(waitingQuestion(1, { replying })?.question).toBe(first)
+  expect(waitingQuestion(1, { replying: [{ familiar: 1 }] })).toBeUndefined()
   expect(said([reply('a', 'Before')], replying)?.text).toBe('Before')
 })

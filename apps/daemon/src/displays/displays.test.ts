@@ -22,7 +22,7 @@ test('a new screen shows a number until it is added, and again once removed', ()
     number,
     {
       kind: 'added',
-      display: { id: 'a', ...kitchen, view: { kind: 'home' } },
+      display: { id: 'a', ...kitchen, view: { kind: 'home' }, shown: 0 },
     },
     number,
   ])
@@ -52,7 +52,14 @@ test('a display keeps its view through a rename, a closed screen and a restart',
 
   const after = openDisplays(path)
   expect(after.list().displays).toEqual([
-    { id: 'a', name: 'Counter', location: 'Kitchen', view, online: false },
+    {
+      id: 'a',
+      name: 'Counter',
+      location: 'Kitchen',
+      view,
+      shown: 1,
+      online: false,
+    },
   ])
   after.watch('a', () => {})
   expect(after.list().displays[0]!.online).toBe(true)
@@ -69,9 +76,35 @@ test('a display saved before one could show a computer still loads', () => {
     }),
   )
   expect(openDisplays(path).list().displays).toMatchObject([
-    { id: 'a', view: { ...view, computer: null } },
+    { id: 'a', view: { ...view, computer: null }, shown: 0 },
     { id: 'b', view: { kind: 'home' } },
   ])
+})
+
+test('counts what a display is told to show, not a rename', () => {
+  const displays = openDisplays()
+  const shown = () => displays.list().displays[0]!.shown
+  displays.save('a', kitchen)
+  const view = { kind: 'familiar', familiar: 3, computer: 'browser' } as const
+  displays.show('a', view)
+  displays.show('a', view)
+  expect(shown()).toBe(2)
+  displays.save('a', { ...kitchen, name: 'Counter' })
+  displays.watch('a', () => {})
+  displays.turn('Kitchen', 3)
+  expect(shown()).toBe(2)
+  displays.turn('Kitchen', 4)
+  expect(shown()).toBe(3)
+})
+
+test('screens never run out of numbers', () => {
+  const displays = openDisplays()
+  for (let id = 0; id <= 1000; id++) {
+    displays.watch(String(id), () => {})
+  }
+  const codes = displays.list().waiting.map(({ code }) => code)
+  expect(new Set(codes).size).toBe(1001)
+  expect(codes.at(-1)).toMatch(/^\d{5}$/)
 })
 
 test('two displays never share a name, and only an added one can be pointed', () => {

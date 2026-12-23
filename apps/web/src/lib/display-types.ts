@@ -26,6 +26,11 @@ export type Display = {
   /** Where it is, as a voice device there would say: `Kitchen`. */
   location: string
   view: DisplayView
+  /**
+   * Goes up each time it's told what to show, even the same again, and not when
+   * it's renamed or its screen reconnects.
+   */
+  shown: number
 }
 
 /** What a screen is told of itself: its number until it's added, then all of it. */

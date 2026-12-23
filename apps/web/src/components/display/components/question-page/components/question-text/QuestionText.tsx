@@ -3,7 +3,7 @@ import { toolName } from '@/components/chat/components/tool-call/label'
 import type { QuestionTextProps } from './types'
 
 /** What's asked, and everything it's about: a call's arguments, or a form's fields. */
-export const QuestionText = ({ question }: QuestionTextProps) => {
+export const QuestionText = ({ question, job }: QuestionTextProps) => {
   const tool = toolName(question.tool)
   const asked = question.kind === 'tool' ? `Run ${tool}?` : question.message
   const details =
@@ -21,6 +21,9 @@ export const QuestionText = ({ question }: QuestionTextProps) => {
 
   return (
     <div className="my-auto flex flex-col gap-4 px-8 py-6 wrap-anywhere whitespace-pre-wrap">
+      {job !== undefined && (
+        <p className="text-[20px]">Background job: {job}</p>
+      )}
       {question.kind !== 'tool' && (
         <p className="text-[20px]">
           {question.kind === 'private' ? question.plugin : tool} asks

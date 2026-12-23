@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AppLoader } from '@/components/app-loader'
-import type { DisplayView } from '@/lib/display-types'
+import type { Display as Added } from '@/lib/display-types'
 import { showOnDisplay, useScreen } from '@/lib/displays'
 import { useWorkspace } from '@/lib/familiar'
 import { useNewVersion } from '@/lib/reload-notice'
@@ -32,7 +32,8 @@ export const Display = () => {
     }
   }, [version])
 
-  const view = state?.kind === 'added' ? state.display.view : undefined
+  const added = state?.kind === 'added' ? state.display : undefined
+  const view = added?.view
   // One since removed leaves its display on Home.
   const pointedAt =
     view?.kind === 'familiar'
@@ -43,10 +44,13 @@ export const Display = () => {
   // decides how that page is laid out.
   const { transcript } = useChat(pointedAt)
   const isLoaded =
-    !!view && ready && !!characters && (pointedAt === undefined || !!transcript)
-  const [page, setPage] = useState<DisplayView>()
-  if (isLoaded && page !== view) {
-    setPage(view)
+    !!added &&
+    ready &&
+    !!characters &&
+    (pointedAt === undefined || !!transcript)
+  const [page, setPage] = useState<Added>()
+  if (isLoaded && page !== added) {
+    setPage(added)
   }
 
   if (state?.kind === 'new') {
@@ -60,9 +64,10 @@ export const Display = () => {
     return <AppLoader />
   }
   const { id } = state.display
+  const { view: seen } = page
   const shown =
-    page.kind === 'familiar' &&
-    characters.find(({ familiar }) => familiar.id === page.familiar)
+    seen.kind === 'familiar' &&
+    characters.find(({ familiar }) => familiar.id === seen.familiar)
 
   return (
     <Stage lost={lost}>
@@ -70,7 +75,8 @@ export const Display = () => {
         <Poster
           key={shown.familiar.id}
           character={shown}
-          view={page}
+          view={seen}
+          shown={page.shown}
           display={id}
           canTalk={canTalk}
           onHome={() => void showOnDisplay(id, { kind: 'home' })}

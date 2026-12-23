@@ -59,10 +59,11 @@ export const sameWords = (a: string, b: string) => plain(a) === plain(b)
 export function openDisplays(path?: string): Displays {
   const file = jsonFile<Record<string, Omit<Display, 'id'>>>(path, () => ({}))
   const screens = new Map<string, Screen>()
-  // Saved before a display could show a computer.
-  for (const { view } of Object.values(file.value)) {
-    if (view.kind === 'familiar') {
-      view.computer ??= null
+  // Saved before a display could show a computer, or counted what it's told.
+  for (const saved of Object.values(file.value)) {
+    saved.shown ??= 0
+    if (saved.view.kind === 'familiar') {
+      saved.view.computer ??= null
     }
   }
 
@@ -77,12 +78,20 @@ export function openDisplays(path?: string): Displays {
     const screen = screens.get(id)
     screen?.watchers.forEach((watcher) => watcher(stateOf(id, screen)))
   }
-  /** Four digits no other open screen shows. */
+  /** Points an added display at `view`, the only way its view is replaced. */
+  const point = (id: string, view: DisplayView) => {
+    const saved = file.value[id]!
+    saved.view = view
+    saved.shown += 1
+    changed(id)
+  }
+  /** Four digits no other open screen shows, or more where most are taken. */
   const newCode = () => {
     const used = new Set([...screens.values()].map(({ code }) => code))
+    const least = 10 ** Math.max(3, String(used.size).length)
     let code: string
     do {
-      code = String(randomInt(1000, 10_000))
+      code = String(randomInt(least, least * 10))
     } while (used.has(code))
     return code
   }
@@ -93,14 +102,12 @@ export function openDisplays(path?: string): Displays {
     clearTimeout(timer)
     const now = Date.now()
     let next = Infinity
-    for (const [id, saved] of Object.entries(file.value)) {
-      const { view } = saved
+    for (const [id, { view }] of Object.entries(file.value)) {
       if (view.kind !== 'familiar' || view.until === undefined) {
         continue
       }
       if (view.until <= now) {
-        saved.view = { kind: 'home' }
-        changed(id)
+        point(id, { kind: 'home' })
       } else {
         next = Math.min(next, view.until)
       }
@@ -176,29 +183,27 @@ export function openDisplays(path?: string): Displays {
         name,
         location,
         view: file.value[id]?.view ?? { kind: 'home' },
+        shown: file.value[id]?.shown ?? 0,
       }
       changed(id)
     },
     show: (id, view) => {
-      const saved = file.value[id]
-      if (!saved) {
+      if (!file.value[id]) {
         return false
       }
-      saved.view = view
-      changed(id)
+      point(id, view)
       return true
     },
     at,
     turn: (location, familiar) => {
       for (const { id, view } of at(location)) {
         if (view.kind !== 'familiar' || view.familiar !== familiar) {
-          file.value[id]!.view = {
+          point(id, {
             kind: 'familiar',
             familiar,
             computer: null,
             until: Date.now() + QUIET_MS,
-          }
-          changed(id)
+          })
         }
       }
       keep(location, familiar)

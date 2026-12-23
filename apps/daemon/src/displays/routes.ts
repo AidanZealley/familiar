@@ -16,6 +16,8 @@ const words = (what: string) =>
     .min(1, `${what} is required`)
     .max(100, `${what} is too long`)
 const About = z.object({ name: words('A name'), location: words('A location') })
+/** Who the person sees, as a screen may be behind what the display's told. */
+const TalkTo = z.object({ familiar: z.int() })
 const View = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('home') }),
   z.object({
@@ -118,18 +120,19 @@ export const displayRoutes = (
     })
     // Starts listening in a display's room, for the Familiar it shows. The
     // words come as any spoken turn does, which goes to who's on the display.
-    .post('/:id/talk', display, async (c) => {
+    .post('/:id/talk', display, valid('json', TalkTo), async (c) => {
       const { id } = c.req.valid('param')
+      const { familiar } = c.req.valid('json')
       const found = displays.list().displays.find((one) => one.id === id)
       if (!found) {
         return c.json({ error: 'No such display.' }, 404)
       }
       const { location, view } = found
-      if (view.kind !== 'familiar') {
-        return c.json({ error: 'Choose a Familiar to talk to first.' }, 409)
+      if (view.kind !== 'familiar' || view.familiar !== familiar) {
+        return c.json({ error: 'The display just changed. Try again.' }, 409)
       }
       // Two there that differ would leave it unclear who's spoken to.
-      displays.turn(location, view.familiar)
+      displays.turn(location, familiar)
       const how = await rooms.listen(location)
       return how === 'listening'
         ? c.body(null, 204)

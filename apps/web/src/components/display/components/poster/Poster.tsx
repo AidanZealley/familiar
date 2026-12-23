@@ -27,31 +27,32 @@ const nameOf = (media: Shown) =>
 export const Poster = ({
   character,
   view,
+  shown,
   display,
   canTalk,
   onHome,
 }: PosterProps) => {
   const { familiar } = character
-  const { room, transcript } = useChat(familiar.id)
+  const { room, transcript, jobs } = useChat(familiar.id)
   const message = useMemo(
     () => transcript && latestMessage(transcript, familiar.id),
     [transcript, familiar.id],
   )
-  const question = transcript && waitingQuestion(transcript, familiar.id)
+  const waiting = waitingQuestion(familiar.id, transcript, jobs)
   /** What the message is opened over, as `source`. */
-  const [reading, setReading] = useState<string | PosterProps['view']>()
+  const [reading, setReading] = useState<string | number>()
   const mood: Mood = message?.live
     ? 'replying'
     : transcript?.busy
       ? 'thinking'
       : 'idle'
-  const talk = useTalk(display, canTalk, mood)
+  const talk = useTalk(display, familiar.id, canTalk, mood)
   const media: Shown | undefined =
     message?.media ??
     (view.computer ? { kind: 'computer', part: view.computer } : undefined)
   // Where that came from: anything newer, or being told to show the computer
   // again, is in front by itself, while a computer stays behind as replies come.
-  const source = message?.media ? message.id : view
+  const source = message?.media ? message.id : shown
   const isReading = !media || reading === source
   const words = message ?? { text: `Hello, I'm ${familiar.name}.` }
 
@@ -59,7 +60,7 @@ export const Poster = ({
     <div className="relative h-full">
       {room && media && (
         // It carries on behind the message, so going back is instant.
-        <div className="h-full" inert={isReading || !!question}>
+        <div className="h-full" inert={isReading || !!waiting}>
           <RoomProvider store={room}>
             <MediaPage
               character={character}
@@ -74,7 +75,7 @@ export const Poster = ({
         </div>
       )}
       {isReading && (
-        <div className="absolute inset-0" inert={!!question}>
+        <div className="absolute inset-0" inert={!!waiting}>
           <MessagePage
             character={character}
             mood={mood}
@@ -86,13 +87,14 @@ export const Poster = ({
           />
         </div>
       )}
-      {room && question && (
+      {room && waiting && (
         <div className="absolute inset-0">
           <RoomProvider store={room}>
             <QuestionPage
-              key={question.id}
+              key={waiting.question.id}
               character={character}
-              question={question}
+              question={waiting.question}
+              job={waiting.job}
               onHome={onHome}
             />
           </RoomProvider>

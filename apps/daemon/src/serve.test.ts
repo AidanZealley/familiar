@@ -373,7 +373,7 @@ test('a display talks through whatever says it can listen in its room', async ()
   const [show, tv] = ['a'.repeat(32), 'b'.repeat(32)]
   await send('PUT', show!, { name: 'Show', location: 'living room' })
   await send('PUT', tv!, { name: 'TV', location: 'Living Room' })
-  expect((await send('POST', `${show}/talk`)).status).toBe(409)
+  expect((await send('POST', `${show}/talk`, { familiar })).status).toBe(409)
   await send('PUT', `${show}/view`, {
     kind: 'familiar',
     familiar,
@@ -390,15 +390,22 @@ test('a display talks through whatever says it can listen in its room', async ()
     expect(asked).toEqual({ type: 'listen', room: 'Living Room' })
     devices.send(JSON.stringify({ type: 'listening', id }))
   })
-  expect((await send('POST', `${show}/talk`)).status).toBe(204)
+  expect((await send('POST', `${show}/talk`, { familiar })).status).toBe(204)
   // The other one there turned too, so it's clear who's spoken to.
   expect(await (await fetch(`http://${url}/displays`)).json()).toMatchObject({
     displays: [{ view: { familiar } }, { view: { familiar } }],
   })
 
+  // Its screen may still show who was there before.
+  const behind = await send('POST', `${show}/talk`, { familiar: familiar + 1 })
+  expect(behind.status).toBe(409)
+  expect(await behind.json()).toEqual({
+    error: 'The display just changed. Try again.',
+  })
+
   devices.close()
   await vi.waitFor(async () => expect(await rooms()).toEqual([]))
-  expect((await send('POST', `${show}/talk`)).status).toBe(409)
+  expect((await send('POST', `${show}/talk`, { familiar })).status).toBe(409)
 })
 
 test("a computer's screen streams over its socket, which owns it", async () => {

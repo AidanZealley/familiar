@@ -17,16 +17,17 @@ export type Talk = {
 }
 
 /**
- * Speaking to the Familiar on `display` without a wake word, through a voice
+ * Speaking to `familiar`, which is on `display`, without a wake word, through a voice
  * device in the same room; undefined where none can listen.
  */
 export const useTalk = (
   display: string,
+  familiar: number,
   canTalk: boolean,
   mood: Mood,
 ): Talk | undefined => {
   const { mutate, reset, status, error } = useMutation({
-    mutationFn: () => talkFromDisplay(display),
+    mutationFn: () => talkFromDisplay(display, familiar),
     // Never held back to be sent later, when nobody's there to speak.
     networkMode: 'always',
   })
