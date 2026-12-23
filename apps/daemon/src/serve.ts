@@ -20,6 +20,11 @@ import { displayRoutes } from './displays/routes.ts'
 import { providerRoutes } from './providers.ts'
 import { updateRoutes, type Updater } from './updates.ts'
 import { voiceRoutes } from './voice.ts'
+import {
+  openVoiceRooms,
+  voiceRoomRoutes,
+  type VoiceRooms,
+} from './voice-rooms.ts'
 import { decidedUnderstanding } from './voice-request.ts'
 import { voiceTurnRoutes } from './voice-turns.ts'
 import type { VoiceSettings } from './voice-setting.ts'
@@ -53,6 +58,8 @@ export type ServeOptions = {
   voices?: FamiliarVoices
   /** The home's screens; in memory without it, as in the demo. */
   displays?: Displays
+  /** Where something can listen; the demo gives its own, which pretends. */
+  voiceRooms?: VoiceRooms
   /** Runs before every route, such as the demo's rough network. */
   middleware?: MiddlewareHandler
 }
@@ -107,6 +114,19 @@ function browserRequestsSameOrigin(): MiddlewareHandler {
 }
 
 /**
+ * Refuses a WebSocket opened by a page on another site, as browsers let any
+ * page try and the guard above only checks changes. The workspace's API
+ * checks its own.
+ */
+const sameOriginSocket: MiddlewareHandler = async (c, next) => {
+  const origin = c.req.header('origin')
+  if (origin !== undefined && !sameHost(origin, c.req.header('host'))) {
+    return c.json({ error: 'cross-origin WebSocket' }, 403)
+  }
+  await next()
+}
+
+/**
  * The daemon's own UI is never shown inside another page, which could
  * otherwise overlay it to trick the owner into clicking. Only the daemon's
  * UI: hosts embedding Familiar serve their own pages with their own policy.
@@ -141,6 +161,7 @@ export function daemonApp(
     | 'voice'
     | 'voices'
     | 'displays'
+    | 'voiceRooms'
     | 'middleware'
   >,
 ) {
@@ -184,9 +205,12 @@ export function daemonApp(
     )
   }
   const displays = options.displays ?? openDisplays()
+  const voiceRooms = options.voiceRooms ?? openVoiceRooms()
   app.use('/api/displays', ownersOnly)
   app.use('/api/displays/*', ownersOnly)
-  app.route('/api/displays', displayRoutes(displays, workspace))
+  app.route('/api/displays', displayRoutes(displays, workspace, voiceRooms))
+  app.use('/api/voice/rooms', ownersOnly, sameOriginSocket)
+  app.route('/api/voice/rooms', voiceRoomRoutes(voiceRooms))
   // Spoken turns need no speech service here: the device's does the speaking.
   app.use('/api/voice/turns', ownersOnly)
   app.route(

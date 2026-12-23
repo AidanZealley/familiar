@@ -17,7 +17,7 @@ import { Stage } from './components/stage'
  * as it was after a restart.
  */
 export const Display = () => {
-  const state = useScreen()
+  const { state, canTalk } = useScreen()
   const characters = useCharacters()
   const ready = useWorkspace((state) => !!state.familiars && !!state.rooms)
   const lost = useWorkspace(
@@ -71,6 +71,8 @@ export const Display = () => {
           key={shown.familiar.id}
           character={shown}
           view={page}
+          display={id}
+          canTalk={canTalk}
           onHome={() => void showOnDisplay(id, { kind: 'home' })}
         />
       ) : (

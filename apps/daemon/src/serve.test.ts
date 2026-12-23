@@ -344,6 +344,63 @@ test("plugins' WebSocket routes echo, behind the owner's network and same origin
   expect(await open({ host: 'evil.example' })).toBe(401)
 })
 
+test('a display talks through whatever says it can listen in its room', async () => {
+  const { app, familiar } = await daemon()
+  const server = listen(app, { host: '127.0.0.1', port: 0 })
+  onTestFinished(() => void server.close())
+  await once(server, 'listening')
+  const { port } = server.address() as AddressInfo
+  const url = `127.0.0.1:${port}/api`
+  const send = (method: string, path: string, body?: unknown) =>
+    fetch(`http://${url}/displays/${path}`, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    })
+  const rooms = async () =>
+    (
+      (await (await fetch(`http://${url}/displays`)).json()) as {
+        rooms: string[]
+      }
+    ).rooms
+
+  const refused = new WebSocket(`ws://${url}/voice/rooms`, {
+    origin: 'https://evil.example',
+  })
+  const [, response] = await once(refused, 'unexpected-response')
+  expect(response.statusCode).toBe(403)
+
+  const [show, tv] = ['a'.repeat(32), 'b'.repeat(32)]
+  await send('PUT', show!, { name: 'Show', location: 'living room' })
+  await send('PUT', tv!, { name: 'TV', location: 'Living Room' })
+  expect((await send('POST', `${show}/talk`)).status).toBe(409)
+  await send('PUT', `${show}/view`, {
+    kind: 'familiar',
+    familiar,
+    computer: null,
+  })
+
+  const devices = new WebSocket(`ws://${url}/voice/rooms`)
+  await once(devices, 'open')
+  devices.send(JSON.stringify({ type: 'rooms', rooms: ['Living Room'] }))
+  await vi.waitFor(async () => expect(await rooms()).toEqual(['Living Room']))
+
+  devices.once('message', (data) => {
+    const { id, ...asked } = JSON.parse(String(data))
+    expect(asked).toEqual({ type: 'listen', room: 'Living Room' })
+    devices.send(JSON.stringify({ type: 'listening', id }))
+  })
+  expect((await send('POST', `${show}/talk`)).status).toBe(204)
+  // The other one there turned too, so it's clear who's spoken to.
+  expect(await (await fetch(`http://${url}/displays`)).json()).toMatchObject({
+    displays: [{ view: { familiar } }, { view: { familiar } }],
+  })
+
+  devices.close()
+  await vi.waitFor(async () => expect(await rooms()).toEqual([]))
+  expect((await send('POST', `${show}/talk`)).status).toBe(409)
+})
+
 test("a computer's screen streams over its socket, which owns it", async () => {
   /** Each viewer's stream: an echo, opened with a banner, and its signal. */
   const viewers: { signal: AbortSignal; end: () => void }[] = []
@@ -555,11 +612,21 @@ test('a screen that opens its stream can be added, then pointed at a Familiar', 
     })
   ).body!.pipeThrough(new TextDecoderStream())
   const reader = events.getReader()
-  const next = async () =>
-    JSON.parse((await reader.read()).value!.replace(/^data: /, ''))
+  /** The next thing to show, passing over whether it can talk. */
+  const next = async () => {
+    let value: string
+    do {
+      value = (await reader.read()).value!
+    } while (value.startsWith('event: talk'))
+    return JSON.parse(value.replace(/^data: /, ''))
+  }
 
   const { code } = await next()
-  expect(await list()).toEqual({ displays: [], waiting: [{ id, code }] })
+  expect(await list()).toEqual({
+    displays: [],
+    waiting: [{ id, code }],
+    rooms: [],
+  })
 
   expect(await send(id, { name: ' ', location: 'Kitchen' })).toBe(400)
   expect(await send(id, { name: 'Show', location: 'Kitchen' })).toBe(204)

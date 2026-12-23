@@ -1,4 +1,5 @@
 import type { LatestMessage } from '@/lib/latest-message'
+import type { Talk } from '../../talk'
 import type { Character, Mood } from '../../types'
 
 export type MessagePageProps = {
@@ -9,5 +10,7 @@ export type MessagePageProps = {
   /** What's behind it, to go back to: `Card`. */
   waiting?: string
   onReturn: () => void
+  /** Undefined where nothing can listen. */
+  talk?: Talk
   onHome: () => void
 }

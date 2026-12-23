@@ -6,6 +6,7 @@ import { HomeKey } from '../home-key'
 import { MediaView } from '../media-view'
 import { NameLine } from '../name-line'
 import { useStage } from '../stage/size'
+import { TalkKey } from '../talk-key'
 import type { MediaPageProps } from './types'
 
 /**
@@ -17,6 +18,7 @@ export const MediaPage = ({
   mood,
   text,
   media,
+  talk,
   onRead,
   onHome,
 }: MediaPageProps) => {
@@ -53,7 +55,10 @@ export const MediaPage = ({
       >
         {touch ? (
           <>
-            <HomeKey onClick={onHome} />
+            <div className="mb-auto flex shrink-0">
+              <HomeKey onClick={onHome} />
+              <TalkKey talk={talk} className="border-b" narrow />
+            </div>
             <button
               aria-label="Read the whole message"
               onClick={onRead}

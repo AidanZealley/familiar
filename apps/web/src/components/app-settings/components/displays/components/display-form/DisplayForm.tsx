@@ -1,7 +1,14 @@
+import { Autocomplete } from '@base-ui/react/autocomplete'
 import { useMutation } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { LoadingButton } from '@/components/loading-button'
 import { Button } from '@/components/ui/button'
+import {
+  ComboboxContent,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from '@/components/ui/combobox'
 import { DrawerClose, DrawerFooter } from '@/components/ui/drawer'
 import {
   Field,
@@ -19,6 +26,7 @@ export const DisplayForm = ({
   id,
   name: savedName = '',
   location: savedLocation = '',
+  rooms,
   added,
   onDone,
 }: DisplayFormProps) => {
@@ -61,16 +69,34 @@ export const DisplayForm = ({
         </Field>
         <Field>
           <FieldLabel htmlFor={`${field}-location`}>Location</FieldLabel>
-          <Input
-            id={`${field}-location`}
-            autoComplete="off"
-            placeholder="Kitchen"
-            maxLength={100}
+          {/* Any words will do: the rooms only save typing them. */}
+          <Autocomplete.Root
+            items={rooms}
             value={location}
-            onChange={(event) => setLocation(event.target.value)}
-          />
+            onValueChange={setLocation}
+            openOnInputClick
+          >
+            <ComboboxInput
+              id={`${field}-location`}
+              autoComplete="off"
+              placeholder="Kitchen"
+              maxLength={100}
+              showTrigger={rooms.length > 0}
+            />
+            <ComboboxContent className="data-empty:hidden">
+              <ComboboxList>
+                {(room: string) => (
+                  <ComboboxItem key={room} value={room}>
+                    {room}
+                  </ComboboxItem>
+                )}
+              </ComboboxList>
+            </ComboboxContent>
+          </Autocomplete.Root>
           <FieldDescription>
-            The same as its area in Home Assistant, if you use it.
+            {rooms.length
+              ? 'Choose a room with a voice device to talk from the display.'
+              : 'The same as its area in Home Assistant, if you use it.'}
           </FieldDescription>
         </Field>
         <FieldError>{error?.message}</FieldError>

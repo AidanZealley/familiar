@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { partNames } from '@/lib/computers'
 import { latestMessage, waitingQuestion } from '@/lib/latest-message'
 import { useChat } from '../../chat'
+import { useTalk } from '../../talk'
 import type { Mood, Shown } from '../../types'
 import { MediaPage } from '../media-page'
 import { MessagePage } from '../message-page'
@@ -23,7 +24,13 @@ const nameOf = (media: Shown) =>
  * thing it said in the person's chat with it, as it's written, or what that
  * showed, or else its computer. A question it's waiting on is in front of all.
  */
-export const Poster = ({ character, view, onHome }: PosterProps) => {
+export const Poster = ({
+  character,
+  view,
+  display,
+  canTalk,
+  onHome,
+}: PosterProps) => {
   const { familiar } = character
   const { room, transcript } = useChat(familiar.id)
   const message = useMemo(
@@ -38,6 +45,7 @@ export const Poster = ({ character, view, onHome }: PosterProps) => {
     : transcript?.busy
       ? 'thinking'
       : 'idle'
+  const talk = useTalk(display, canTalk, mood)
   const media: Shown | undefined =
     message?.media ??
     (view.computer ? { kind: 'computer', part: view.computer } : undefined)
@@ -58,6 +66,7 @@ export const Poster = ({ character, view, onHome }: PosterProps) => {
               mood={mood}
               text={words.text}
               media={media}
+              talk={talk}
               onRead={() => setReading(source)}
               onHome={onHome}
             />
@@ -71,6 +80,7 @@ export const Poster = ({ character, view, onHome }: PosterProps) => {
             mood={mood}
             message={transcript && words}
             waiting={media && nameOf(media)}
+            talk={talk}
             onReturn={() => setReading(undefined)}
             onHome={onHome}
           />

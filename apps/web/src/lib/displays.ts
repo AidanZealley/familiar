@@ -8,7 +8,11 @@ import type {
 } from './display-types'
 import { check } from './http'
 
-const send = async (path: string, method: 'PUT' | 'DELETE', body?: unknown) =>
+const send = async (
+  path: string,
+  method: 'PUT' | 'POST' | 'DELETE',
+  body?: unknown,
+) =>
   check(
     await fetch(`/api/displays/${path}`, {
       method,
@@ -30,6 +34,12 @@ export const removeDisplay = (id: string) => send(id, 'DELETE')
 /** Points a display at something. Its screen hears of it from the daemon. */
 export const showOnDisplay = (id: string, view: DisplayView) =>
   send(`${id}/view`, 'PUT', view)
+
+/**
+ * Has something in a display's room listen, for the Familiar on it. Settles
+ * once it's listening, or fails with why it isn't, in words to show.
+ */
+export const talkFromDisplay = (id: string) => send(`${id}/talk`, 'POST')
 
 /**
  * The home's displays, and open screens waiting to be added: polled while
@@ -67,11 +77,13 @@ const screenId = () => {
 const RETRY_MS = 3000
 
 /**
- * What this screen shows, as the daemon says, and undefined until it has.
+ * What this screen shows, as the daemon says, and undefined until it has;
+ * and whether something in its room can listen.
  * Opening the stream is what offers a new screen in Settings.
  */
 export const useScreen = () => {
   const [state, setState] = useState<DisplayState>()
+  const [canTalk, setCanTalk] = useState(false)
 
   useEffect(() => {
     let events: EventSource
@@ -79,6 +91,9 @@ export const useScreen = () => {
     const open = () => {
       events = new EventSource(`/api/displays/${screenId()}/events`)
       events.onmessage = ({ data }) => setState(JSON.parse(data))
+      events.addEventListener('talk', ({ data }) =>
+        setCanTalk(JSON.parse(data)),
+      )
       events.onerror = () => {
         // It reconnects by itself, but gives up on an error's answer, such
         // as a proxy's while the daemon restarts.
@@ -94,5 +109,5 @@ export const useScreen = () => {
     }
   }, [])
 
-  return state
+  return { state, canTalk }
 }

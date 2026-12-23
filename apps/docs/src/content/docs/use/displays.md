@@ -9,7 +9,7 @@ Any screen with a web browser can be a display: it fills with one Familiar's fac
 
 1. Open your Familiar address with `/display` on the end, on the screen. **Settings › Displays** shows it in full. The screen shows a number.
 2. In **Settings › Displays**, find that number and choose **Add**.
-3. Give it a name you'd say out loud, such as "Kitchen TV", and a location. If you use Home Assistant, use the same name as its area there.
+3. Give it a name you'd say out loud, such as "Kitchen TV", and a location. If you use Home Assistant for voice, choose one of the rooms offered, which are the areas with a voice device; otherwise type any name.
 
 The screen has to be able to reach Familiar, as your other devices do: see [Install](/familiar/use/install/).
 
@@ -35,6 +35,8 @@ The screen has to be on, with its page open. New Familiars have **Displays** swi
 ## Speak to one
 
 When you talk to a Familiar through a Home Assistant voice device, any display in the same area turns to whoever answers. If your words are passed on to another Familiar, the display follows. One already showing that Familiar stays as it is.
+
+To speak without the wake word, tap **Talk**, the microphone at the top of a Familiar's page. The voice device in that room chimes and listens, and what you say goes to that Familiar. Talk appears on touch screens whose location has a voice device that can do this, while Home Assistant is connected, and isn't there over a question. If the device is busy or its microphone is off, the display says so.
 
 To carry on, just use the wake word: words that don't name anyone go to the Familiar on the display in your room. Name another to talk to them instead. With Home on the display, or different Familiars on two displays there, they go to your voice device's usual Familiar.
 
