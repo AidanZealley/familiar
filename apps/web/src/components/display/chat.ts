@@ -21,5 +21,9 @@ export const useChat = (familiar: number | undefined) => {
     room?.subscribe ?? never,
     () => room?.getState().transcript,
   )
-  return { room, transcript }
+  const jobs = useSyncExternalStore(
+    room?.subscribe ?? never,
+    () => room?.getState().jobs,
+  )
+  return { room, transcript, jobs }
 }

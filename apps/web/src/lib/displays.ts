@@ -8,11 +8,7 @@ import type {
 } from './display-types'
 import { check } from './http'
 
-const send = async (
-  path: string,
-  method: 'PUT' | 'POST' | 'DELETE',
-  body?: unknown,
-) =>
+const send = async (path: string, method: 'PUT' | 'DELETE', body?: unknown) =>
   check(
     await fetch(`/api/displays/${path}`, {
       method,
@@ -35,11 +31,28 @@ export const removeDisplay = (id: string) => send(id, 'DELETE')
 export const showOnDisplay = (id: string, view: DisplayView) =>
   send(`${id}/view`, 'PUT', view)
 
+/** Longer than the daemon takes to say how it went, so only losing it gets here. */
+const TALK_MS = 20_000
+
 /**
- * Has something in a display's room listen, for the Familiar on it. Settles
- * once it's listening, or fails with why it isn't, in words to show.
+ * Has something in a display's room listen, for `familiar`, which the person
+ * sees on it. Settles once it's listening, or fails with why it isn't, in
+ * words to show.
  */
-export const talkFromDisplay = (id: string) => send(`${id}/talk`, 'POST')
+export const talkFromDisplay = async (id: string, familiar: number) => {
+  let response: Response
+  try {
+    response = await fetch(`/api/displays/${id}/talk`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ familiar }),
+      signal: AbortSignal.timeout(TALK_MS),
+    })
+  } catch {
+    throw new Error("Can't reach Familiar.")
+  }
+  await check(response)
+}
 
 /**
  * The home's displays, and open screens waiting to be added: polled while

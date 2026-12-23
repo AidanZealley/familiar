@@ -20,6 +20,7 @@ import type { QuestionPageProps } from './types'
 export const QuestionPage = ({
   character,
   question,
+  job,
   onHome,
 }: QuestionPageProps) => {
   const { touch } = useStage()
@@ -49,7 +50,7 @@ export const QuestionPage = ({
           className="h-[72px] border-b border-(--divider) px-8"
         />
         <ScrollArea>
-          <QuestionText question={question} />
+          <QuestionText question={question} job={job} />
           {!!replies?.choices.length && (
             <ul className="divide-y divide-(--divider) border-t border-(--divider)">
               {replies.choices.map((reply, index) => (

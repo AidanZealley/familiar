@@ -26,6 +26,7 @@ import { WebSocket } from 'ws'
 import { settingsComputerLimit } from './computer-limit.ts'
 import { daemonApp, listen, OWNER_ID, type ServeOptions } from './serve.ts'
 import type { UpdateInfo } from './updates.ts'
+import { LOCATION_LENGTH } from './voice-turns.ts'
 import { memoryVoiceSettings } from './voice-setting.ts'
 import { openDaemonWorkspace } from './workspace.ts'
 
@@ -373,7 +374,7 @@ test('a display talks through whatever says it can listen in its room', async ()
   const [show, tv] = ['a'.repeat(32), 'b'.repeat(32)]
   await send('PUT', show!, { name: 'Show', location: 'living room' })
   await send('PUT', tv!, { name: 'TV', location: 'Living Room' })
-  expect((await send('POST', `${show}/talk`)).status).toBe(409)
+  expect((await send('POST', `${show}/talk`, { familiar })).status).toBe(409)
   await send('PUT', `${show}/view`, {
     kind: 'familiar',
     familiar,
@@ -382,23 +383,32 @@ test('a display talks through whatever says it can listen in its room', async ()
 
   const devices = new WebSocket(`ws://${url}/voice/rooms`)
   await once(devices, 'open')
-  devices.send(JSON.stringify({ type: 'rooms', rooms: ['Living Room'] }))
-  await vi.waitFor(async () => expect(await rooms()).toEqual(['Living Room']))
+  // Names nothing could use don't cost the others.
+  const names = ['\ufeff', 'a'.repeat(LOCATION_LENGTH + 1), ' Living Room ']
+  devices.send(JSON.stringify({ type: 'rooms', rooms: names }))
+  await vi.waitFor(async () => expect(await rooms()).toEqual([names[2]]))
 
   devices.once('message', (data) => {
     const { id, ...asked } = JSON.parse(String(data))
-    expect(asked).toEqual({ type: 'listen', room: 'Living Room' })
+    expect(asked).toEqual({ type: 'listen', room: names[2] })
     devices.send(JSON.stringify({ type: 'listening', id }))
   })
-  expect((await send('POST', `${show}/talk`)).status).toBe(204)
+  expect((await send('POST', `${show}/talk`, { familiar })).status).toBe(204)
   // The other one there turned too, so it's clear who's spoken to.
   expect(await (await fetch(`http://${url}/displays`)).json()).toMatchObject({
     displays: [{ view: { familiar } }, { view: { familiar } }],
   })
 
+  // Its screen may still show who was there before.
+  const behind = await send('POST', `${show}/talk`, { familiar: familiar + 1 })
+  expect(behind.status).toBe(409)
+  expect(await behind.json()).toEqual({
+    error: 'The display just changed. Try again.',
+  })
+
   devices.close()
   await vi.waitFor(async () => expect(await rooms()).toEqual([]))
-  expect((await send('POST', `${show}/talk`)).status).toBe(409)
+  expect((await send('POST', `${show}/talk`, { familiar })).status).toBe(409)
 })
 
 test("a computer's screen streams over its socket, which owns it", async () => {

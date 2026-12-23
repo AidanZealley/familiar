@@ -1,6 +1,7 @@
 import type {
   ImageRef,
   Question,
+  RoomJobs,
   Transcript,
   TranscriptItem,
 } from '@familiar-ai/client'
@@ -87,12 +88,24 @@ function* posted(
   }
 }
 
-/** What `familiar` has waited longest for the person to answer, if anything. */
+/**
+ * What `familiar` has waited longest for the person to answer, if anything:
+ * for its reply, or for its background job, which has a title.
+ */
 export const waitingQuestion = (
-  { replying }: Pick<Transcript, 'replying'>,
   familiar: number,
-): Question | undefined =>
-  replying.find((reply) => reply.familiar === familiar)?.questions?.[0]
+  transcript?: Pick<Transcript, 'replying'>,
+  jobs?: RoomJobs | null,
+): { question: Question; job?: string } | undefined => {
+  const asked = transcript?.replying.find((one) => one.familiar === familiar)
+    ?.questions?.[0]
+  const job = jobs?.[familiar]
+  const jobAsked = job?.questions?.[0]
+  if (job && jobAsked && !(asked && asked.at <= jobAsked.at)) {
+    return { question: jobAsked, job: job.title }
+  }
+  return asked && { question: asked }
+}
 
 /**
  * The newest thing `familiar` said in `transcript`: a reply being written, else
