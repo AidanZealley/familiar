@@ -12,6 +12,9 @@ familiar rename      # Change the assistant's name. Pass the new name or answer 
 familiar sign-in     # Sign in with ChatGPT from the terminal
 familiar restart     # Restart the service, such as after changing your plugins
 familiar logs        # Follow the service logs
+familiar snapshot    # Save everything Familiar knows as one file
+familiar snapshots   # List the snapshots
+familiar restore     # Go back to a snapshot, by its name or file
 familiar update      # Update and restart. --main or --release switches source
 familiar uninstall   # Remove the service, keeping your data
 familiar serve       # Run in the foreground instead of as a service
@@ -80,7 +83,7 @@ It holds the conversation, memory, logins and keys, notification subscriptions, 
 
 Familiar encrypts connection keys in `secrets.json`, your ChatGPT login and API keys in `auth.json`, and the voice setting in `voice.json`, under a `vault.key` it creates beside them.
 
-Stop Familiar before backing up or restoring the data directory, and keep `vault.key` with the files. Without it they can't be read: delete them, then sign in and enter your keys again. Encryption protects copied files, not a machine someone controls, and the conversation itself isn't encrypted.
+Keep `vault.key` with the files. Without it they can't be read: delete them, then sign in and enter your keys again. [Snapshots](#snapshots) include it. Encryption protects copied files, not a machine someone controls, and the conversation itself isn't encrypted.
 
 ### Portraits
 
@@ -88,12 +91,48 @@ Each Familiar starts with a pixel character generated from its ID. Its settings'
 
 Your own images go in the `avatars` folder in the data directory. Each is a 64×32 PNG: two 32×32 frames, the first shown at rest, alternating while the Familiar replies. The file's name is the portrait's name.
 
+## Snapshots
+
+A snapshot is one file holding everything Familiar knows: chats and the images in them, memory, schedules, monitors, settings, logins, keys, notification subscriptions, your plugins and portraits. Take one at any time, even while Familiar is replying:
+
+```sh
+familiar snapshot
+familiar snapshots
+familiar restore 2026-12-23-150405123-manual
+```
+
+`familiar restore` says what you'll lose and asks first. It then stops Familiar, saves what you have now as another snapshot, puts the old data back and starts Familiar. If Familiar doesn't answer, your current data goes back. To undo a restore, restore the snapshot it made; the last three of those are kept. Your own stay until you delete the file.
+
+Not included:
+
+- **Familiars' computers and browsers**, with the files and sign-ins on them. Restoring a snapshot from before a Familiar or its computer was added deletes that computer for good.
+- **Files sent in chats or exported from computers**, which Familiar deletes after 30 days and a day.
+- **`node_modules` and links inside your plugins folder**, and anything else tools wrote to the data directory. A restore leaves them where they are.
+
+A snapshot made by a newer version than the one installed is refused, as its data may have changed shape. Update first.
+
+### Backing up
+
+Snapshots are in `snapshots` in the data directory, so on their own they don't survive a dead disk. Have your backup system copy that folder. Leave out the rest of the data directory: a copy of the database taken while Familiar runs can miss your newest messages.
+
+:::caution
+Anyone with a snapshot can read your chats and unlock your logins. Keep backups of them encrypted, or somewhere only you can reach.
+:::
+
+### Moving to a new machine
+
+1. On the old machine, run `familiar uninstall`, which keeps your data, then `familiar snapshot`. Two running copies would both send your reminders.
+2. [Install Familiar](/familiar/use/install/) on the new one and copy the file across.
+3. Run `familiar restore <file>`.
+
+Familiars' computers start empty. Schedules follow the new machine's time zone, and one that came due in between runs once, late. Its address may change, so turn notifications on again in each browser and update anything that calls your webhooks. MCP servers that run a command need that command installed.
+
 ## Updates and removal
 
 `familiar update` installs the newest version from the same source, a release or a build of `main`, and restarts. `familiar status` shows which. `--main` and `--release` switch source; switching back to releases installs the latest release even if it's older than your build.
 
 **Settings › Updates** in the web app does the same and follows Familiar through the restart. It works only for an installed Familiar running as its service.
 
-A failed download leaves Familiar running, and a failed install starts it again on the old version. If an interrupted update leaves it unable to start, run the install script again. Updates don't back up your data, and there's no rollback.
+A failed download leaves Familiar running, and a failed install starts it again on the old version. If an interrupted update leaves it unable to start, run the install script again. Updates don't back up your data, so [take a snapshot](#snapshots) first.
 
 `familiar uninstall` removes the background service and the Tailscale address. Your data directory stays where it is.

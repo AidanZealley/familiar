@@ -1,0 +1,264 @@
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
+import { DATABASE } from '../data-files.ts'
+import { flush, flushFolder, restorePending, savedFiles } from './files.ts'
+
+/** Why a snapshot was made. */
+export type SnapshotReason = 'manual' | 'before-restore'
+
+/** How many of the automatic ones to keep. The owner's stay until deleted. */
+const KEPT: Partial<Record<SnapshotReason, number>> = { 'before-restore': 3 }
+
+const FORMAT = 1
+const EXTENSION = '.snapshot'
+
+const Details = z.object({
+  /** The shape of the file. Another one means a newer Familiar made it. */
+  format: z.literal(FORMAT),
+  made: z.iso.datetime(),
+  // Any text, so an older Familiar can list a newer one's reasons.
+  reason: z.string(),
+  /** The Familiar that made it, unless that was a source checkout. */
+  code: z
+    .object({
+      version: z.string(),
+      /** When its code was committed: versions of `main` have no order. */
+      date: z.string().optional(),
+    })
+    .optional(),
+  /** Its Familiars, when they could be read. */
+  familiars: z.array(z.object({ id: z.number(), name: z.string() })).optional(),
+})
+export type SnapshotDetails = z.infer<typeof Details>
+export type SnapshotCode = NonNullable<SnapshotDetails['code']>
+
+export const snapshotsDir = (dataDir: string) => join(dataDir, 'snapshots')
+
+/**
+ * Saves `dataDir` as one file in its `snapshots` folder and returns its path.
+ * Safe while Familiar runs. Hold the maintenance lock: it makes this the
+ * folder's only writer.
+ *
+ * The file is SQLite's own clean copy of the database, with two tables more:
+ * `snapshot_files`, everything else that's saved, and `snapshot_details`. It
+ * gets its name only once it's complete and on the disk, so a file named
+ * `.snapshot` is always whole.
+ */
+export function createSnapshot(
+  dataDir: string,
+  reason: SnapshotReason,
+  code?: SnapshotCode,
+) {
+  if (!existsSync(join(dataDir, DATABASE))) {
+    throw new Error(`There is nothing to save in ${dataDir} yet.`)
+  }
+  if (restorePending(dataDir)) {
+    throw new Error(
+      'A restore was interrupted. Run familiar restart to finish it first.',
+    )
+  }
+  const folder = snapshotsDir(dataDir)
+  mkdirSync(folder, { recursive: true, mode: 0o700 })
+  // Left by one that was cut off: only one is made at a time.
+  for (const name of readdirSync(folder)) {
+    if (/\.snapshot\.tmp(-journal)?$/.test(name)) {
+      rmSync(join(folder, name), { force: true })
+    }
+  }
+
+  const made = new Date().toISOString()
+  const path = join(
+    folder,
+    `${made.replace('T', '-').replace(/[:.]/g, '').replace('Z', '')}-${reason}${EXTENSION}`,
+  )
+  const temporary = `${path}.tmp`
+  try {
+    // Made first, as SQLite would let others on the machine read its own.
+    writeFileSync(temporary, '', { mode: 0o600 })
+    const live = new DatabaseSync(join(dataDir, DATABASE), {
+      readOnly: true,
+      timeout: 5000,
+    })
+    try {
+      live.prepare('VACUUM INTO ?').run(temporary)
+    } finally {
+      live.close()
+    }
+    const copy = new DatabaseSync(temporary)
+    try {
+      copy.exec(`BEGIN;
+        CREATE TABLE snapshot_details (details TEXT NOT NULL) STRICT;
+        CREATE TABLE snapshot_files (
+          path TEXT PRIMARY KEY, mode INTEGER NOT NULL, bytes BLOB NOT NULL
+        ) STRICT`)
+      const add = copy.prepare('INSERT INTO snapshot_files VALUES (?, ?, ?)')
+      for (const file of savedFiles(dataDir)) {
+        const from = join(dataDir, file)
+        add.run(file, statSync(from).mode & 0o777, readFileSync(from))
+      }
+      const details: SnapshotDetails = {
+        format: FORMAT,
+        made,
+        reason,
+        code,
+        familiars: familiarsIn(copy),
+      }
+      copy
+        .prepare('INSERT INTO snapshot_details VALUES (?)')
+        .run(JSON.stringify(details))
+      copy.exec('COMMIT')
+    } finally {
+      copy.close()
+    }
+    flush(temporary)
+    renameSync(temporary, path)
+    flushFolder(folder)
+  } catch (error) {
+    rmSync(temporary, { force: true })
+    rmSync(`${temporary}-journal`, { force: true })
+    throw error
+  }
+  prune(folder, reason)
+  return path
+}
+
+/** Names start with when they were made, so they sort by age. */
+function prune(folder: string, reason: SnapshotReason) {
+  const kept = KEPT[reason]
+  if (kept !== undefined) {
+    const made = readdirSync(folder)
+      .filter((name) => name.endsWith(`-${reason}${EXTENSION}`))
+      .sort()
+    for (const name of made.slice(0, -kept)) {
+      rmSync(join(folder, name), { force: true })
+    }
+  }
+}
+
+/** A snapshot's details. Throws if it isn't one this version can read. */
+export function readSnapshot(path: string): SnapshotDetails {
+  return withSnapshot(path, (_, details) => details)
+}
+
+/** Opens the snapshot at `path`, only to read it, for `work`. */
+export function withSnapshot<T>(
+  path: string,
+  work: (db: DatabaseSync, details: SnapshotDetails) => T,
+): T {
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    let stored: unknown
+    try {
+      stored = JSON.parse(
+        db.prepare('SELECT details FROM snapshot_details').get()!
+          .details as string,
+      )
+    } catch (error) {
+      throw new Error(`${path} isn't a snapshot, or it's damaged.`, {
+        cause: error,
+      })
+    }
+    const format = (stored as { format?: unknown } | null)?.format
+    if (typeof format === 'number' && format > FORMAT) {
+      throw new Error(
+        `${path} was made by a newer Familiar. Run familiar update, then try again.`,
+      )
+    }
+    const details = Details.safeParse(stored)
+    if (!details.success) {
+      throw new Error(`${path} isn't a snapshot, or it's damaged.`)
+    }
+    return work(db, details.data)
+  } finally {
+    db.close()
+  }
+}
+
+/** Every snapshot in `dataDir`, newest first; one that can't be read says why. */
+export function listSnapshots(dataDir: string) {
+  const folder = snapshotsDir(dataDir)
+  if (!existsSync(folder)) {
+    return []
+  }
+  return readdirSync(folder)
+    .filter((name) => name.endsWith(EXTENSION))
+    .sort()
+    .reverse()
+    .map((file) => {
+      const path = join(folder, file)
+      const name = file.slice(0, -EXTENSION.length)
+      const { size } = statSync(path)
+      try {
+        return { name, size, details: readSnapshot(path) }
+      } catch (error) {
+        return { name, size, problem: (error as Error).message }
+      }
+    })
+}
+
+/** The snapshot `target` names: one `listSnapshots` gives, or any file. */
+export function findSnapshot(dataDir: string, target: string) {
+  const found = [
+    join(snapshotsDir(dataDir), `${target}${EXTENSION}`),
+    join(snapshotsDir(dataDir), target),
+    target,
+  ].find((path) => statSync(path, { throwIfNoEntry: false })?.isFile())
+  if (!found) {
+    throw new Error(
+      `There is no snapshot ${target}. Run familiar snapshots to see them.`,
+    )
+  }
+  return found
+}
+
+/** The Familiars `dataDir` has now, or undefined if they can't be read. */
+export function currentFamiliars(dataDir: string) {
+  try {
+    const db = new DatabaseSync(join(dataDir, DATABASE), { readOnly: true })
+    try {
+      return familiarsIn(db)
+    } finally {
+      db.close()
+    }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The Familiars in a database, read from Pi's tables: opening it through Pi
+ * could upgrade it. Only for telling the owner, so undefined if they've moved.
+ */
+function familiarsIn(db: DatabaseSync): SnapshotDetails['familiars'] {
+  try {
+    const row = db
+      .prepare(
+        `SELECT content FROM document_revisions WHERE kind = 'base' AND
+          document_id = (SELECT id FROM documents WHERE kind = 'familiar.familiars')
+          ORDER BY seq DESC LIMIT 1`,
+      )
+      .get()
+    const { familiars } = z
+      .object({
+        familiars: z.record(z.string(), z.object({ name: z.string() })),
+      })
+      .parse(JSON.parse(row!.content as string))
+    return Object.entries(familiars).map(([id, { name }]) => ({
+      id: Number(id),
+      name,
+    }))
+  } catch {
+    return undefined
+  }
+}

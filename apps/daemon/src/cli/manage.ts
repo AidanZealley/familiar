@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline/promises'
 import { ensureDataDir, resolvePaths } from '../paths.ts'
 import { openService } from './service/index.ts'
 import { readSettings, saveSettings } from '../settings.ts'
+import { restorePending } from '../snapshots/index.ts'
 import { publishedUrl, unpublish } from './tailnet.ts'
 import { describeSource, installedPackage } from './update.ts'
 
@@ -20,6 +21,12 @@ export function uninstall() {
 }
 
 export async function signIn() {
+  if (restorePending(resolvePaths().dataDir)) {
+    // It would replace the login this saves.
+    throw new Error(
+      'A restore was interrupted. Run familiar restart to finish it first.',
+    )
+  }
   const login = await import('./sign-in.ts')
   if (['linux', 'darwin', 'win32'].includes(process.platform)) {
     await openService(resolvePaths()).withStopped(() => login.signIn())

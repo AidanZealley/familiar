@@ -55,10 +55,10 @@ function platformService(options: ServiceOptions): PlatformService {
 /**
  * Waits for the service's daemon to answer on `port`, as it does once it
  * has opened its HTTP listener after starting. Throws if it doesn't within
- * about five seconds.
+ * about `seconds`.
  */
-export async function waitForService(port: number) {
-  for (let attempt = 0; attempt < 20; attempt++) {
+export async function waitForService(port: number, seconds = 5) {
+  for (let attempt = 0; attempt < seconds * 4; attempt++) {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/api/connections`, {
         signal: AbortSignal.timeout(500),

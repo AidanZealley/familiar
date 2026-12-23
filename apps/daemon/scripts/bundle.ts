@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import {
   chmod,
   cp,
@@ -38,6 +39,11 @@ const codemode = JSON.parse(
   ),
 )
 
+const codeDate = execFileSync('git', ['show', '-s', '--format=%cI', 'HEAD'], {
+  cwd: daemon,
+  encoding: 'utf8',
+}).trim()
+
 await rm(dist, { recursive: true, force: true })
 await mkdir(dist, { recursive: true })
 await build({
@@ -68,6 +74,8 @@ await writeFile(
     {
       name: 'familiar',
       version: (process.env.RELEASE_VERSION ?? '0.0.0').replace(/^v/, ''),
+      // A restore compares it with a snapshot's: `main` versions have no order.
+      codeDate,
       description: 'A personal assistant with one durable conversation',
       type: 'module',
       bin: { familiar: 'familiar.js' },

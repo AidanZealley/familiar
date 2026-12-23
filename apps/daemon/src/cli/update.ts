@@ -11,8 +11,13 @@ import { basename, dirname, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout } from 'node:timers/promises'
-import { lockHeld, takeLock } from '@familiar-ai/core/node'
+import { lockHeld } from '@familiar-ai/core/node'
 import { resolvePaths } from '../paths.ts'
+import {
+  maintenanceLock,
+  takeMaintenanceLock,
+  uninterrupted,
+} from './maintenance.ts'
 import { runNpm } from './npm.ts'
 import { readSettings } from '../settings.ts'
 import type { UpdateInfo } from '../updates.ts'
@@ -46,12 +51,12 @@ async function latestVersion(source: UpdateSource) {
 const packageUrl = (version: string) =>
   `${releases}/download/v${version}/familiar.tgz`
 
-const packageVersion = (dir: string) =>
-  (
-    JSON.parse(readFileSync(resolve(dir, 'package.json'), 'utf8')) as {
-      version: string
-    }
-  ).version
+const packageManifest = (dir: string) =>
+  JSON.parse(readFileSync(resolve(dir, 'package.json'), 'utf8')) as {
+    version: string
+    /** When its code was committed. Builds before snapshots don't say. */
+    codeDate?: string
+  }
 
 /**
  * The installed package, or undefined for a source checkout. Where it came
@@ -66,9 +71,9 @@ export function installedPackage(cliPath: string) {
   ) {
     return undefined
   }
-  const version = packageVersion(dir)
+  const { version, codeDate } = packageManifest(dir)
   const source: UpdateSource = version.includes('-main.') ? 'main' : 'release'
-  return { dir, version, source }
+  return { dir, version, codeDate, source }
 }
 
 export const describeSource = (source: UpdateSource) =>
@@ -93,8 +98,6 @@ export type UpdateRecord = {
 
 /** An update's files in the data folder. */
 const updateFiles = (dataDir: string) => ({
-  /** Held by the running update's process: at most one at a time. */
-  lock: resolve(dataDir, 'update.lock'),
   /** The current or last update's `UpdateRecord`. */
   record: resolve(dataDir, 'update.json'),
   /** npm's output for the current or last update. */
@@ -151,12 +154,7 @@ export async function update(source?: UpdateSource) {
   const from = source ?? installed.source
   const files = updateFiles(paths.dataDir)
   const folders = packageFolders(installed.dir)
-  const lock = takeLock(files.lock)
-  if (!lock.taken) {
-    throw new Error(
-      `An update is already running${lock.holder ? ` (process ${lock.holder})` : ''}.`,
-    )
-  }
+  const lock = takeMaintenanceLock(paths.dataDir)
   const record: UpdateRecord = {
     source: from,
     from: installed.version,
@@ -194,7 +192,7 @@ export async function update(source?: UpdateSource) {
       ['install', '--global', '--prefix', folders.staging, files.package],
       { stdio: ['ignore', log, log] },
     )
-    write({ phase: 'restarting', to: packageVersion(folders.staged) })
+    write({ phase: 'restarting', to: packageManifest(folders.staged).version })
     await activate(paths, folders, installed.version, record.to!)
     write({ phase: 'done', endedAt: new Date().toISOString() })
     console.log(`Updated Familiar to ${record.to}.`)
@@ -234,13 +232,7 @@ async function activate(
   const service = openService(paths)
   const registered = service.isRegistered()
   const port = readSettings(paths.dataDir).port
-  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
-  const wait = () =>
-    console.log('Finishing the update, so Familiar is left running.')
-  for (const signal of signals) {
-    process.on(signal, wait)
-  }
-  try {
+  await uninterrupted('update', async () => {
     if (!registered) {
       swap(folders.live, folders.staged, folders.previous)
       return
@@ -267,11 +259,7 @@ async function activate(
         ? `${to} didn't answer after starting, so Familiar went back to ${from}.`
         : `${to} didn't answer after starting, and ${from} didn't either once it was put back. Run familiar logs to see why.`,
     )
-  } finally {
-    for (const signal of signals) {
-      process.off(signal, wait)
-    }
-  }
+  })
 }
 
 /**
@@ -340,7 +328,7 @@ export function lastUpdate(dataDir: string): LastUpdate | undefined {
   const files = updateFiles(dataDir)
   // The lock before the record: an update writes its last phase before it
   // lets go, so a held lock and an unfinished record mean it's still running.
-  const running = lockHeld(files.lock)
+  const running = lockHeld(maintenanceLock(dataDir))
   const record = readJson<UpdateRecord>(files.record)
   if (!record) {
     return undefined
