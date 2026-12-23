@@ -98,6 +98,50 @@ test('a destructive tool waits for approval; approving runs it once', async () =
   ).rejects.toThrow('no longer waiting')
 })
 
+test('calls one script makes at once each ask, and each answer decides only its own', async () => {
+  const host = await setup()
+  await host
+    .workspace()
+    .connections.updateToolSettings(
+      { kind: 'plugin', name: 'house' },
+      'light',
+      {
+        askBeforeRunning: true,
+      },
+    )
+  const script =
+    "return (await Promise.allSettled([tools.unlock({ what: 'door' }), tools.light({ what: 'hall' })])).map(({ status }) => status).join()"
+  const results: string[] = []
+  host.faux.setResponses([
+    fauxAssistantMessage(fauxToolCall('codemode', { code: script }), {
+      stopReason: 'toolUse',
+    }),
+    (context) => {
+      results.push(JSON.stringify(context.messages.at(-1)))
+      return fauxAssistantMessage('Done')
+    },
+  ])
+  const entry = await host.dm().post({
+    author: { id: 'aidan', name: 'aidan' },
+    text: 'Both',
+    requestId: 'both',
+  })
+  const questions = await vi.waitFor(async () => {
+    const waiting = await asked(host.dm())
+    expect(waiting).toHaveLength(2)
+    return waiting
+  })
+  for (const { familiar, id, ...question } of questions) {
+    await host.workspace().questions.answer(familiar, id, {
+      action:
+        'tool' in question && question.tool === 'light' ? 'accept' : 'decline',
+    })
+  }
+  await resultOf(host, entry)
+  expect(host.ran).toEqual(['light'])
+  expect(results[0]).toContain('rejected,fulfilled')
+})
+
 test('declining tells the model; non-destructive and unannotated tools run by default', async () => {
   const host = await setup()
   const results: string[] = []
