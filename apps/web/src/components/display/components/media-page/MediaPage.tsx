@@ -28,7 +28,14 @@ export const MediaPage = ({
   const column = (
     <>
       <div className="w-full px-4 pt-5">
-        <NameLine name={familiar.name} mood={mood} className="text-[20px]" />
+        {talk?.failure ? (
+          // There's no room for both.
+          <p role="alert" className="text-[20px] leading-tight font-medium">
+            {talk.failure}
+          </p>
+        ) : (
+          <NameLine name={familiar.name} mood={mood} className="text-[20px]" />
+        )}
         <p
           className={cn(
             'mt-3 text-[20px] leading-[1.25] wrap-break-word',
@@ -57,7 +64,7 @@ export const MediaPage = ({
           <>
             <div className="mb-auto flex shrink-0">
               <HomeKey onClick={onHome} />
-              <TalkKey talk={talk} className="border-b" narrow />
+              <TalkKey talk={talk} className="border-b" />
             </div>
             <button
               aria-label="Read the whole message"

@@ -48,7 +48,7 @@ const NOT_LISTENING: Record<Exclude<Listened, 'listening'>, string> = {
   starting: 'Already starting to listen.',
   busy: 'The speaker here is busy.',
   unavailable: 'Nothing here can listen just now.',
-  'no-response': 'The speaker here isn’t listening. Is its microphone off?',
+  'no-response': 'The speaker’s microphone may be off.',
 }
 
 /**

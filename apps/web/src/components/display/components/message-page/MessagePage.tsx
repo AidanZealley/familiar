@@ -40,7 +40,8 @@ export const MessagePage = ({
           <NameLine
             name={familiar.name}
             mood={mood}
-            className="h-full min-w-0 flex-1 px-8"
+            note={talk?.failure}
+            className="h-full min-w-0 flex-1 pr-6 pl-8"
           />
           <TalkKey talk={talk} />
         </div>
