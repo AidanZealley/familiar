@@ -14,7 +14,9 @@ import { takeLock } from '@familiar-ai/core/node'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { resolvePaths } from '../paths.ts'
 import { listSnapshots } from '../snapshots/index.ts'
+import { takeMaintenanceLock } from './maintenance.ts'
 import { runNpm } from './npm.ts'
+import { putBack } from './put-back.ts'
 import { openService } from './service/index.ts'
 import { lastUpdate, update } from './update.ts'
 
@@ -24,6 +26,10 @@ vi.mock('./service/index.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./service/index.ts')>()),
   openService: vi.fn(),
 }))
+vi.mock('./put-back.ts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./put-back.ts')>()
+  return { ...real, putBack: vi.fn(real.putBack) }
+})
 vi.mock('node:timers/promises', () => ({ setTimeout: async () => {} }))
 
 let root: string
@@ -158,7 +164,7 @@ test('stays on the source its version names, unless told to switch', async () =>
 test("a version that doesn't answer after starting is rolled back", async () => {
   starts = (version) => version !== '0.5.0'
   await expect(update()).rejects.toThrow(
-    "0.5.0 didn't answer after starting, so Familiar went back to 0.4.3.",
+    "0.5.0 didn't start: It didn't answer after starting. Familiar went back to 0.4.3.",
   )
   expect(events).toEqual([
     'download',
@@ -240,6 +246,40 @@ test("a new version that changed the data and then doesn't answer is rolled back
   expect(record().error).toContain('Your data is as it was')
 })
 
+test("a new version that can't even be started is rolled back too", async () => {
+  write('mine')
+  vi.mocked(openService).mockReturnValue({
+    isRegistered: () => true,
+    // Nothing to stop once registering failed.
+    stop: () => {
+      if (live() === '0.5.0') {
+        throw new Error('not loaded')
+      }
+    },
+    start: () => events.push(`start ${live()}`),
+    install: () => {
+      write('upgraded')
+      throw new Error('systemctl failed')
+    },
+  } as never)
+  await expect(update()).rejects.toThrow(
+    "0.5.0 didn't start: systemctl failed. Familiar went back to 0.4.3. Your data is as it was",
+  )
+  expect(events.slice(-2)).toEqual(['start 0.4.3', 'answered 0.4.3'])
+  expect(notes()).toEqual(['mine'])
+  expect(live()).toBe('0.4.3')
+})
+
+test('without room for both, the old data comes before what the new version left', async () => {
+  write('mine')
+  upgrading()
+  starts = (version) => version !== '0.5.0'
+  vi.mocked(putBack).mockRejectedValueOnce(new Error('ENOSPC'))
+  await expect(update()).rejects.toThrow("There wasn't room to keep")
+  expect(notes()).toEqual(['mine'])
+  expect(saved()).toEqual({ 'before-update': ['mine'] })
+})
+
 test("the old version is put back even if the data can't be", async () => {
   write('mine')
   upgrading()
@@ -302,6 +342,11 @@ test('one update at a time, and an abandoned one reads as interrupted', async ()
     lock.release()
   }
   expect(lastUpdate(dataDir())?.phase).toBe('interrupted')
+
+  // Nor does it read as running while something else, such as a snapshot, is.
+  const other = takeMaintenanceLock(dataDir())
+  expect(lastUpdate(dataDir())?.phase).toBe('interrupted')
+  other.release()
 })
 
 test('source checkouts cannot install a second copy through update', async () => {

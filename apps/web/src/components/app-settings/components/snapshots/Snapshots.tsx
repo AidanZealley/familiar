@@ -11,6 +11,7 @@ import {
   snapshotsQuery,
   startRestore,
   takeSnapshot,
+  type RestoreEffect,
   type Snapshot,
 } from '@/lib/snapshots'
 import { DeleteDialog } from './components/delete-dialog'
@@ -35,29 +36,34 @@ export const Snapshots = () => {
     onSettled: () => queryClient.invalidateQueries(snapshotsQuery),
   })
   const start = useMutation({
-    mutationFn: (name: string) => startRestore(name, info?.restore?.startedAt),
-    onSuccess: (started) =>
-      queryClient.setQueryData(snapshotsQuery.queryKey, started),
+    mutationFn: ({ name, effect }: { name: string; effect: RestoreEffect }) =>
+      startRestore(name, effect, info?.restore?.startedAt),
+    onSuccess: (started) => {
+      queryClient.setQueryData(snapshotsQuery.queryKey, started)
+      // A quick one is over before its record is seen running.
+      if (started.restore?.phase === 'done') {
+        window.location.reload()
+      }
+    },
   })
   const phase = info?.restore?.phase
-  // From asking for one, as a quick one is over before its record is seen.
-  const restoring = start.isPending || isRestoring(info?.restore)
+  const running = isRestoring(info?.restore)
 
   // Everything on the page is from before the restore, so it starts again.
   const watched = useRef(false)
   useEffect(() => {
-    if (restoring) {
+    if (running) {
       watched.current = true
     } else if (watched.current && phase === 'done') {
       window.location.reload()
     }
-  }, [restoring, phase])
+  }, [running, phase])
 
   if (!info) {
     return null
   }
   const { snapshots, nightlyProblem, restore } = info
-  if (restoring) {
+  if (start.isPending || running) {
     return <RestoreProgress />
   }
   const latest = snapshots.find(({ made }) => made)?.made
@@ -123,9 +129,9 @@ export const Snapshots = () => {
           service={info.service}
           open={asking.open}
           onClose={close}
-          onRestore={() => {
+          onRestore={(effect) => {
             close()
-            start.mutate(asking.snapshot.name)
+            start.mutate({ name: asking.snapshot.name, effect })
           }}
         />
       )}

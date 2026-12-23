@@ -13,6 +13,7 @@ export {
   listSnapshots,
   readSnapshot,
   restoreEffect,
+  snapshotPath,
   snapshotsDir,
   type RestoreEffect,
   type SnapshotCode,

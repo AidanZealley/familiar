@@ -91,6 +91,11 @@ export function prepareRestore(dataDir: string, path: string) {
     flush(database)
     writeFileSync(join(folder, LIST), JSON.stringify(written))
     flush(join(folder, LIST))
+    // Every folder too, or a power cut could lose a file that's in one, which
+    // finishing the restore would take as already moved.
+    for (const inside of foldersOf(written)) {
+      flushFolder(join(files, inside))
+    }
     flushFolder(folder)
   } catch (error) {
     discardRestore(dataDir)
@@ -116,16 +121,15 @@ export function finishRestore(dataDir: string) {
   if (existsSync(list)) {
     const paths = JSON.parse(readFileSync(list, 'utf8')) as string[]
     const kept = new Set(paths)
-    for (const file of savedFiles(dataDir)) {
-      if (!kept.has(file)) {
-        rmSync(join(dataDir, file))
-      }
+    const removed = savedFiles(dataDir).filter((file) => !kept.has(file))
+    for (const file of removed) {
+      rmSync(join(dataDir, file))
     }
     for (const file of paths) {
       // One that's gone was moved before this was cut off.
       if (at(join(folder, 'files', file))) {
         makeWay(dataDir, file)
-        renameSync(join(folder, 'files', file), join(dataDir, file))
+        move(join(folder, 'files', file), join(dataDir, file))
       }
     }
     const database = join(folder, 'files', DATABASE)
@@ -136,10 +140,48 @@ export function finishRestore(dataDir: string) {
       }
       renameSync(database, join(dataDir, DATABASE))
     }
-    flushFolder(dataDir)
+    // All of it on the disk before what would finish it is gone.
+    for (const inside of foldersOf([...removed, ...paths])) {
+      const changed = join(dataDir, inside)
+      if (existsSync(changed)) {
+        flushFolder(changed)
+      }
+    }
     rmSync(list)
   }
   rmSync(folder, { recursive: true, force: true })
+}
+
+/** The folders `files` are in, up to the top one, as paths from it. */
+function foldersOf(files: string[]) {
+  const folders = new Set(['.'])
+  for (const file of files) {
+    for (let at = dirname(file); at !== '.'; at = dirname(at)) {
+      folders.add(at)
+    }
+  }
+  return folders
+}
+
+/**
+ * Moves the file at `from` to `to`, which is on another disk when the owner's
+ * plugins folder is a link to one. Then it's copied, but still appears at `to`
+ * whole, and is gone from `from` only after.
+ */
+function move(from: string, to: string) {
+  try {
+    renameSync(from, to)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') {
+      throw error
+    }
+    const temporary = `${to}.restoring`
+    copyFileSync(from, temporary)
+    flush(temporary)
+    renameSync(temporary, to)
+    flushFolder(dirname(to))
+    rmSync(from)
+  }
 }
 
 /**
@@ -149,6 +191,11 @@ export function finishRestore(dataDir: string) {
  */
 function makeWay(dataDir: string, file: string) {
   const parts = file.split('/')
+  const top = join(dataDir, parts[0]!)
+  if (parts.length > 1 && at(top) && !existsSync(top)) {
+    // A link whose folder is gone, such as on a disk that's not there now.
+    rmSync(top)
+  }
   for (let depth = 2; depth < parts.length; depth++) {
     const folder = join(dataDir, ...parts.slice(0, depth))
     if (at(folder)?.isDirectory() === false) {

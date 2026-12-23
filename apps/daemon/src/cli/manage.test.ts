@@ -28,6 +28,7 @@ const restart = vi.fn()
 const terminal = { question: vi.fn(), close: vi.fn() }
 const withStopped = vi.fn(async (run: () => Promise<void>) => run())
 let prefix: string
+const dataDir = () => resolve(prefix, 'data')
 const packageDir = () =>
   resolve(
     prefix,
@@ -43,6 +44,7 @@ const install = (version: string) =>
 beforeEach(() => {
   prefix = mkdtempSync(resolve(tmpdir(), 'familiar-prefix-'))
   mkdirSync(packageDir(), { recursive: true })
+  mkdirSync(dataDir())
   install('0.4.3')
   vi.clearAllMocks()
   isRunning.mockReturnValue(true)
@@ -54,9 +56,9 @@ beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.mocked(resolvePaths).mockReturnValue({
     cliPath: resolve(packageDir(), 'familiar.js'),
-    dataDir: '/private/data',
-    pluginsDir: '/private/data/plugins',
-    avatarsDir: '/private/data/avatars',
+    dataDir: dataDir(),
+    pluginsDir: `${dataDir()}/plugins`,
+    avatarsDir: `${dataDir()}/avatars`,
     webDir: '/web',
   })
   vi.mocked(openService).mockReturnValue({
@@ -83,7 +85,7 @@ test('uninstall removes the service and matching publication while preserving da
   expect(remove).toHaveBeenCalledOnce()
   expect(unpublish).toHaveBeenCalledWith(4325)
   expect(console.log).toHaveBeenCalledWith(
-    expect.stringContaining('Your data remains in /private/data'),
+    expect.stringContaining(`Your data remains in ${dataDir()}`),
   )
 })
 
@@ -95,7 +97,7 @@ test('explicit sign-in suspends the daemon to avoid competing credential writers
 
 test('status reports the saved name, matching service and existing URLs without changing anything', () => {
   status()
-  expect(readSettings).toHaveBeenCalledWith('/private/data', {})
+  expect(readSettings).toHaveBeenCalledWith(dataDir(), {})
   expect(console.log).toHaveBeenCalledWith(
     'Version: 0.4.3, updates from the latest release',
   )
@@ -107,13 +109,28 @@ test('status reports the saved name, matching service and existing URLs without 
   expect(restart).not.toHaveBeenCalled()
 })
 
+test('rename keeps what a restore put in place while it asked', async () => {
+  terminal.question.mockImplementation(async () => {
+    vi.mocked(readSettings).mockReturnValue({
+      ...readSettings(dataDir(), {}),
+      explicit: { name: 'Familiar', port: 4400 },
+    })
+    return 'Willow'
+  })
+  await rename()
+  expect(saveSettings).toHaveBeenLastCalledWith(dataDir(), {
+    name: 'Willow',
+    port: 4400,
+  })
+})
+
 test('rename saves only the name and restarts the service only if it was running', async () => {
   vi.mocked(readSettings).mockReturnValue({
-    ...readSettings('/private/data', {}),
+    ...readSettings(dataDir(), {}),
     explicit: { name: 'Familiar', model: 'chosen-model', port: 4325 },
   })
   await rename('Willow')
-  expect(saveSettings).toHaveBeenLastCalledWith('/private/data', {
+  expect(saveSettings).toHaveBeenLastCalledWith(dataDir(), {
     name: 'Willow',
     model: 'chosen-model',
     port: 4325,
@@ -127,7 +144,7 @@ test('rename saves only the name and restarts the service only if it was running
 test('rename asks for a name, keeps the old one on an empty reply, and refuses a blank one', async () => {
   await rename()
   expect(terminal.question).toHaveBeenCalledWith('New name [Familiar]: ')
-  expect(saveSettings).toHaveBeenCalledWith('/private/data', { name: 'Scout' })
+  expect(saveSettings).toHaveBeenCalledWith(dataDir(), { name: 'Scout' })
   vi.mocked(saveSettings).mockClear()
   terminal.question.mockResolvedValue('')
   await rename()

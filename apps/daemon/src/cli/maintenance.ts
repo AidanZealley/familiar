@@ -1,5 +1,6 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
 import { lockHeld, takeLock } from '@familiar-ai/core/node'
 
 /**
@@ -17,7 +18,53 @@ export function takeMaintenanceLock(dataDir: string) {
       `An update, snapshot or restore is already running${lock.holder ? ` (process ${lock.holder})` : ''}.`,
     )
   }
+  // Holding it proves nothing else runs, so whatever these say does was cut
+  // off. Left as they are, they'd read as this one's progress.
+  for (const name of ['update.json', 'restore.json']) {
+    const file = resolve(dataDir, name)
+    const record = readJson<{ phase: string }>(file)
+    if (record && !isFinal(record.phase)) {
+      keepRecord(file, { ...record, phase: 'interrupted' })
+    }
+  }
   return lock
+}
+
+/**
+ * Takes the maintenance lock for `work` on the settings or logins, so a
+ * restore can't replace them halfway. A nightly snapshot holds it for only a
+ * moment, so this waits a little first.
+ */
+export async function withMaintenanceLock<T>(
+  dataDir: string,
+  work: () => T | Promise<T>,
+) {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    if (!lockHeld(maintenanceLock(dataDir))) {
+      break
+    }
+    await setTimeout(250)
+  }
+  const lock = takeMaintenanceLock(dataDir)
+  try {
+    return await work()
+  } finally {
+    lock.release()
+  }
+}
+
+const isFinal = (phase: string) =>
+  ['done', 'failed', 'interrupted'].includes(phase)
+
+function readJson<T>(file: string) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as T
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return undefined
+    }
+    throw error
+  }
 }
 
 /**
@@ -37,7 +84,7 @@ export function keepRecord<T extends object>(file: string, record: T) {
 
 /**
  * The record in `file`, if there is one. Work that stopped part way, its
- * process gone, reads as `interrupted`; that is never stored.
+ * process gone, reads as `interrupted`, which the next to take the lock stores.
  */
 export function readRecord<T extends { phase: string }>(
   dataDir: string,
@@ -46,17 +93,13 @@ export function readRecord<T extends { phase: string }>(
   // The lock before the record: work writes its last phase before it lets
   // go, so a held lock and an unfinished record mean it's still running.
   const running = lockHeld(maintenanceLock(dataDir))
-  let record: T
-  try {
-    record = JSON.parse(readFileSync(file, 'utf8')) as T
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return undefined
+  const record = readJson<T>(file)
+  return (
+    record && {
+      ...record,
+      phase: isFinal(record.phase) || running ? record.phase : 'interrupted',
     }
-    throw error
-  }
-  const final = record.phase === 'done' || record.phase === 'failed'
-  return { ...record, phase: final || running ? record.phase : 'interrupted' }
+  )
 }
 
 /**

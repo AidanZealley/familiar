@@ -14,6 +14,7 @@ import { setTimeout } from 'node:timers/promises'
 import { DATABASE } from '../data-files.ts'
 import { resolvePaths } from '../paths.ts'
 import { createSnapshot, type SnapshotCode } from '../snapshots/index.ts'
+import { changeover } from './changeover.ts'
 import {
   keepRecord,
   readRecord,
@@ -242,35 +243,39 @@ async function activate(
       swap(folders.live, folders.staged, folders.previous)
       return
     }
-    service.stop()
     let before: string | undefined
-    try {
-      before = saveData(paths.dataDir, from)
-      swap(folders.live, folders.staged, folders.previous)
-    } catch (error) {
-      service.start()
-      throw error
+    let data = ''
+    const outcome = await changeover({
+      service,
+      change: () => {
+        before = saveData(paths.dataDir, from)
+        swap(folders.live, folders.staged, folders.previous)
+      },
+      // Registered afresh, which starts it, so a registration from an older
+      // version, such as one without the data folder as its working
+      // directory, doesn't outlive the update.
+      start: () => service.install(),
+      answers: () => answers(port, to.version),
+      undo: () => async () => {
+        // The data first: cut off between the two, the new version can start
+        // on the old data, but the old one may not start on the new.
+        data = before
+          ? await returnData(paths.dataDir, before, to)
+          : 'There was no data to put back.'
+        swap(folders.live, folders.previous, folders.staged)
+      },
+      answersAfterUndo: () => answers(port, from.version),
+    })
+    if (outcome) {
+      const { failure, recovered } = outcome
+      const why = `${to.version} didn't start: ${reasonOf(failure)}`
+      throw new Error(
+        recovered
+          ? `${why} Familiar went back to ${from.version}. ${data}`
+          : `${why} Familiar went back to ${from.version}, but that didn't start either. ${data} Run familiar logs to see why.`,
+        { cause: failure },
+      )
     }
-    // Registered afresh, which starts it, so a registration from an older
-    // version, such as one without the data folder as its working
-    // directory, doesn't outlive the update.
-    service.install()
-    if (await answers(port, to.version)) {
-      return
-    }
-    service.stop()
-    // The data first: cut off between the two, the new version can start on
-    // the old data, but the old one may not start on the new.
-    const data = before
-      ? await returnData(paths.dataDir, before, to)
-      : 'There was no data to put back.'
-    swap(folders.live, folders.previous, folders.staged)
-    service.start()
-    throw new Error(
-      (await answers(port, from.version))
-        ? `${to.version} didn't answer after starting, so Familiar went back to ${from.version}. ${data}`
-        : `${to.version} didn't answer after starting, and ${from.version} didn't either once it was put back. ${data} Run familiar logs to see why.`,
-    )
   })
 }
 
@@ -300,14 +305,26 @@ function saveData(dataDir: string, code: SnapshotCode) {
  * version is put back whatever happens here.
  */
 async function returnData(dataDir: string, before: string, to: SnapshotCode) {
+  let left: string | undefined
   let kept: string
   try {
-    kept = `What ${to.version} left is kept as ${basename(createSnapshot(dataDir, 'failed-update', to), '.snapshot')}.`
+    left = createSnapshot(dataDir, 'failed-update', to)
+    kept = `What ${to.version} left is kept as ${basename(left, '.snapshot')}.`
   } catch (error) {
     kept = `What ${to.version} left couldn't be kept: ${reasonOf(error)}`
   }
   try {
-    await putBack(dataDir, before)
+    try {
+      await putBack(dataDir, before)
+    } catch (error) {
+      if (!left) {
+        throw error
+      }
+      // The disk may have had room for only one of them: this one matters.
+      rmSync(left, { force: true })
+      kept = `There wasn't room to keep what ${to.version} left.`
+      await putBack(dataDir, before)
+    }
     return `Your data is as it was before the update. ${kept}`
   } catch (error) {
     return `Your data couldn't be put back: ${reasonOf(error)} To try again, run familiar restore ${basename(before, '.snapshot')}.`
@@ -351,14 +368,14 @@ async function answers(port: number, version: string) {
       } else if (
         ((await response.json()) as UpdateInfo).installed?.version === version
       ) {
-        return true
+        return
       }
     } catch {
       // Not listening yet.
     }
     await setTimeout(250)
   }
-  return false
+  throw new Error("It didn't answer after starting")
 }
 
 async function fetchTo(url: string, file: string) {

@@ -113,7 +113,9 @@ Not included:
 - **Files sent in chats or exported from computers**, which Familiar deletes after 30 days and a day.
 - **`node_modules` and links inside your plugins folder**, and anything else tools wrote to the data directory. A restore leaves them where they are.
 
-A snapshot made by a newer version than the one installed is refused, as its data may have changed shape. Update first.
+A snapshot made by a newer version than the one installed is refused, as its data may have changed shape. Update first. This compares when each version was built, which source checkouts and versions from before snapshots don't record, so those aren't checked.
+
+Only restore snapshots you trust. One brings back its plugins, which Familiar runs as you. If your plugins folder is a link, a restore changes the files where it leads.
 
 ### Backing up
 

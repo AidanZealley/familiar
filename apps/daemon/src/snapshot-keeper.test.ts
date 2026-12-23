@@ -123,8 +123,9 @@ test('the routes list, take, delete and restore, one thing at a time', async () 
     { dataDir, nightlyProblem: () => null, take },
     updater,
   )
-  const send = async (method: string, path: string) =>
-    (await app.request(path, { method })).status
+  const send = async (method: string, path: string, body?: object) =>
+    (await app.request(path, { method, body: body && JSON.stringify(body) }))
+      .status
   const list = async () =>
     (await (await app.request('/')).json()) as SnapshotsInfo
 
@@ -152,8 +153,12 @@ test('the routes list, take, delete and restore, one thing at a time', async () 
   expect(await send('POST', `/${name}/restore`)).toBe(400)
   expect(updater.restore).not.toHaveBeenCalled()
   info.service = true
-  expect(await send('POST', `/${name}/restore`)).toBe(202)
-  expect(updater.restore).toHaveBeenCalledExactlyOnceWith(name)
+  // Not what the owner was told: here, which Familiars go isn't known.
+  expect(await send('POST', `/${name}/restore`, { removes: [7] })).toBe(409)
+  expect(await send('POST', `/${name}/restore`, { removes: null })).toBe(202)
+  expect(updater.restore).toHaveBeenCalledExactlyOnceWith(
+    join(dataDir, 'snapshots', `${name}.snapshot`),
+  )
 
   expect(await send('DELETE', `/${name}`)).toBe(200)
   expect((await list()).snapshots).toEqual([])

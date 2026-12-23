@@ -4,7 +4,7 @@ import { macosService } from './macos.ts'
 import { windowsService } from './windows.ts'
 import type { ServiceOptions } from './types.ts'
 
-type PlatformService = ReturnType<typeof linuxService>
+export type PlatformService = ReturnType<typeof linuxService>
 
 /**
  * Runs `work` with the daemon stopped, so it can't race it, such as for its

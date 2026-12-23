@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import { lockHeld } from '@familiar-ai/core/node'
 import { Hono } from 'hono'
 import { maintenanceLock, takeMaintenanceLock } from './cli/maintenance.ts'
@@ -7,9 +7,10 @@ import { lastRestore, type LastRestore } from './cli/snapshots.ts'
 import { resolvePaths } from './paths.ts'
 import {
   deleteSnapshot,
-  findSnapshot,
   listSnapshots,
   restoreEffect,
+  snapshotPath,
+  type RestoreEffect,
 } from './snapshots/index.ts'
 import { startJob, type Updater } from './updates.ts'
 
@@ -140,8 +141,8 @@ const messageOf = (error: unknown) =>
 /**
  * Mounted at `/snapshots`: `GET` the `SnapshotsInfo`, `POST` to take one,
  * and on each, `GET /:name/effect` for what restoring it would do, `DELETE`,
- * and `POST /:name/restore`, which needs this daemon to be the installed
- * service. One thing changes them at a time: the rest answer 409.
+ * and `POST { removes } /:name/restore`, which needs this daemon to be the
+ * installed service, and `removes` to be the Familiars it still removes. One thing changes them at a time: the rest answer 409.
  */
 export function snapshotRoutes(keeper: SnapshotKeeper, updater: Updater) {
   const { dataDir } = keeper
@@ -190,7 +191,7 @@ export function snapshotRoutes(keeper: SnapshotKeeper, updater: Updater) {
     .get('/:name/effect', (c) => {
       try {
         return c.json(
-          restoreEffect(dataDir, findSnapshot(dataDir, c.get('name'))),
+          restoreEffect(dataDir, snapshotPath(dataDir, c.get('name'))),
         )
       } catch (error) {
         return c.json({ error: messageOf(error) }, 500)
@@ -212,11 +213,39 @@ export function snapshotRoutes(keeper: SnapshotKeeper, updater: Updater) {
         return c.json({ error: messageOf(error) }, 500)
       }
     })
-    .post('/:name/restore', (c) =>
-      busy()
-        ? c.json(BUSY, 409)
-        : startJob(c, updater.info(), 'restore', () =>
-            updater.restore(c.get('name')),
-          ),
-    )
+    .post('/:name/restore', async (c) => {
+      if (busy()) {
+        return c.json(BUSY, 409)
+      }
+      // By path, so the command can't take it for another file.
+      const path = snapshotPath(dataDir, c.get('name'))
+      const { removes } = await c.req
+        .json<{ removes?: unknown }>()
+        .catch(() => ({ removes: undefined }))
+      const info = updater.info()
+      try {
+        if (
+          info.service &&
+          !isDeepStrictEqual(removes, removesOf(restoreEffect(dataDir, path)))
+        ) {
+          return c.json(
+            {
+              error:
+                'Your Familiars have changed since you were asked. Check what restoring removes, then try again.',
+            },
+            409,
+          )
+        }
+      } catch (error) {
+        return c.json({ error: messageOf(error) }, 500)
+      }
+      const last = lastRestore(dataDir)?.startedAt ?? null
+      const answer = startJob(c, info, 'restore', () => updater.restore(path))
+      // The one before it, so the page can tell when this one's record is there.
+      return answer.status === 202 ? c.json({ last }, 202) : answer
+    })
 }
+
+/** The Familiars a restore removes, by ID, as the owner agrees to them. */
+const removesOf = ({ removed }: RestoreEffect) =>
+  removed?.map(({ id }) => id) ?? null

@@ -20,6 +20,7 @@ import {
   type SnapshotCode,
   type SnapshotDetails,
 } from '../snapshots/index.ts'
+import { changeover } from './changeover.ts'
 import {
   keepRecord,
   readRecord,
@@ -231,14 +232,9 @@ async function replaceData(
   evenIfDamaged: boolean,
 ) {
   const service = openService(resolvePaths())
-  // Registered, not running: one that keeps crashing is between the two.
-  const registered = service.isRegistered()
-  const port = readSettings(dataDir, {}).port
-  if (registered) {
-    service.stop()
-  }
+  const port = portOf(dataDir)
   let before: string | undefined
-  try {
+  const change = async () => {
     before = await withDataDir(dataDir, () => {
       // An earlier one that was cut off, so what's saved now is whole.
       finishRestore(dataDir)
@@ -246,33 +242,30 @@ async function replaceData(
       applyRestore(dataDir)
       return saved
     })
-  } catch (error) {
-    if (registered) {
-      service.start()
-    }
-    throw error
   }
-  if (!registered) {
+  // Registered, not running: one that keeps crashing is between the two.
+  if (!service.isRegistered()) {
+    await change()
     console.log('Restored. Run familiar to set up and start the service.')
     return
   }
-  service.start()
-  const restored = readSettings(dataDir, {}).port
-  try {
-    await waitForService(restored, 30)
-  } catch (error) {
-    if (!before) {
-      throw error
-    }
-    service.stop()
-    await putBack(dataDir, before)
-    service.start()
-    await waitForService(port, 30)
+  const outcome = await changeover({
+    service,
+    change,
+    // Whichever data is there by then says the port.
+    answers: () => waitForService(readSettings(dataDir, {}).port, 30),
+    undo: () => {
+      const saved = before
+      return saved ? () => putBack(dataDir, saved) : undefined
+    },
+  })
+  if (outcome) {
     throw new Error(
-      "Familiar didn't answer with that snapshot, so it went back to the data it had. Run familiar logs to see why.",
-      { cause: error },
+      `Familiar didn't start with that snapshot, so ${outcome.recovered ? 'it went back to the data it had' : "the data it had was put back, but it still didn't start"}. Run familiar logs to see why.`,
+      { cause: outcome.failure },
     )
   }
+  const restored = portOf(dataDir)
   console.log('Restored, and Familiar is running.')
   if (before) {
     console.log(`To undo it: familiar restore ${basename(before, '.snapshot')}`)
@@ -281,6 +274,15 @@ async function replaceData(
     console.log(
       `Familiar is now on port ${restored}. Run familiar to publish it on your tailnet again.`,
     )
+  }
+}
+
+/** The port the data in `dataDir` says, unless its settings are damaged. */
+function portOf(dataDir: string) {
+  try {
+    return readSettings(dataDir, {}).port
+  } catch {
+    return undefined
   }
 }
 

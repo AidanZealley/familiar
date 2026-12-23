@@ -3,6 +3,8 @@ import { startRestore } from './snapshots'
 
 const answers: (() => Response)[] = []
 const says = (restore: object | null) => () => Response.json({ restore })
+const accepts = (last: string) => () => Response.json({ last }, { status: 202 })
+const effect = { fromAnother: false, removed: [] }
 const down = () => {
   throw new TypeError('Failed to fetch')
 }
@@ -26,20 +28,27 @@ const outcome = async (promise: Promise<unknown>, ms: number) => {
 test('follows a restore however long Familiar is stopped, to its record', async () => {
   const last = { startedAt: 'before', phase: 'done' }
   const done = { startedAt: 'now', phase: 'done' }
-  answers.push(says(null), says(last), ...Array(90).fill(down), says(done))
-  expect(await outcome(startRestore('a', 'before'), 100_000)).toEqual({
+  answers.push(
+    accepts('before'),
+    says(last),
+    ...Array(90).fill(down),
+    says(done),
+  )
+  expect(await outcome(startRestore('a', effect, 'before'), 100_000)).toEqual({
     restore: done,
   })
 })
 
 test('gives up when Familiar keeps answering and none starts', async () => {
-  answers.push(says({ startedAt: 'before', phase: 'done' }))
-  expect(await outcome(startRestore('a', 'before'), 70_000)).toContain(
+  // Another device's, since this page last looked.
+  const other = { startedAt: 'other', phase: 'done' }
+  answers.push(accepts('other'), says(other))
+  expect(await outcome(startRestore('a', effect, 'before'), 70_000)).toContain(
     "didn't start",
   )
 })
 
 test('says why Familiar refused', async () => {
   answers.push(() => Response.json({ error: 'Busy.' }, { status: 409 }))
-  expect(await outcome(startRestore('a'), 0)).toBe('Busy.')
+  expect(await outcome(startRestore('a', effect), 0)).toBe('Busy.')
 })

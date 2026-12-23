@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
   readFileSync,
   rmSync,
   statSync,
@@ -10,7 +11,6 @@ import {
   truncateSync,
   writeFileSync,
 } from 'node:fs'
-import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -28,7 +28,11 @@ import {
 } from './index.ts'
 
 /** How many more changes to the disk succeed before one fails. */
-const disk = vi.hoisted(() => ({ left: Infinity }))
+const disk = vi.hoisted(() => ({
+  left: Infinity,
+  /** A folder on another disk, which nothing can be renamed into. */
+  other: undefined as string | undefined,
+}))
 vi.mock('node:fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs')>()
   const failing =
@@ -40,7 +44,15 @@ vi.mock('node:fs', async (importOriginal) => {
       return change(...args)
     }
   const changes = {
-    renameSync: failing(real.renameSync),
+    renameSync: failing((from: string, to: string) => {
+      const inOther = (path: string) =>
+        disk.other !== undefined &&
+        real.realpathSync(dirname(path)).startsWith(disk.other)
+      if (inOther(from) !== inOther(to)) {
+        throw Object.assign(new Error('cross-device'), { code: 'EXDEV' })
+      }
+      real.renameSync(from, to)
+    }),
     rmSync: failing(real.rmSync),
     writeFileSync: failing(real.writeFileSync as never),
     copyFileSync: failing(real.copyFileSync),
@@ -81,6 +93,7 @@ const state = () => {
 
 beforeEach(() => {
   disk.left = Infinity
+  disk.other = undefined
   dataDir = mkdtempSync(join(tmpdir(), 'familiar-snapshots-'))
   const db = database()
   db.exec(
@@ -131,44 +144,63 @@ test('a snapshot taken while Familiar writes has its newest messages, and restor
   ).toBe(false)
 })
 
-test('a restore cut off after any step is finished by the next start, and before it is decided changes nothing', () => {
-  const path = createSnapshot(dataDir, 'manual')
-  const wanted = state()
-  change()
-  const changed = state()
-  let decidedAt: number | undefined
-  let steps = 0
-  for (; ; steps++) {
-    // Back to the changed data each time.
-    prepareRestore(dataDir, path)
-    applyRestore(dataDir)
+test.each([
+  ['', false],
+  [', with plugins kept on another disk', true],
+])(
+  'a restore cut off after any step is finished by the next start, and before it is decided changes nothing%s',
+  (_, linked) => {
+    if (linked) {
+      disk.other = realpathSync(
+        mkdtempSync(join(tmpdir(), 'familiar-other-disk-')),
+      )
+      rmSync(join(dataDir, 'plugins'), { recursive: true })
+      symlinkSync(disk.other, join(dataDir, 'plugins'), 'junction')
+      put('plugins/tides.ts', 'export default tides')
+      put('plugins/lib/moon.ts', 'moon')
+    }
+    const path = createSnapshot(dataDir, 'manual')
+    const wanted = state()
     change()
-
-    disk.left = steps
-    let cutOff = false
-    try {
+    const changed = state()
+    let decidedAt: number | undefined
+    let steps = 0
+    for (; ; steps++) {
+      // Back to the changed data each time.
       prepareRestore(dataDir, path)
       applyRestore(dataDir)
-    } catch {
-      cutOff = true
+      change()
+
+      disk.left = steps
+      let cutOff = false
+      try {
+        prepareRestore(dataDir, path)
+        applyRestore(dataDir)
+      } catch {
+        cutOff = true
+      }
+      disk.left = Infinity
+      if (restorePending(dataDir)) {
+        decidedAt ??= steps
+      }
+      finishRestore(dataDir)
+      expect(state(), `cut off at step ${steps}`).toEqual(
+        decidedAt === undefined ? changed : wanted,
+      )
+      expect(restorePending(dataDir)).toBe(false)
+      if (!cutOff) {
+        break
+      }
     }
-    disk.left = Infinity
-    if (restorePending(dataDir)) {
-      decidedAt ??= steps
+    expect(decidedAt).toBeGreaterThan(0)
+    expect(steps).toBeGreaterThan(decidedAt! + 5)
+    if (disk.other) {
+      rmSync(disk.other, { recursive: true })
     }
-    finishRestore(dataDir)
-    expect(state(), `cut off at step ${steps}`).toEqual(
-      decidedAt === undefined ? changed : wanted,
-    )
-    expect(restorePending(dataDir)).toBe(false)
-    if (!cutOff) {
-      break
-    }
-  }
-  expect(decidedAt).toBeGreaterThan(0)
-  expect(steps).toBeGreaterThan(decidedAt! + 5)
-  // Dozens of restores, each flushed to the disk: slow on Windows.
-}, 60_000)
+    // Dozens of restores, each flushed to the disk: slow on Windows.
+  },
+  60_000,
+)
 
 test('a snapshot cut off while it is made leaves none, and the next one clears up', () => {
   for (let steps = 1; ; steps++) {
@@ -266,10 +298,45 @@ test('keeps the last three made before restores, and every manual one', () => {
   }
 })
 
+test('a wrong clock never costs the snapshot just made', () => {
+  mkdirSync(join(dataDir, 'snapshots'))
+  for (const day of [1, 2, 3]) {
+    put(`snapshots/2999-01-0${day}-000000000-before-restore.snapshot`, '')
+  }
+  const made = [0, 1, 2].map(() => {
+    const path = createSnapshot(dataDir, 'before-restore')
+    const until = Date.now() + 2
+    while (Date.now() < until) {
+      // Names go by the millisecond.
+    }
+    return path
+  })
+  expect(made.every((path) => existsSync(path))).toBe(true)
+  expect(listSnapshots(dataDir)).toHaveLength(3)
+})
+
+test('lists what is there despite a broken link beside it', () => {
+  createSnapshot(dataDir, 'manual')
+  symlinkSync(
+    join(dataDir, 'gone'),
+    join(dataDir, 'snapshots/broken.snapshot'),
+    'junction',
+  )
+  expect(listSnapshots(dataDir)).toHaveLength(1)
+})
+
+test("restores plugins when their link's folder is gone", () => {
+  const path = createSnapshot(dataDir, 'manual')
+  const wanted = state()
+  rmSync(join(dataDir, 'plugins'), { recursive: true })
+  symlinkSync(join(dataDir, 'gone'), join(dataDir, 'plugins'), 'junction')
+  prepareRestore(dataDir, path)
+  applyRestore(dataDir)
+  expect(state()).toEqual(wanted)
+})
+
 test('only the owner can read a snapshot', () => {
   if (process.platform !== 'win32') {
-    expect(fs.statSync(createSnapshot(dataDir, 'manual')).mode & 0o777).toBe(
-      0o600,
-    )
+    expect(statSync(createSnapshot(dataDir, 'manual')).mode & 0o777).toBe(0o600)
   }
 })

@@ -111,28 +111,40 @@ export const deleteSnapshot = async (name: string) =>
 const START_LIMIT_MS = 60_000
 
 /**
- * Starts restoring `name`, as its own job beside the daemon, and resolves
- * with what the daemon says once its record shows a restore started after
- * `after`, the last one's start: a quick one may have ended by then. Throws
- * if the daemon refuses, or still answers after `START_LIMIT_MS` without one.
+ * Starts restoring `name`, as its own job beside the daemon, once its owner
+ * has agreed to lose the Familiars in `effect`. Resolves with what the daemon
+ * says once its record shows this restore, not `last`, the one before it: a
+ * quick one may have ended by then. Throws if the daemon refuses, or still
+ * answers after `START_LIMIT_MS` without one.
  */
-export async function startRestore(name: string, after?: string) {
+export async function startRestore(
+  name: string,
+  { removed }: RestoreEffect,
+  last?: string,
+) {
   const limit = Date.now() + START_LIMIT_MS
   let response: Response | undefined
   try {
-    response = await fetch(`${urlOf(name)}/restore`, { method: 'POST' })
+    response = await fetch(`${urlOf(name)}/restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ removes: removed?.map(({ id }) => id) ?? null }),
+    })
   } catch {
     // The restore can stop the daemon before its answer arrives: wait and see.
   }
+  let before: string | null = last ?? null
   if (response) {
     await check(response)
+    // As the daemon had it: another device may have restored since this asked.
+    ;({ last: before } = (await response.json()) as { last: string | null })
   }
   while (true) {
     await new Promise((resolve) => setTimeout(resolve, 1000))
     // No answer means the restore has stopped the daemon, for as long as
     // replacing its data takes.
     const info = await fetchInfo().catch(() => undefined)
-    if (info?.restore && info.restore.startedAt !== after) {
+    if (info?.restore && info.restore.startedAt !== before) {
       return info
     }
     if (info && Date.now() > limit) {

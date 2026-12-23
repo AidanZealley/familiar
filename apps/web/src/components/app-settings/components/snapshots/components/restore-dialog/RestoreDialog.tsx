@@ -32,11 +32,14 @@ export const RestoreDialog = ({
     ...restoreEffectQuery(snapshot.name),
     enabled: open,
   })
-  const { fromAnother, removed } = effect.data ?? {}
+  // Only what's just been checked: Familiars may have changed since last time.
+  const checked = effect.isFetching || effect.isError ? undefined : effect.data
+  const { fromAnother, removed } = checked ?? {}
 
   return (
     <AlertDialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <AlertDialogContent>
+      {/* Many Familiars, or large text, can outgrow a phone. */}
+      <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <AlertDialogHeader>
           <AlertDialogTitle>Restore {titleOf(snapshot)}?</AlertDialogTitle>
           <AlertDialogDescription>
@@ -47,7 +50,7 @@ export const RestoreDialog = ({
             restarts.
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {effect.data && !fromAnother && !removed && (
+        {checked && !fromAnother && !removed && (
           <p className="text-xs text-destructive">
             Couldn't compare the Familiars. Any added since are removed, and
             their computers are deleted for good.
@@ -88,8 +91,8 @@ export const RestoreDialog = ({
             <AlertDialogAction
               variant="destructive"
               // Not before it has said what's lost.
-              disabled={!effect.data}
-              onClick={onRestore}
+              disabled={!checked}
+              onClick={() => checked && onRestore(checked)}
             >
               Restore
             </AlertDialogAction>

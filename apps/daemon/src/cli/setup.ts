@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { ensureDataDir, resolvePaths } from '../paths.ts'
+import { withMaintenanceLock } from './maintenance.ts'
 import { openService, waitForService } from './service/index.ts'
 import { readSettings, saveSettings } from '../settings.ts'
 import { publish } from './tailnet.ts'
@@ -14,14 +15,15 @@ export async function setup() {
       'Setup requires FAMILIAR_HOST=127.0.0.1. Remote access uses Tailscale.',
     )
   }
-  const settings = readSettings(paths.dataDir)
+  let settings = readSettings(paths.dataDir)
+  let { name } = settings
   if (!existsSync(resolve(paths.dataDir, 'settings.json'))) {
     const terminal = createInterface({
       input: process.stdin,
       output: process.stdout,
     })
     try {
-      settings.name =
+      name =
         (
           await terminal.question(`Assistant name [${settings.name}]: `)
         ).trim() || settings.name
@@ -30,9 +32,13 @@ export async function setup() {
     }
   }
   ensureDataDir(paths.dataDir)
-  const changed = saveSettings(paths.dataDir, {
-    ...settings.explicit,
-    name: settings.name,
+  const changed = await withMaintenanceLock(paths.dataDir, () => {
+    // Read again: a restore may have replaced them while this asked.
+    settings = readSettings(paths.dataDir)
+    return saveSettings(paths.dataDir, {
+      ...settings.explicit,
+      name: settings.explicit.name ?? name,
+    })
   })
   console.log(changed ? 'Saved settings.' : 'Settings are already saved.')
   service.install(changed)

@@ -8,7 +8,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { DATABASE } from '../data-files.ts'
@@ -140,18 +140,27 @@ export function createSnapshot(
     rmSync(`${temporary}-journal`, { force: true })
     throw error
   }
-  prune(folder, reason)
+  prune(folder, reason, basename(path))
   return path
 }
 
-/** Names start with when they were made, so they sort by age. */
-function prune(folder: string, reason: SnapshotReason) {
+/**
+ * Removes the oldest of `reason` but for `KEPT`, never `newest`, just made.
+ * Names start with when they were made, so they sort by age, except that one
+ * dated after `newest` is from when the clock was wrong: those go first.
+ */
+function prune(folder: string, reason: SnapshotReason, newest: string) {
   const kept = KEPT[reason]
   if (kept !== undefined) {
-    const made = readdirSync(folder)
+    const others = readdirSync(folder)
       .filter((name) => name.endsWith(`-${reason}${EXTENSION}`))
+      .filter((name) => name !== newest)
       .sort()
-    for (const name of made.slice(0, -kept)) {
+    const byAge = [
+      ...others.filter((name) => name > newest),
+      ...others.filter((name) => name < newest),
+    ]
+    for (const name of byAge.slice(0, Math.max(0, byAge.length + 1 - kept))) {
       rmSync(join(folder, name), { force: true })
     }
   }
@@ -196,31 +205,49 @@ export function withSnapshot<T>(
   }
 }
 
+/** One in the snapshots folder: its details, or why they can't be read. */
+export type ListedSnapshot = {
+  name: string
+  size: number
+  details?: SnapshotDetails
+  problem?: string
+}
+
 /** Every snapshot in `dataDir`, newest first; one that can't be read says why. */
-export function listSnapshots(dataDir: string) {
+export function listSnapshots(dataDir: string): ListedSnapshot[] {
   const folder = snapshotsDir(dataDir)
   if (!existsSync(folder)) {
     return []
   }
-  return readdirSync(folder)
-    .filter((name) => name.endsWith(EXTENSION))
+  // Files only: a link could lead anywhere.
+  return readdirSync(folder, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(EXTENSION))
+    .map(({ name }) => name)
     .sort()
     .reverse()
-    .map((file) => {
+    .flatMap((file): ListedSnapshot[] => {
       const path = join(folder, file)
       const name = file.slice(0, -EXTENSION.length)
-      const { size } = statSync(path)
+      const size = statSync(path, { throwIfNoEntry: false })?.size
+      if (size === undefined) {
+        // Deleted since it was listed.
+        return []
+      }
       try {
-        return { name, size, details: readSnapshot(path) }
+        return [{ name, size, details: readSnapshot(path) }]
       } catch (error) {
-        return { name, size, problem: (error as Error).message }
+        return [{ name, size, problem: (error as Error).message }]
       }
     })
 }
 
+/** Where the snapshot `listSnapshots` calls `name` is. */
+export const snapshotPath = (dataDir: string, name: string) =>
+  join(snapshotsDir(dataDir), `${name}${EXTENSION}`)
+
 /** Deletes the snapshot named `name`. Hold the maintenance lock. */
 export const deleteSnapshot = (dataDir: string, name: string) =>
-  rmSync(join(snapshotsDir(dataDir), `${name}${EXTENSION}`))
+  rmSync(snapshotPath(dataDir, name))
 
 /** The snapshot `target` names: one `listSnapshots` gives, or any file. */
 export function findSnapshot(dataDir: string, target: string) {

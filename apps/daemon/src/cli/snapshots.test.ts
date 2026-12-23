@@ -117,6 +117,35 @@ test("puts the data back when Familiar doesn't answer with the snapshot's", asyn
   expect(events).toEqual(['stop', 'start Willow', 'stop', 'start Wren'])
 })
 
+test("puts the data back when the snapshot's settings can't be read, or the service won't start", async () => {
+  const good = willow()
+  writeFileSync(join(dataDir(), 'settings.json'), '{"port":"none"}')
+  snapshot()
+  const bad = taken()
+    .find((file) => !file.startsWith(good))!
+    .replace('.snapshot', '')
+  rename('Wren')
+  vi.mocked(openService).mockReturnValue({
+    isRegistered: () => true,
+    stop: () => events.push('stop'),
+    start: () => events.push('start'),
+  } as never)
+  await expect(restore(bad, { yes: true })).rejects.toThrow('went back')
+  expect(name()).toBe('Wren')
+
+  const start = vi.fn().mockImplementationOnce(() => {
+    throw new Error('systemctl failed')
+  })
+  vi.mocked(openService).mockReturnValue({
+    isRegistered: () => true,
+    stop: () => {},
+    start,
+  } as never)
+  await expect(restore(good, { yes: true })).rejects.toThrow('went back')
+  expect(start).toHaveBeenCalledTimes(2)
+  expect(name()).toBe('Wren')
+}, 60_000)
+
 test('refuses a snapshot from newer code before stopping anything', async () => {
   const taken = willow()
   install('0.6.0', '2026-12-01T10:00:00Z')
