@@ -1,11 +1,15 @@
 import { z } from 'zod'
-import { defineDoc } from '@earendil-works/pi-durable'
+import {
+  defineDoc,
+  defineDocFamily,
+  type JsonObject,
+} from '@earendil-works/pi-durable'
 import {
   ConnectionError,
   type PluginConnectionInfo,
   type PluginSecret,
 } from '../connections/index.ts'
-import type { Transport } from '@modelcontextprotocol/client'
+import type { Tool, Transport } from '@modelcontextprotocol/client'
 
 /** A server Familiar won't save, because its shape is wrong. */
 export class McpConfigError extends ConnectionError {}
@@ -110,6 +114,28 @@ export const McpServers = defineDoc<{ servers: McpServer[] }>({
   version: 1,
   scope: 'session',
   initial: () => ({ servers: [] }),
+  checkpointWhen: () => true,
+})
+
+/** What Familiar uses of a server's tool. */
+export type McpTool = Pick<Tool, 'name' | 'description' | 'annotations'> & {
+  inputSchema: JsonObject
+}
+
+/** What a server listed when it last connected. */
+export type McpListing = { tools: McpTool[]; instructions: string | null }
+
+/**
+ * Each server's last listing, by name, so its tools are there from the start
+ * of the next open. Written only as a connection lists something new, and
+ * gone with the server.
+ */
+export const McpListings = defineDocFamily<{ listing?: McpListing }, null>({
+  kind: 'familiar.mcp-listing',
+  version: 1,
+  scope: 'session',
+  family: true,
+  initial: () => ({}),
   checkpointWhen: () => true,
 })
 
