@@ -36,6 +36,7 @@ export const DATA_FILES = {
   'update.json': 'left-out',
   'update.log': 'left-out',
   'update.tgz': 'left-out',
+  'restore.json': 'left-out',
   // What a platform's service is made of.
   'service.log': 'left-out',
   'service.cjs': 'left-out',

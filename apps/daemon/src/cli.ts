@@ -36,6 +36,8 @@ try {
       release: { type: 'boolean' },
       yes: { type: 'boolean' },
       'even-if-damaged': { type: 'boolean' },
+      // How the daemon takes its own; an owner's stay until deleted.
+      nightly: { type: 'boolean' },
     },
   })
   const source = values.main ? 'main' : values.release ? 'release' : undefined
@@ -50,6 +52,8 @@ try {
     positionals[0] !== 'restore'
   ) {
     throw new Error('Only restore accepts --yes or --even-if-damaged.')
+  } else if (values.nightly && positionals[0] !== 'snapshot') {
+    throw new Error('Only snapshot accepts --nightly.')
   } else if (positionals.length === 0) {
     await (await import('./cli/setup.ts')).setup()
   } else if (
@@ -80,7 +84,9 @@ try {
         ;(await import('./cli/manage.ts')).uninstall()
         break
       case 'snapshot':
-        ;(await import('./cli/snapshots.ts')).snapshot()
+        ;(await import('./cli/snapshots.ts')).snapshot(
+          values.nightly ? 'nightly' : 'manual',
+        )
         break
       case 'snapshots':
         ;(await import('./cli/snapshots.ts')).snapshots()

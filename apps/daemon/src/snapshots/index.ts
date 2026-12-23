@@ -8,11 +8,14 @@ export {
 export { restorePending, savedFiles } from './files.ts'
 export {
   createSnapshot,
-  currentFamiliars,
+  deleteSnapshot,
   findSnapshot,
   listSnapshots,
   readSnapshot,
+  restoreEffect,
   snapshotsDir,
+  type RestoreEffect,
   type SnapshotCode,
   type SnapshotDetails,
+  type SnapshotReason,
 } from './snapshot.ts'

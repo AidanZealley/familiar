@@ -1,5 +1,6 @@
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { takeLock } from '@familiar-ai/core/node'
+import { lockHeld, takeLock } from '@familiar-ai/core/node'
 
 /**
  * Held by whatever is changing the installation: an update, a snapshot or a
@@ -17,6 +18,45 @@ export function takeMaintenanceLock(dataDir: string) {
     )
   }
   return lock
+}
+
+/**
+ * Keeps `record` in `file`, for the daemon to show how the work is going,
+ * from now and through each change. Hold the maintenance lock.
+ */
+export function keepRecord<T extends object>(file: string, record: T) {
+  const write = (change: Partial<T>) => {
+    Object.assign(record, change)
+    // Whole or not at all: the daemon reads it at any moment.
+    writeFileSync(`${file}.tmp`, JSON.stringify(record), { mode: 0o600 })
+    renameSync(`${file}.tmp`, file)
+  }
+  write({})
+  return write
+}
+
+/**
+ * The record in `file`, if there is one. Work that stopped part way, its
+ * process gone, reads as `interrupted`; that is never stored.
+ */
+export function readRecord<T extends { phase: string }>(
+  dataDir: string,
+  file: string,
+): (Omit<T, 'phase'> & { phase: T['phase'] | 'interrupted' }) | undefined {
+  // The lock before the record: work writes its last phase before it lets
+  // go, so a held lock and an unfinished record mean it's still running.
+  const running = lockHeld(maintenanceLock(dataDir))
+  let record: T
+  try {
+    record = JSON.parse(readFileSync(file, 'utf8')) as T
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return undefined
+    }
+    throw error
+  }
+  const final = record.phase === 'done' || record.phase === 'failed'
+  return { ...record, phase: final || running ? record.phase : 'interrupted' }
 }
 
 /**

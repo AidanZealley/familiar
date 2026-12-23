@@ -6,18 +6,17 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  writeFileSync,
 } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout } from 'node:timers/promises'
-import { lockHeld } from '@familiar-ai/core/node'
 import { DATABASE } from '../data-files.ts'
 import { resolvePaths } from '../paths.ts'
 import { createSnapshot, type SnapshotCode } from '../snapshots/index.ts'
 import {
-  maintenanceLock,
+  keepRecord,
+  readRecord,
   takeMaintenanceLock,
   uninterrupted,
 } from './maintenance.ts'
@@ -168,20 +167,12 @@ export async function update(source?: UpdateSource) {
     phase: 'downloading',
     startedAt: new Date().toISOString(),
   }
-  const write = (change: Partial<UpdateRecord>) => {
-    Object.assign(record, change)
-    // Whole or not at all: the daemon reads it at any moment.
-    writeFileSync(`${files.record}.tmp`, JSON.stringify(record), {
-      mode: 0o600,
-    })
-    renameSync(`${files.record}.tmp`, files.record)
-  }
   const clear = () => {
     rmSync(files.package, { force: true })
     rmSync(folders.staging, { recursive: true, force: true })
     rmSync(folders.previous, { recursive: true, force: true })
   }
-  write({})
+  const write = keepRecord(files.record, record)
   // An update that died part way may have left them.
   clear()
   const log = openSync(files.log, 'w', 0o600)
@@ -393,18 +384,10 @@ export type LastUpdate = Omit<UpdateRecord, 'phase'> & {
 
 export function lastUpdate(dataDir: string): LastUpdate | undefined {
   const files = updateFiles(dataDir)
-  // The lock before the record: an update writes its last phase before it
-  // lets go, so a held lock and an unfinished record mean it's still running.
-  const running = lockHeld(maintenanceLock(dataDir))
-  const record = readJson<UpdateRecord>(files.record)
-  if (!record) {
-    return undefined
-  }
-  const final = record.phase === 'done' || record.phase === 'failed'
-  const phase = final || running ? record.phase : 'interrupted'
-  return phase === 'failed' || phase === 'interrupted'
-    ? { ...record, phase, log: tail(files.log, 40) }
-    : { ...record, phase }
+  const record = readRecord<UpdateRecord>(dataDir, files.record)
+  return record?.phase === 'failed' || record?.phase === 'interrupted'
+    ? { ...record, log: tail(files.log, 40) }
+    : record
 }
 
 /** The latest version each source offers. */
@@ -414,17 +397,6 @@ export async function availableVersions() {
     latestVersion('main'),
   ])
   return { release, main }
-}
-
-function readJson<T>(file: string) {
-  try {
-    return JSON.parse(readFileSync(file, 'utf8')) as T
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return undefined
-    }
-    throw error
-  }
 }
 
 function tail(file: string, lines: number) {

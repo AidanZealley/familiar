@@ -16,6 +16,7 @@ import { flush, flushFolder, restorePending, savedFiles } from './files.ts'
 
 /** Why a snapshot was made. */
 export type SnapshotReason =
+  | 'nightly'
   | 'manual'
   | 'before-restore'
   | 'before-update'
@@ -24,6 +25,7 @@ export type SnapshotReason =
 
 /** How many of the automatic ones to keep. The owner's stay until deleted. */
 const KEPT: Partial<Record<SnapshotReason, number>> = {
+  nightly: 7,
   'before-restore': 3,
   'before-update': 3,
   'failed-update': 1,
@@ -216,6 +218,10 @@ export function listSnapshots(dataDir: string) {
     })
 }
 
+/** Deletes the snapshot named `name`. Hold the maintenance lock. */
+export const deleteSnapshot = (dataDir: string, name: string) =>
+  rmSync(join(snapshotsDir(dataDir), `${name}${EXTENSION}`))
+
 /** The snapshot `target` names: one `listSnapshots` gives, or any file. */
 export function findSnapshot(dataDir: string, target: string) {
   const found = [
@@ -230,6 +236,36 @@ export function findSnapshot(dataDir: string, target: string) {
   }
   return found
 }
+
+/**
+ * What restoring the snapshot at `path` over `dataDir` would do, for telling
+ * the owner before they choose.
+ */
+export function restoreEffect(dataDir: string, path: string) {
+  return withSnapshot(path, (db, details) => {
+    const row = db
+      .prepare("SELECT bytes FROM snapshot_files WHERE path = 'device-id'")
+      .get()
+    const from =
+      row &&
+      Buffer.from(row.bytes as Uint8Array)
+        .toString()
+        .trim()
+    const here = join(dataDir, 'device-id')
+    const then = new Set(details.familiars?.map(({ id }) => id))
+    return {
+      /** Another installation made it, so its Familiars aren't these ones. */
+      fromAnother:
+        from !==
+        (existsSync(here) ? readFileSync(here, 'utf8').trim() : undefined),
+      /** The Familiars added since, unless either side's couldn't be read. */
+      removed: details.familiars
+        ? currentFamiliars(dataDir)?.filter(({ id }) => !then.has(id))
+        : undefined,
+    }
+  })
+}
+export type RestoreEffect = ReturnType<typeof restoreEffect>
 
 /** The Familiars `dataDir` has now, or undefined if they can't be read. */
 export function currentFamiliars(dataDir: string) {

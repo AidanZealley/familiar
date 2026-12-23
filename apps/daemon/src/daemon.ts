@@ -17,6 +17,7 @@ import { loadPlugins } from './plugins.ts'
 import { openPush } from './push.ts'
 import { OWNER_ID, serveWorkspace } from './serve.ts'
 import { webPlugin } from './web/plugin.ts'
+import { keepSnapshots } from './snapshot-keeper.ts'
 import { installationUpdater } from './updates.ts'
 import { familiarVoices } from './familiar-voices.ts'
 import { fileVoiceSettings } from './voice-setting.ts'
@@ -98,6 +99,7 @@ export async function serve() {
     computerLimit,
     computers,
     updater: installationUpdater(),
+    snapshots: keepSnapshots(config.dataDir),
     voice: fileVoiceSettings(dataPath('voice.json'), dataPath('vault.key')),
     voices: familiarVoices(dataPath('voices.json')),
   })

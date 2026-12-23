@@ -1,10 +1,4 @@
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  statSync,
-} from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { DATABASE } from '../data-files.ts'
@@ -14,19 +8,24 @@ import {
   applyRestore,
   checkSnapshot,
   createSnapshot,
-  currentFamiliars,
   discardRestore,
   findSnapshot,
   finishRestore,
   listSnapshots,
   prepareRestore,
   readSnapshot,
+  restoreEffect,
   savedFiles,
   snapshotsDir,
   type SnapshotCode,
   type SnapshotDetails,
 } from '../snapshots/index.ts'
-import { takeMaintenanceLock, uninterrupted } from './maintenance.ts'
+import {
+  keepRecord,
+  readRecord,
+  takeMaintenanceLock,
+  uninterrupted,
+} from './maintenance.ts'
 import { putBack, withDataDir } from './put-back.ts'
 import { openService, waitForService } from './service/index.ts'
 import { installedPackage } from './update.ts'
@@ -44,14 +43,14 @@ const when = (made: string) =>
   })
 const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`
 
-export function snapshot() {
+export function snapshot(reason: 'manual' | 'nightly' = 'manual') {
   const { dataDir, cliPath } = resolvePaths()
   if (!existsSync(join(dataDir, DATABASE))) {
     throw new Error(`There is nothing to save in ${dataDir} yet.`)
   }
   const lock = takeMaintenanceLock(dataDir)
   try {
-    const path = createSnapshot(dataDir, 'manual', runningCode(cliPath))
+    const path = createSnapshot(dataDir, reason, runningCode(cliPath))
     console.log(`Saved ${path} (${megabytes(statSync(path).size)}).`)
     console.log(
       'It holds your chats, and your logins with the key to them. Keep it private.',
@@ -96,32 +95,67 @@ export type RestoreOptions = {
 export async function restore(target: string, options: RestoreOptions = {}) {
   const { dataDir, cliPath } = resolvePaths()
   const path = findSnapshot(dataDir, target)
-  const details = readSnapshot(path)
-  const code = runningCode(cliPath)
-  refuseNewer(details, code)
   ensureDataDir(dataDir)
   const lock = takeMaintenanceLock(dataDir)
+  // Nothing is recorded while the owner is still being asked.
+  const begin = () =>
+    keepRecord<RestoreRecord>(restoreFile(dataDir), {
+      snapshot: basename(path, '.snapshot'),
+      phase: 'checking',
+      startedAt: new Date().toISOString(),
+    })
+  let write = options.yes ? begin() : undefined
   try {
+    const details = readSnapshot(path)
+    const code = runningCode(cliPath)
+    refuseNewer(details, code)
     checkSnapshot(path)
-    // Unpacked before asking, as it says which machine it's from, and
-    // before anything here could be pruned.
+    // Before anything here could be pruned.
     prepareRestore(dataDir, path)
-    try {
-      explain(dataDir, details)
-      if (!options.yes && !(await confirmed())) {
-        console.log('Nothing was changed.')
-        return
-      }
-      await uninterrupted('restore', () =>
-        replaceData(dataDir, code, options.evenIfDamaged ?? false),
-      )
-    } finally {
-      discardRestore(dataDir)
+    explain(dataDir, path, details)
+    if (!options.yes && !(await confirmed())) {
+      console.log('Nothing was changed.')
+      return
     }
+    write ??= begin()
+    write({ phase: 'restoring', made: details.made })
+    await uninterrupted('restore', () =>
+      replaceData(dataDir, code, options.evenIfDamaged ?? false),
+    )
+    write({ phase: 'done', endedAt: new Date().toISOString() })
+  } catch (error) {
+    write?.({
+      phase: 'failed',
+      error: error instanceof Error ? error.message : String(error),
+      endedAt: new Date().toISOString(),
+    })
+    throw error
   } finally {
+    discardRestore(dataDir)
+    // Last, after the record's final phase.
     lock.release()
   }
 }
+
+/** How the current or last restore is going, wherever it was started. */
+type RestoreRecord = {
+  /** Its name. */
+  snapshot: string
+  /** When the snapshot was made, once that's been read. */
+  made?: string
+  /** Only `restoring` stops Familiar. */
+  phase: 'checking' | 'restoring' | 'done' | 'failed'
+  error?: string
+  startedAt: string
+  endedAt?: string
+}
+
+const restoreFile = (dataDir: string) => join(dataDir, 'restore.json')
+
+/** The current or last restore, as the web app shows it. */
+export const lastRestore = (dataDir: string) =>
+  readRecord<RestoreRecord>(dataDir, restoreFile(dataDir))
+export type LastRestore = NonNullable<ReturnType<typeof lastRestore>>
 
 /** Refuses a snapshot whose data this code may be too old to read. */
 function refuseNewer({ code: from }: SnapshotDetails, code?: SnapshotCode) {
@@ -136,12 +170,11 @@ function refuseNewer({ code: from }: SnapshotDetails, code?: SnapshotCode) {
   }
 }
 
-/** Says what restoring the prepared snapshot changes. */
-function explain(dataDir: string, details: SnapshotDetails) {
+/** Says what restoring the snapshot at `path` changes. */
+function explain(dataDir: string, path: string, details: SnapshotDetails) {
   const here = existsSync(join(dataDir, DATABASE))
-  const moving =
-    deviceIn(join(dataDir, 'restoring.tmp', 'files')) !== deviceIn(dataDir)
-  if (moving) {
+  const { fromAnother, removed } = restoreEffect(dataDir, path)
+  if (fromAnother) {
     // Its Familiars aren't these ones, and nor are their computers, which
     // go by the installation's ID (see `computerHostId`).
     console.log(
@@ -161,25 +194,18 @@ function explain(dataDir: string, details: SnapshotDetails) {
     return
   }
   console.log('What you have now is saved as a snapshot first.')
-  const then = new Set(details.familiars?.map(({ id }) => id))
-  const added = currentFamiliars(dataDir)?.filter(({ id }) => !then.has(id))
-  if (!details.familiars || !added) {
+  if (!removed) {
     console.log(
       "Couldn't compare the Familiars. Any added since are removed, and their computers and files are deleted for good.",
     )
-  } else if (added.length) {
+  } else if (removed.length) {
     console.log(
-      `Added since, so removed: ${added.map(({ name }) => name).join(', ')}. Their computers and the files on them are deleted for good.`,
+      `Added since, so removed: ${removed.map(({ name }) => name).join(', ')}. Their computers and the files on them are deleted for good.`,
     )
   }
   console.log(
     'A computer given to another Familiar since then is deleted for good too.',
   )
-}
-
-const deviceIn = (folder: string) => {
-  const path = join(folder, 'device-id')
-  return existsSync(path) ? readFileSync(path, 'utf8').trim() : undefined
 }
 
 async function confirmed() {

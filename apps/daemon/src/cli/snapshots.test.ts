@@ -14,7 +14,7 @@ import { takeLock } from '@familiar-ai/core/node'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { resolvePaths } from '../paths.ts'
 import { openService, waitForService } from './service/index.ts'
-import { restore, snapshot } from './snapshots.ts'
+import { lastRestore, restore, snapshot } from './snapshots.ts'
 
 vi.mock('../paths.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../paths.ts')>()),
@@ -139,7 +139,34 @@ test('asks first, so without a terminal it needs --yes', async () => {
   expect(events).toEqual([])
   expect(name()).toBe('Wren')
   expect(existsSync(join(dataDir(), 'restoring.tmp'))).toBe(false)
+  expect(lastRestore(dataDir())).toBeUndefined()
 })
+
+test('records how a restore goes, for the web app to follow', async () => {
+  const taken = willow()
+  const during: unknown[] = []
+  vi.mocked(waitForService).mockImplementationOnce(async () => {
+    during.push(lastRestore(dataDir())?.phase)
+  })
+  await restore(taken, { yes: true })
+  expect(during).toEqual(['restoring'])
+  expect(lastRestore(dataDir())).toMatchObject({
+    snapshot: taken,
+    phase: 'done',
+  })
+
+  install('0.6.0', '2026-12-01T10:00:00Z')
+  await expect(restore(taken, { yes: true })).rejects.toThrow()
+  expect(lastRestore(dataDir())).toMatchObject({
+    phase: 'failed',
+    error: expect.stringContaining('newer than this one'),
+  })
+
+  // Its process gone part way, as in a power cut.
+  const file = join(dataDir(), 'restore.json')
+  writeFileSync(file, JSON.stringify({ snapshot: taken, phase: 'restoring' }))
+  expect(lastRestore(dataDir())?.phase).toBe('interrupted')
+}, 60_000)
 
 test('changes nothing while Familiar runs outside its service, or an update runs', async () => {
   const taken = willow()

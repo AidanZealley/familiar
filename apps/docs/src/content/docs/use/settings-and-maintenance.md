@@ -93,7 +93,11 @@ Your own images go in the `avatars` folder in the data directory. Each is a 64×
 
 ## Snapshots
 
-A snapshot is one file holding everything Familiar knows: chats and the images in them, memory, schedules, monitors, settings, logins, keys, notification subscriptions, your plugins and portraits. Take one at any time, even while Familiar is replying:
+A snapshot is one file holding everything Familiar knows: chats and the images in them, memory, schedules, monitors, settings, logins, keys, notification subscriptions, your plugins and portraits.
+
+Familiar takes one each night at about 03:00, or as soon as it's running again after that, and keeps the last seven. **Settings › Snapshots** lists them all, takes one now, and restores or deletes any. If a nightly one fails, that page says why, and Familiar tries again every hour. Restoring there works only for an installed Familiar running as its service.
+
+The same in a terminal, at any time, even while Familiar is replying:
 
 ```sh
 familiar snapshot
@@ -101,7 +105,7 @@ familiar snapshots
 familiar restore 2026-12-23-150405123-manual
 ```
 
-`familiar restore` says what you'll lose and asks first. It then stops Familiar, saves what you have now as another snapshot, puts the old data back and starts Familiar. If Familiar doesn't answer, your current data goes back. To undo a restore, restore the snapshot it made; the last three of those are kept. Your own stay until you delete the file.
+Restoring says what you'll lose and asks first. It then stops Familiar, saves what you have now as another snapshot, puts the old data back and starts Familiar. If Familiar doesn't answer, your current data goes back. To undo a restore, restore the snapshot it made; the last three of those are kept. Your own stay until you delete them.
 
 Not included:
 
