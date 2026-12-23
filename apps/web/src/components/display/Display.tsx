@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AppLoader } from '@/components/app-loader'
+import type { DisplayView } from '@/lib/display-types'
 import { showOnDisplay, useScreen } from '@/lib/displays'
 import { useWorkspace } from '@/lib/familiar'
 import { useNewVersion } from '@/lib/reload-notice'
@@ -43,9 +44,9 @@ export const Display = () => {
   const { transcript } = useChat(pointedAt)
   const isLoaded =
     !!view && ready && !!characters && (pointedAt === undefined || !!transcript)
-  const [page, setPage] = useState<{ familiar?: number }>()
-  if (isLoaded && (!page || page.familiar !== pointedAt)) {
-    setPage({ familiar: pointedAt })
+  const [page, setPage] = useState<DisplayView>()
+  if (isLoaded && page !== view) {
+    setPage(view)
   }
 
   if (state?.kind === 'new') {
@@ -59,7 +60,9 @@ export const Display = () => {
     return <AppLoader />
   }
   const { id } = state.display
-  const shown = characters.find(({ familiar }) => familiar.id === page.familiar)
+  const shown =
+    page.kind === 'familiar' &&
+    characters.find(({ familiar }) => familiar.id === page.familiar)
 
   return (
     <Stage lost={lost}>
@@ -67,13 +70,18 @@ export const Display = () => {
         <Poster
           key={shown.familiar.id}
           character={shown}
+          view={page}
           onHome={() => void showOnDisplay(id, { kind: 'home' })}
         />
       ) : (
         <DisplayHome
           characters={characters}
           onPick={(familiar) =>
-            void showOnDisplay(id, { kind: 'familiar', familiar })
+            void showOnDisplay(id, {
+              kind: 'familiar',
+              familiar,
+              computer: null,
+            })
           }
         />
       )}

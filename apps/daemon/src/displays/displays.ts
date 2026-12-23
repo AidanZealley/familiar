@@ -34,8 +34,10 @@ export type Displays = {
   remove(id: string): void
 }
 
-const sameWords = (a: string, b: string) =>
-  a.trim().toLowerCase() === b.trim().toLowerCase()
+const plain = (words: string) => words.replace(/\s+/g, '').toLowerCase()
+
+/** Whether two names or locations sound the same: case and spaces don't. */
+export const sameWords = (a: string, b: string) => plain(a) === plain(b)
 
 /**
  * The installation's displays, at `path`, or in memory without one. The daemon
@@ -44,6 +46,12 @@ const sameWords = (a: string, b: string) =>
 export function openDisplays(path?: string): Displays {
   const file = jsonFile<Record<string, Omit<Display, 'id'>>>(path, () => ({}))
   const screens = new Map<string, Screen>()
+  // Saved before a display could show a computer.
+  for (const { view } of Object.values(file.value)) {
+    if (view.kind === 'familiar') {
+      view.computer ??= null
+    }
+  }
 
   const stateOf = (id: string, { code }: Screen): DisplayState => {
     const saved = file.value[id]

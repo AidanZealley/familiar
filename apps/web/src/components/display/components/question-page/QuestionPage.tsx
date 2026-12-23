@@ -36,8 +36,8 @@ export const QuestionPage = ({
   return (
     <div className="flex h-full" style={pageStyle(colours)}>
       <div className="flex shrink-0 flex-col justify-end">
-        <Figure character={character} size={320} />
         <HomeKey onClick={onHome} />
+        <Figure character={character} size={320} />
       </div>
       <section
         aria-label={`Question from ${familiar.name}`}

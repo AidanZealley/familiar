@@ -53,6 +53,7 @@ export const MediaPage = ({
       >
         {touch ? (
           <>
+            <HomeKey onClick={onHome} />
             <button
               aria-label="Read the whole message"
               onClick={onRead}
@@ -63,14 +64,13 @@ export const MediaPage = ({
             >
               {column}
             </button>
-            <HomeKey onClick={onHome} />
           </>
         ) : (
           <div className={layout}>{column}</div>
         )}
       </aside>
       <div className="min-w-0 flex-1">
-        <MediaView media={media} familiar={familiar.id} />
+        <MediaView media={media} familiar={familiar} />
       </div>
     </div>
   )

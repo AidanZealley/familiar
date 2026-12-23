@@ -4,7 +4,7 @@ import { useStage } from '../stage/size'
 import type { HomeKeyProps } from './types'
 
 /**
- * Back to Home, under the Familiar. Its icon is the same distance from the
+ * Back to Home, at the top of the Familiar's column. Its icon is the same distance from the
  * screen's corner on every page, however wide the column. A TV has none.
  */
 export const HomeKey = ({ onClick }: HomeKeyProps) => {
@@ -14,7 +14,7 @@ export const HomeKey = ({ onClick }: HomeKeyProps) => {
       <PageKey
         label="Home"
         onClick={onClick}
-        className="w-full shrink-0 justify-items-start border-t border-(--divider) px-6"
+        className="mb-auto w-full shrink-0 justify-items-start border-b border-(--divider) px-6"
       >
         <HouseIcon />
       </PageKey>

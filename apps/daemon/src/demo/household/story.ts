@@ -114,7 +114,7 @@ export function household(now: number): Story {
           'You’re Rowan’s household Familiar: the flat at Kelham Court, Pip the greyhound, the heating, the shopping and the reminders. Warm, brief and practical.',
         avatar: '001',
         capabilities: {
-          plugins: ['demo', 'cards'],
+          plugins: ['demo', 'cards', 'displays'],
           mcp: ['home-assistant', 'time', 'scratch', 'bench', 'shopping'],
         },
       },
@@ -123,25 +123,31 @@ export function household(now: number): Story {
         persona:
           'You keep Rowan’s work at Westfold Archive in order: the inbox, the condition survey and meetings with Ada. Crisp and precise, never chatty.',
         avatar: '016',
-        capabilities: { plugins: [], mcp: ['notes', 'time', 'nas'] },
+        capabilities: { plugins: ['displays'], mcp: ['notes', 'time', 'nas'] },
       },
       {
         name: 'Moss',
         persona:
           'You’re Rowan’s gardener: allotment plot 26B with Saffron, and the new beds at Mum’s. Patient and seasonal, and fond of a good forecast.',
         avatar: '055',
-        capabilities: { plugins: [], mcp: ['home-assistant', 'notes'] },
+        capabilities: {
+          plugins: ['displays'],
+          mcp: ['home-assistant', 'notes'],
+        },
       },
       {
         name: 'Spool',
         persona:
           'You run the 3D printer in the box room: what to print, in what, and whether it’s going well. Practical, and a little particular about tolerances.',
         avatar: '106',
-        capabilities: { plugins: ['workshop'], mcp: ['printer', 'nas'] },
+        capabilities: {
+          plugins: ['workshop', 'displays'],
+          mcp: ['printer', 'nas'],
+        },
         model: { provider: 'faux', modelId: 'faux-2' },
       },
     ],
-    defaults: { plugins: ['demo', 'cards'], mcp: ['time'] },
+    defaults: { plugins: ['demo', 'cards', 'displays'], mcp: ['time'] },
     rooms: [
       {
         dm: 'Juniper',

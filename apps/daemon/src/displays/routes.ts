@@ -17,7 +17,11 @@ const words = (what: string) =>
 const About = z.object({ name: words('A name'), location: words('A location') })
 const View = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('home') }),
-  z.object({ kind: z.literal('familiar'), familiar: z.int() }),
+  z.object({
+    kind: z.literal('familiar'),
+    familiar: z.int(),
+    computer: z.enum(['desktop', 'browser']).nullable(),
+  }),
 ])
 
 /** `schema`'s value from the body or path, else a 400 saying what's wrong. */

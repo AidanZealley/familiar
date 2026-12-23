@@ -565,8 +565,14 @@ test('a screen that opens its stream can be added, then pointed at a Familiar', 
   expect(await send(id, { name: 'Show', location: 'Kitchen' })).toBe(204)
   expect(await next()).toMatchObject({ display: { view: { kind: 'home' } } })
 
-  expect(await send(`${id}/view`, { kind: 'familiar', familiar: 99 })).toBe(404)
-  const view = { kind: 'familiar', familiar }
+  expect(
+    await send(`${id}/view`, {
+      kind: 'familiar',
+      familiar: 99,
+      computer: null,
+    }),
+  ).toBe(404)
+  const view = { kind: 'familiar', familiar, computer: 'browser' }
   expect(await send(`${id}/view`, view)).toBe(204)
   expect(await next()).toMatchObject({ kind: 'added', display: { view } })
 

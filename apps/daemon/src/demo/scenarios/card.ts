@@ -7,7 +7,7 @@ import type { TranscriptContext } from '@familiar-ai/core/models'
 import { CARD_GUIDE, SHOW_CARD } from '@familiar-ai/web/cards'
 import type { Spec } from 'gencn'
 import { PRINT_STATUS } from '../household/devices.ts'
-import { offeredTools, textOf, type Scenario } from './scenario.ts'
+import { lastMessage, offeredTools, type Scenario } from './scenario.ts'
 
 // Cards as a model would write them, of the household's pretend devices.
 
@@ -221,14 +221,8 @@ const shopping: Spec = {
 }
 
 /** What the person last asked for a card of. */
-const asked = ({ messages }: TranscriptContext) => {
-  const from = '[Message from '
-  const message = messages.findLast(
-    (message) =>
-      message.role === 'user' && textOf(message.content).includes(from),
-  )
-  // Notes, such as recall's, can come with it.
-  const text = textOf(message?.content).split(from).at(-1)!.toLowerCase()
+const asked = (context: TranscriptContext) => {
+  const text = lastMessage(context).toLowerCase()
   return text.includes('print')
     ? 'printer'
     : text.includes('shop')

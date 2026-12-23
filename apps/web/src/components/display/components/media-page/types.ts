@@ -1,12 +1,11 @@
-import type { Media } from '@/lib/latest-message'
-import type { Character, Mood } from '../../types'
+import type { Character, Mood, Shown } from '../../types'
 
 export type MediaPageProps = {
   character: Character
   mood: Mood
   /** As Markdown. */
   text: string
-  media: Media
+  media: Shown
   onRead: () => void
   onHome: () => void
 }
