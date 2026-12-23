@@ -26,6 +26,7 @@ import { WebSocket } from 'ws'
 import { settingsComputerLimit } from './computer-limit.ts'
 import { daemonApp, listen, OWNER_ID, type ServeOptions } from './serve.ts'
 import type { UpdateInfo } from './updates.ts'
+import { LOCATION_LENGTH } from './voice-turns.ts'
 import { memoryVoiceSettings } from './voice-setting.ts'
 import { openDaemonWorkspace } from './workspace.ts'
 
@@ -382,12 +383,14 @@ test('a display talks through whatever says it can listen in its room', async ()
 
   const devices = new WebSocket(`ws://${url}/voice/rooms`)
   await once(devices, 'open')
-  devices.send(JSON.stringify({ type: 'rooms', rooms: ['Living Room'] }))
-  await vi.waitFor(async () => expect(await rooms()).toEqual(['Living Room']))
+  // Names nothing could use don't cost the others.
+  const names = ['\ufeff', 'a'.repeat(LOCATION_LENGTH + 1), ' Living Room ']
+  devices.send(JSON.stringify({ type: 'rooms', rooms: names }))
+  await vi.waitFor(async () => expect(await rooms()).toEqual([names[2]]))
 
   devices.once('message', (data) => {
     const { id, ...asked } = JSON.parse(String(data))
-    expect(asked).toEqual({ type: 'listen', room: 'Living Room' })
+    expect(asked).toEqual({ type: 'listen', room: names[2] })
     devices.send(JSON.stringify({ type: 'listening', id }))
   })
   expect((await send('POST', `${show}/talk`, { familiar })).status).toBe(204)

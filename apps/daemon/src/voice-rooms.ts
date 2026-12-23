@@ -3,6 +3,7 @@ import { upgradeWebSocket } from '@hono/node-server'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { sameWords } from './displays/displays.ts'
+import { LOCATION_LENGTH } from './voice-turns.ts'
 
 /**
  * Longer than whatever answers for a room gives its own devices, so only one
@@ -13,7 +14,13 @@ const ANSWER_MS = 15_000
 const Message = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('rooms'),
-    rooms: z.array(z.string().trim().min(1).max(100)).max(200),
+    // Kept as they're written, as that's how they're asked for. One no display
+    // or spoken turn could name is passed over, without losing the others.
+    rooms: z
+      .array(z.string())
+      .transform((rooms) =>
+        rooms.filter((room) => room.trim() && room.length <= LOCATION_LENGTH),
+      ),
   }),
   z.object({ type: z.literal('listening'), id: z.string() }),
   z.object({

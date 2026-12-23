@@ -135,7 +135,7 @@ const pick = (phrases: readonly string[]) =>
   phrases[Math.floor(Math.random() * phrases.length)]!
 
 /** The longest `location` a device may name. */
-const LOCATION_LENGTH = 100
+export const LOCATION_LENGTH = 100
 
 /** Where words leave a chat: open for more, or ended by them. */
 type ChatState = 'open' | 'ended'
