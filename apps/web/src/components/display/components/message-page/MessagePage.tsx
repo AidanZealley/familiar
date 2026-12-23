@@ -6,6 +6,7 @@ import { MessageText } from '../message-text'
 import { NameLine } from '../name-line'
 import { PageKey } from '../page-key'
 import { useStage } from '../stage/size'
+import { TalkKey } from '../talk-key'
 import type { MessagePageProps } from './types'
 
 /** A third of the page, in whole pixels of a portrait. */
@@ -17,6 +18,7 @@ export const MessagePage = ({
   mood,
   message,
   waiting,
+  talk,
   onReturn,
   onHome,
 }: MessagePageProps) => {
@@ -34,11 +36,14 @@ export const MessagePage = ({
         />
       </div>
       <section className="flex min-w-0 flex-1 flex-col border-l border-(--divider)">
-        <NameLine
-          name={familiar.name}
-          mood={mood}
-          className="h-[72px] border-b border-(--divider) px-8"
-        />
+        <div className="flex h-[72px] shrink-0 border-b border-(--divider)">
+          <NameLine
+            name={familiar.name}
+            mood={mood}
+            className="h-full min-w-0 flex-1 px-8"
+          />
+          <TalkKey talk={talk} />
+        </div>
         {message ? (
           <MessageText
             key={message.after}

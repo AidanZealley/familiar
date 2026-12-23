@@ -11,6 +11,7 @@ import { openPush } from '../push.ts'
 import { serveWorkspace } from '../serve.ts'
 import { openDemo } from './demo.ts'
 import { environmentVoice, memoryVoiceSettings } from '../voice-setting.ts'
+import { demoVoiceRooms } from './voice-rooms.ts'
 import { demoTrouble } from './trouble.ts'
 
 // Keys and subscriptions last only until the demo restarts.
@@ -65,6 +66,7 @@ serveWorkspace(workspace, {
   computerLimit,
   computers,
   displays,
+  voiceRooms: demoVoiceRooms(),
   // Real, where the environment names a service.
   voice: memoryVoiceSettings(environmentVoice()),
   middleware: demoTrouble(),

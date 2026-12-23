@@ -22,7 +22,7 @@ export const Displays = () => {
   const { data } = useQuery({ ...displaysQuery, refetchInterval: 2000 })
   /** The screen whose form is open. */
   const [open, setOpen] = useState<string>()
-  const { displays = [], waiting = [] } = data ?? {}
+  const { displays = [], waiting = [], rooms = [] } = data ?? {}
   const display = displays.find(({ id }) => id === open)
 
   return (
@@ -95,6 +95,7 @@ export const Displays = () => {
             id={open}
             name={display?.name}
             location={display?.location}
+            rooms={rooms}
             added={!!display}
             onDone={() => setOpen(undefined)}
           />

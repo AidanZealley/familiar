@@ -4,6 +4,7 @@ import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { validator } from 'hono/validator'
 import { z } from 'zod'
+import type { Listened, VoiceRooms } from '../voice-rooms.ts'
 import { NameTaken, type Displays } from './displays.ts'
 
 /** A screen makes its own ID, so it's only checked for its shape. */
@@ -40,6 +41,14 @@ const display = valid('param', z.object({ id: Id }))
 /** How often an idle stream says something, so a proxy doesn't close it. */
 const KEEP_ALIVE_MS = 25_000
 
+/** Why Talk didn't start, as the display says it. */
+const NOT_LISTENING: Record<Exclude<Listened, 'listening'>, string> = {
+  starting: 'Already starting to listen.',
+  busy: 'The speaker here is busy.',
+  unavailable: 'Nothing here can listen just now.',
+  'no-response': 'The speaker here isn’t listening. Is its microphone off?',
+}
+
 /**
  * The home's displays, mounted at `/displays`. A screen opens its own
  * `events` to hear what to show, which is all it takes to be offered in
@@ -48,16 +57,36 @@ const KEEP_ALIVE_MS = 25_000
 export const displayRoutes = (
   displays: Displays,
   workspace: { familiars: Pick<Workspace['familiars'], 'list'> },
+  rooms: VoiceRooms,
 ) =>
   new Hono()
-    .get('/', (c) => c.json(displays.list()))
+    .get('/', (c) => c.json({ ...displays.list(), rooms: rooms.list() }))
     .get('/:id/events', display, (c) => {
       const { id } = c.req.valid('param')
       return streamSSE(c, async (stream) => {
-        const send = (state: DisplayState) =>
+        let location: string | undefined
+        let couldTalk: boolean | undefined
+        // Apart from what it shows, so it changes without that being shown anew.
+        const sendTalk = () => {
+          const canTalk = location !== undefined && rooms.has(location)
+          if (canTalk !== couldTalk) {
+            couldTalk = canTalk
+            void stream.writeSSE({
+              event: 'talk',
+              data: JSON.stringify(canTalk),
+            })
+          }
+        }
+        const leave = displays.watch(id, (state: DisplayState) => {
           void stream.writeSSE({ data: JSON.stringify(state) })
-        const leave = displays.watch(id, send)
-        stream.onAbort(leave)
+          location = state.kind === 'added' ? state.display.location : undefined
+          sendTalk()
+        })
+        const leaveRooms = rooms.watch(sendTalk)
+        stream.onAbort(() => {
+          leave()
+          leaveRooms()
+        })
         while (!stream.aborted) {
           await stream.sleep(KEEP_ALIVE_MS)
           await stream.write(': still here\n\n')
@@ -86,6 +115,25 @@ export const displayRoutes = (
       return displays.show(c.req.valid('param').id, view)
         ? c.body(null, 204)
         : c.json({ error: 'No such display.' }, 404)
+    })
+    // Starts listening in a display's room, for the Familiar it shows. The
+    // words come as any spoken turn does, which goes to who's on the display.
+    .post('/:id/talk', display, async (c) => {
+      const { id } = c.req.valid('param')
+      const found = displays.list().displays.find((one) => one.id === id)
+      if (!found) {
+        return c.json({ error: 'No such display.' }, 404)
+      }
+      const { location, view } = found
+      if (view.kind !== 'familiar') {
+        return c.json({ error: 'Choose a Familiar to talk to first.' }, 409)
+      }
+      // Two there that differ would leave it unclear who's spoken to.
+      displays.turn(location, view.familiar)
+      const how = await rooms.listen(location)
+      return how === 'listening'
+        ? c.body(null, 204)
+        : c.json({ error: NOT_LISTENING[how] }, 409)
     })
     .delete('/:id', display, (c) => {
       displays.remove(c.req.valid('param').id)

@@ -22,7 +22,7 @@ type Screen = { code: string; watchers: Set<(state: DisplayState) => void> }
  * ask wins and a screen just draws what it's told.
  */
 export type Displays = {
-  list(): DisplaysList
+  list(): Omit<DisplaysList, 'rooms'>
   /**
    * Tells `watcher` what `id` shows, now and at each change, until the
    * returned function is called. An open screen nobody has added gets a

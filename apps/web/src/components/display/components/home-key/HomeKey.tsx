@@ -14,7 +14,7 @@ export const HomeKey = ({ onClick }: HomeKeyProps) => {
       <PageKey
         label="Home"
         onClick={onClick}
-        className="mb-auto w-full shrink-0 justify-items-start border-b border-(--divider) px-6"
+        className="mb-auto min-h-[72px] w-full justify-items-start border-b border-(--divider) px-6"
       >
         <HouseIcon />
       </PageKey>

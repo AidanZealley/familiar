@@ -36,4 +36,6 @@ export type DisplaysList = {
   displays: (Display & { online: boolean })[]
   /** Open screens that haven't been added, by the number each one shows. */
   waiting: { id: string; code: string }[]
+  /** Rooms something can listen in, to offer as a display's location. */
+  rooms: string[]
 }
