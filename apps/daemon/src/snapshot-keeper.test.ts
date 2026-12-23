@@ -29,9 +29,10 @@ const holdLock = () => {
 
 beforeEach(() => {
   dataDir = mkdtempSync(join(tmpdir(), 'familiar-keeper-'))
-  new DatabaseSync(join(dataDir, 'familiar.sqlite')).exec(
-    'CREATE TABLE notes (text TEXT)',
-  )
+  const db = new DatabaseSync(join(dataDir, 'familiar.sqlite'))
+  db.exec('CREATE TABLE notes (text TEXT)')
+  // Windows can't delete one that's open.
+  db.close()
   take.mockClear()
 })
 afterEach(() => {
