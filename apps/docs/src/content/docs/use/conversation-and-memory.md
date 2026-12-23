@@ -13,6 +13,22 @@ You can send while a reply is running; your message waits its turn. **Stop** end
 
 If you ask the wrong Familiar, it offers to pass your message on to the right one. Say yes, and your message appears in your DM with that Familiar, marked with who handed it off, and the answer comes there. The first DM links to it.
 
+## Background jobs
+
+A Familiar can do one long job in the background while you keep chatting with it, such as modelling a part on its computer. Ask it to, or it may choose to for anything likely to take more than about a minute.
+
+- The job shows above the message box, with how long it's been going, what it's doing and **Stop**. A hammer marks its chat in the sidebar, amber when the job needs you.
+- If a tool asks first, approve or decline it there. The job waits as long as it takes, and the chat carries on.
+- To change the job, tell the Familiar: "make it 5 mm thicker". Only the person who asked for a job can change it; anyone in the room can stop it.
+- While it runs, the job has the Familiar's computer to itself. In the chat, the Familiar can still look at the screen and send you files.
+- When it ends, the Familiar tells you what came of it in the same chat. Files it made come with that.
+
+A Familiar has one job at a time, and only a person's message starts one, not a reminder or another Familiar. A job stops after 150 rounds of tool calls and reports what it has. It survives a restart. The chat's **Stop** doesn't end it, and asking for another starts afresh, knowing only what the Familiar tells it.
+
+The job's own steps stay out of the chat and out of memory: only its report reaches the conversation.
+
+## Long conversations
+
 Long conversations don't fill up. Familiar summarises older messages for the model, and the chat keeps every message as it was.
 
 ## What it remembers

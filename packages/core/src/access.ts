@@ -86,6 +86,7 @@ export type RoomOperation =
   | 'rooms.history'
   | 'rooms.retry'
   | 'rooms.stop'
+  | 'jobs.stop'
   | 'tools.run'
   | 'tools.read'
   | 'events.room'

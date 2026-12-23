@@ -536,8 +536,13 @@ export const roomCommands = (
      */
     retry: (reply: number) =>
       succeed(room.retry.$post({ param, json: { reply } })),
-    /** Stops every turn in the room. */
+    /** Stops every turn in the room; its background jobs carry on. */
     stop: () => succeed(room.stop.$post({ param })),
+    /** Stops one of the room's background jobs, by its ID. */
+    stopJob: (job: number) =>
+      succeed(
+        room.jobs[':job'].stop.$post({ param: { ...param, job: String(job) } }),
+      ),
     /**
      * Answers a question a reply here is waiting on. Rejects when it's no
      * longer waiting, such as when someone else answered it first.

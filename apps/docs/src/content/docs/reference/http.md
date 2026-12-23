@@ -54,24 +54,25 @@ Each default model is `{ provider, modelId, thinkingLevel? }`.
 
 ## Rooms
 
-Operations `rooms.*`, asked with `{ room }` except `list` and `create`.
+Operations `rooms.*` and `jobs.stop`, asked with `{ room }` except `list` and `create`.
 
-| Route                           | Operation       | Body                                              | Answers                |
-| ------------------------------- | --------------- | ------------------------------------------------- | ---------------------- |
-| `GET /rooms`                    | `rooms.list`    |                                                   | 200 `RoomListing[]`    |
-| `POST /rooms`                   | `rooms.create`  | `{ name, familiars }`                             | 201 `{ id }`           |
-| `PATCH /rooms/:room`            | `rooms.update`  | `{ name?, familiars?, archived: false? }`         | 204                    |
-| `DELETE /rooms/:room`           | `rooms.archive` |                                                   | 204                    |
-| `POST /rooms/:room/messages`    | `rooms.post`    | `{ text, requestId, mentions?, images?, files? }` | 202 `{ entry }`        |
-| `POST /rooms/:room/images`      | `rooms.post`    | the image's bytes                                 | 201 `ImageRef`         |
-| `POST /rooms/:room/files?name=` | `rooms.post`    | the file's bytes                                  | 201 `FileRef`          |
-| `GET /rooms/:room/images/:id`   | `rooms.history` |                                                   | 200 the image          |
-| `GET /rooms/:room/files/:id`    | `rooms.history` |                                                   | 200 the file           |
-| `POST /rooms/:room/notes`       | `rooms.note`    | `{ text, requestId }`                             | 202 `{ entry }`        |
-| `POST /rooms/:room/read`        | `rooms.read`    | `{ entry }`                                       | 204                    |
-| `GET /rooms/:room/history`      | `rooms.history` |                                                   | 200 `{ items, next? }` |
-| `POST /rooms/:room/retry`       | `rooms.retry`   | `{ reply }`                                       | 202                    |
-| `POST /rooms/:room/stop`        | `rooms.stop`    |                                                   | 202                    |
+| Route                              | Operation       | Body                                              | Answers                |
+| ---------------------------------- | --------------- | ------------------------------------------------- | ---------------------- |
+| `GET /rooms`                       | `rooms.list`    |                                                   | 200 `RoomListing[]`    |
+| `POST /rooms`                      | `rooms.create`  | `{ name, familiars }`                             | 201 `{ id }`           |
+| `PATCH /rooms/:room`               | `rooms.update`  | `{ name?, familiars?, archived: false? }`         | 204                    |
+| `DELETE /rooms/:room`              | `rooms.archive` |                                                   | 204                    |
+| `POST /rooms/:room/messages`       | `rooms.post`    | `{ text, requestId, mentions?, images?, files? }` | 202 `{ entry }`        |
+| `POST /rooms/:room/images`         | `rooms.post`    | the image's bytes                                 | 201 `ImageRef`         |
+| `POST /rooms/:room/files?name=`    | `rooms.post`    | the file's bytes                                  | 201 `FileRef`          |
+| `GET /rooms/:room/images/:id`      | `rooms.history` |                                                   | 200 the image          |
+| `GET /rooms/:room/files/:id`       | `rooms.history` |                                                   | 200 the file           |
+| `POST /rooms/:room/notes`          | `rooms.note`    | `{ text, requestId }`                             | 202 `{ entry }`        |
+| `POST /rooms/:room/read`           | `rooms.read`    | `{ entry }`                                       | 204                    |
+| `GET /rooms/:room/history`         | `rooms.history` |                                                   | 200 `{ items, next? }` |
+| `POST /rooms/:room/retry`          | `rooms.retry`   | `{ reply }`                                       | 202                    |
+| `POST /rooms/:room/stop`           | `rooms.stop`    |                                                   | 202                    |
+| `POST /rooms/:room/jobs/:job/stop` | `jobs.stop`     |                                                   | 202                    |
 
 A refused message, note or room change answers 400.
 
@@ -81,7 +82,7 @@ A refused message, note or room change answers 400.
 - **Notes** are context for the room's Familiars, such as "Sam joined". No one replies to them. They're for the host's code, not people.
 - **Read** moves the person's read marker forward to `entry`. Their own messages move it too.
 - **Retry** takes a failed reply's entry ID. Its Familiar answers the same entry again; asking twice starts it once.
-- **Stop** stops that room's turns only.
+- **Stop** stops that room's turns only. Its background jobs carry on; `jobs.stop` stops one, and answers 202 for one that has already ended.
 - **History** takes Pi's inclusive `minEntryId` and `maxEntryId`, `order` (`ascending` or `descending`, the default) and `limit` (1–200, default 50), and answers Pi's page.
 
 ### Images
@@ -236,7 +237,7 @@ Four server-sent event streams. Each source is its own `allow` operation:
 
 - `GET /events`: `events.familiars`, `events.rooms`, `events.me` and `events.account`, each sending the document of that name (`account` as its own event).
 - `GET /familiars/:familiar/events`: `events.model`, `events.memory`, `events.schedules` and `events.monitors`.
-- `GET /rooms/:room/events`: `events.room`, sending the log's `view` and `ops`, then the `turns` document.
+- `GET /rooms/:room/events`: `events.room`, sending the log's `view` and `ops`, then the `turns` and `jobs` documents.
 - `POST /rooms/:room/live/events`: `events.live`, sending `live` events for the [live values](/familiar/reference/core/#live-values) its body names: `{ sources: [{ familiar, source }] }`, 1 to 100 of them. To watch others, open it again. A malformed list answers 400.
 
 `allow` is asked once per source when a stream connects, so revoking access applies from the next connection. A stream every source refuses answers 403.
@@ -253,6 +254,7 @@ Four server-sent event streams. Each source is its own `allow` operation:
 
 - Apply ops in order to the last whole value. After a reconnect, everything arrives whole again.
 - A room's view starts at its newest entries, or at `?from=<entry>`, so a reconnecting client misses nothing.
-- `rooms` lists each room as `GET /rooms` does, with its newest entry, unread count and turns, so a room list needs no stream per room.
+- `rooms` lists each room as `GET /rooms` does, with its newest entry, unread count, turns and background jobs, so a room list needs no stream per room.
 - `turns` holds at most one entry per Familiar: `queued`, `elsewhere` (busy in another room) or `running` with the reply so far.
+- `jobs` holds the room's [background jobs](/familiar/reference/client/#background-jobs) under way, at most one per Familiar.
 - The server sends a comment every 15 seconds to keep the connection open.

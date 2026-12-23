@@ -4,6 +4,7 @@ import { expect, test } from 'vitest'
 import { composeMessage } from './mentions.ts'
 import {
   HANDOFF_KIND,
+  JOB_KIND,
   MESSAGE_KIND,
   NOTE_KIND,
   NOTICE_KIND,
@@ -264,6 +265,37 @@ test("a host's note is an item of its own, with no author", () => {
   )
   expect(items).toEqual([
     { type: 'note', id: 'entry:1', text: 'Sam joined.', at: 1000 },
+  ])
+})
+
+test('a background job that ended says how, and why one that failed broke off', () => {
+  const ended = {
+    job: 40,
+    familiar: 3,
+    title: 'Model the bracket',
+    author: aidan,
+    text: 'Saved as bracket.stl.',
+    at: 1000,
+  }
+  const { items } = toRoomTranscript(
+    viewOf(
+      entry(1, JOB_KIND, { ...ended, outcome: 'finished' }),
+      entry(2, JOB_KIND, {
+        ...ended,
+        outcome: 'failed',
+        failure: { reason: 'model_error', detail: 'Overloaded' },
+      }),
+    ),
+  )
+  expect(items).toEqual([
+    { type: 'job', id: 'entry:1', ...ended, outcome: 'finished' },
+    {
+      type: 'job',
+      id: 'entry:2',
+      ...ended,
+      outcome: 'failed',
+      error: 'The model failed: Overloaded',
+    },
   ])
 })
 

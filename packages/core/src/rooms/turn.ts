@@ -11,12 +11,16 @@ import {
   type Tx,
 } from '@earendil-works/pi-durable'
 import {
+  formatJobReport,
   formatMessage,
+  JOB_KIND,
   MESSAGE_KIND,
   RELAY_KIND,
   SCHEDULED_KIND,
   withFiles,
+  withImages,
   type InRoom,
+  type JobReport,
   type MessageData,
   type RelayData,
   type ScheduledData,
@@ -33,6 +37,7 @@ import {
   post,
   REPLY_KIND,
   replyText,
+  type JobData,
   type ReplyData,
   type RoomMessageData,
   type RoomScheduledData,
@@ -88,6 +93,7 @@ type ChatInput =
     }
   | { kind: typeof SCHEDULED_KIND; data: ScheduledData & Required<InRoom> }
   | { kind: typeof RELAY_KIND; data: RelayData & Required<InRoom> }
+  | { kind: typeof JOB_KIND; data: JobReport & Required<InRoom> }
 
 /** The key a turn sleeps on until its input settles. */
 const INPUT = 'input'
@@ -162,6 +168,29 @@ const deliveryHandlers = new Map<string, PrepareInput>([
     },
   ],
   [
+    JOB_KIND,
+    (cause, where) => {
+      const { title, author, outcome, failure, text, images, files } =
+        cause.data as unknown as JobData
+      const why = failure && `It broke off: ${failure.detail ?? failure.reason}`
+      return {
+        input: formatJobReport({
+          title,
+          outcome,
+          text: withFiles(
+            withImages([why, text].filter(Boolean).join('\n'), images?.length),
+            files,
+          ),
+        }),
+        query: title,
+        entry: {
+          kind: JOB_KIND,
+          data: { title, author, outcome, text, ...where },
+        },
+      }
+    },
+  ],
+  [
     MESSAGE_KIND,
     (cause, where) => {
       const { author, text, note, forwardedBy, images, files } =
@@ -209,7 +238,9 @@ function dmPerson(room: Room, cause: EntryRecord) {
       ? (cause.data as RoomMessageData).author
       : cause.kind === SCHEDULED_KIND
         ? (cause.data as RoomScheduledData).creator
-        : undefined
+        : cause.kind === JOB_KIND
+          ? (cause.data as unknown as JobData).author
+          : undefined
   return room.kind === 'dm' && person?.id === room.person
     ? person.name
     : undefined

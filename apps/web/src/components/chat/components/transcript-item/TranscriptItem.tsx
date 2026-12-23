@@ -6,6 +6,7 @@ import { FamiliarTurn } from '../familiar-turn'
 import { PersonMessage } from '../person-message'
 import { Reply } from '../reply'
 import { Handoff } from './components/handoff'
+import { JobReport } from './components/job-report'
 import { TranscriptGap } from './components/transcript-gap'
 import { MonitorNotice } from './components/monitor-notice'
 import { MonitorWatching } from './components/monitor-watching'
@@ -63,6 +64,12 @@ export const TranscriptItem = ({
         >
           <MonitorNotice notice={item} />
         </FamiliarTurn>
+      )
+    case 'job':
+      return (
+        <div className={gutter}>
+          <JobReport report={item} />
+        </div>
       )
     case 'watching':
       return <MonitorWatching watching={item} className={gutter} />

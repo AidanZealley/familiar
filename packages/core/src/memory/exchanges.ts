@@ -4,6 +4,7 @@ import {
   type Tx,
 } from '@earendil-works/pi-durable'
 import {
+  formatJobReport,
   saidBy,
   type Author,
   type InRoom,
@@ -32,7 +33,9 @@ const inputText = (said: Exclude<Said, { role: 'assistant' }>) => {
       ? formatHandoff(said.from, said.text)
       : said.role === 'familiar'
         ? formatRelay(said.from, said.text)
-        : said.text
+        : said.role === 'job'
+          ? formatJobReport(said)
+          : said.text
   return said.context
     ? `${text}\n[Shown from the room with it, said by others]\n${said.context}`
     : text

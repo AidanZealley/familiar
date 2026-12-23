@@ -47,7 +47,8 @@ export type MessageData = {
 /**
  * How a room input addresses this Familiar.
  */
-export type Addressed = 'dm' | 'mention' | 'open' | 'handoff' | 'schedule'
+export type Addressed =
+  'dm' | 'mention' | 'open' | 'handoff' | 'schedule' | 'job'
 
 /**
  * Where a Familiar was shown an input: the room it came from, the room entry
@@ -372,6 +373,67 @@ export type HandedOnData = InRoom & {
   note: string
 }
 
+/**
+ * The entry kind a background job's report is, in the room it was asked for
+ * in and in its Familiar's chat (see jobs/).
+ */
+export const JOB_KIND = 'familiar.job'
+
+/**
+ * How a background job ended: done, out of steps, broken off by an error, or
+ * stopped by a person.
+ */
+export type JobOutcome = 'finished' | 'limited' | 'failed' | 'stopped'
+
+/** A background job's report, as its Familiar's chat is given it. */
+export type JobReport = InRoom & {
+  title: string
+  /** Who asked for it. */
+  author: Author
+  outcome: JobOutcome
+  /** What it wrote for the chat, maybe cut short; empty if it wrote nothing. */
+  text: string
+}
+
+/** How a job ended, in words after its name. */
+export const jobEndings: Record<JobOutcome, string> = {
+  finished: 'finished',
+  limited: 'ran out of steps',
+  failed: 'failed',
+  stopped: 'was stopped',
+}
+
+/** A job's report as the model reads it: which job, how it ended, then what it wrote. */
+export const formatJobReport = ({
+  title,
+  outcome,
+  text,
+}: Pick<JobReport, 'title' | 'outcome' | 'text'>) =>
+  `[Your background job ${oneLine(title)} ${jobEndings[outcome]}]\n${text}`
+
+/** `formatJobReport` read back, or undefined for text it didn't write. */
+export const readJobReport = (text: string) => {
+  const match = /^\[Your background job (".*") ([a-z ]+)\]\n([\s\S]*)$/.exec(
+    text,
+  )
+  const ending = Object.entries(jobEndings).find(
+    ([, words]) => words === match?.[2],
+  )
+  return match && ending
+    ? {
+        title: JSON.parse(match[1]) as string,
+        outcome: ending[0] as JobOutcome,
+        text: match[3],
+      }
+    : undefined
+}
+
+/** The entry kind a background job is told what to do as, where it works. */
+export const JOB_INPUT_KIND = 'familiar.job-input'
+
+/** What a job was told, and for whom: its tools act for them. */
+export type JobInputData = { author: Author; text: string }
+
 /** The text of a model message, without its images, thinking or tool calls. */
 export const textOf = (message: Message) => {
   if (typeof message.content === 'string') {
@@ -399,6 +461,8 @@ export type Said =
   | ({ role: 'handoff'; from: string } & Input)
   /** Another Familiar's reply in a room, by its name then. */
   | ({ role: 'familiar'; from: string } & Input)
+  /** What a background job of its own came back with. */
+  | ({ role: 'job'; title: string; outcome: JobOutcome } & Input)
   | { role: 'assistant'; text: string; at: number }
 
 /**
@@ -459,6 +523,19 @@ export function saidBy(entry: EntryRecord): Said | undefined {
     return {
       role: 'familiar',
       from: data.name,
+      text: data.text,
+      ...shown(data),
+      at,
+    }
+  }
+
+  if (entry.kind === JOB_KIND) {
+    const data = entry.data as JobReport
+
+    return {
+      role: 'job',
+      title: data.title,
+      outcome: data.outcome,
       text: data.text,
       ...shown(data),
       at,

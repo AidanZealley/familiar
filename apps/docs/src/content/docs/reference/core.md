@@ -50,6 +50,7 @@ A workspace holds Familiars and the rooms people talk to them in. Each Familiar 
 | `codemodeSandbox`     | yes      | Runs code mode's scripts: `CodemodeSandbox` from `@earendil-works/pi-codemode` on Node                   |
 | `contextBudget`       |          | Tokens per request before older context is compacted. Default 128,000                                    |
 | `notify`              |          | Delivers scheduled replies and plugins' notifications. See [Notifications](#notifications)               |
+| `maxJobSteps`         |          | Rounds of tool calls a background job takes before it must report. Default `MAX_JOB_STEPS`, 150          |
 | `maxSchedules`        |          | Schedules each Familiar keeps at once. Default 50                                                        |
 | `maxProactiveCalls`   |          | Monthly limit for automatic setup steps and notice rewrites. Default 300                                 |
 | `people`              |          | `Author[]`: what people are called at first. Used on the first open only                                 |
@@ -64,7 +65,7 @@ Familiar never chooses recipients; your host does. The creator is attribution, n
 
 ### Tool author
 
-`await familiar(context).author()` is the person a tool call runs for: the message's author, or a scheduled run's creator. A chain of Familiar replies keeps the person who started it, and so do nested calls and calls rerun after a crash. It's `undefined` for memory filing and other work no person asked for. MCP tools don't receive it.
+`await familiar(context).author()` is the person a tool call runs for: the message's author, a scheduled run's creator, or whoever asked for a background job. A chain of Familiar replies keeps the person who started it, and so do nested calls and calls rerun after a crash. It's `undefined` for memory filing and other work no person asked for. MCP tools don't receive it.
 
 Familiar stores no permissions; a tool, or the API behind it, checks the author. See [Identity is not permission](/familiar/build/serve-the-api/#identity-is-not-permission).
 
@@ -103,7 +104,7 @@ Familiar stores no permissions; a tool, or the API behind it, checks the author.
 | `rooms.dm(familiar, person)` | The DM between a Familiar and a person, by host author ID, created if new           |
 | `rooms.get(id, person?)`     | A `RoomApi`. With a host author ID, `undefined` for someone else's DM               |
 
-A `RoomListing` is the room's setup plus `last`, its newest entry worth showing; `unread`, the entries the person hasn't read; and `turns`, each turn in progress as `{ familiar, status }`. The [client reference](/familiar/reference/client/#rooms-list) has the full type.
+A `RoomListing` is the room's setup plus `last`, its newest entry worth showing; `unread`, the entries the person hasn't read; `turns`, each turn in progress as `{ familiar, status }`; and `jobs`, each background job likewise. The [client reference](/familiar/reference/client/#rooms-list) has the full type.
 
 Each `RoomApi` has:
 
@@ -116,7 +117,9 @@ Each `RoomApi` has:
 | `read(person, entry)`                                           | Move a person's read marker forward to `entry`                                 |
 | `history(query, limit)`                                         | Pi's `{ items, next? }` page                                                   |
 | `retry(reply)`                                                  | Try a failed reply's turn again, by its entry ID                               |
-| `stop()`                                                        | Stop this room's turns                                                         |
+| `stop()`                                                        | Stop this room's turns. Its background jobs carry on                           |
+| `watchJobs()`                                                   | Background jobs under way for this room, by Familiar                           |
+| `stopJob(id)`                                                   | Stop one of them. Does nothing once it has ended                               |
 
 - **Who answers.** A DM's message goes to its Familiar. In a named room, it goes to the Familiars it mentions, or all of them if it mentions none. Each decides whether to reply, and can call `stay_quiet` to post nothing.
 - **Mentions** are `{ kind: 'familiar' | 'person', id, start, end }`, spanning an `@Name` in the text. A mention of a Familiar outside the room throws `MessageError`.
@@ -177,6 +180,18 @@ Each `RoomApi` has:
 | `closed`             | Settles on dismissal or a storage failure. A failed instance must be reopened |
 | `dismiss()`          | Close the workspace, its account, MCP connections and plugins                 |
 | `plugins`            | The plugins it was opened with, whose routes `createHttpApi` mounts           |
+
+## Background jobs
+
+A Familiar can do one long job in the background while its chat goes on. It starts one itself with its `start_job` tool, when a person asks or for anything likely to take more than about a minute. There's nothing to turn on, and no call for your host to make.
+
+- **The job** runs in a conversation of the Familiar's own, with its persona, memory search, plugins and MCP tools, but none of the chat. It sees only the brief it was given.
+- **The report.** Its end is posted in the room it was asked for in, as a `JOB_KIND` entry (`JobData`), and the Familiar replies to it as an ordinary turn. The job's own steps never join the chat or memory. A job a person stopped gets no reply.
+- **Showing it.** `watchJobs()` lists each job with its `title`, `startedAt`, `status`, the tool it's `doing` and any `questions` it waits on. It's derived from the job itself, so a job is listed exactly while it runs. The client has it as [`jobs`](/familiar/reference/client/#background-jobs).
+- **Who.** Only a person's message starts a job, and its tools act for that person. Only they can change it; anyone who may use the room can stop it.
+- **Approvals** wait as long as they need to, through restarts, and new messages in the chat don't dismiss them. Answer them with `questions.answer`, like any other.
+- **Exclusive tools.** While a job runs, the chat can't call tools marked [`exclusive`](/familiar/reference/plugins/#definetooltool), such as the computer's.
+- **Ending early.** A job ends if its Familiar is removed or leaves the room, or the room is archived. At `maxJobSteps` it stops using tools and reports what it has.
 
 ## Live values
 

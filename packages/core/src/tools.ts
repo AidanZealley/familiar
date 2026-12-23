@@ -20,12 +20,13 @@ import type { ConnectionTool } from './tool-runs/tools.ts'
 import { withAttached, type FileRef, type FilesApi } from './files/index.ts'
 import {
   HANDOFF_KIND,
+  JOB_INPUT_KIND,
+  JOB_KIND,
   MESSAGE_KIND,
   RELAY_KIND,
   SCHEDULED_KIND,
   type Author,
   type InRoom,
-  type MessageData,
   type ScheduledData,
 } from './conversation/message.ts'
 import type { Form, FormContent } from './questions/form.ts'
@@ -48,6 +49,12 @@ export type FamiliarTool<
   TDetails extends JsonValue = JsonValue,
 > = ToolRegistration<TParameters, TDetails> & {
   readonly annotations?: ToolAnnotations
+  /**
+   * Whether it acts on something only one hand can hold at a time, such as
+   * the Familiar's computer. A background job has it to itself: its chat's
+   * calls are refused until the job ends.
+   */
+  readonly exclusive?: boolean
 }
 
 /** A tool, typed from its parameters. */
@@ -210,8 +217,8 @@ export function withServices<P extends object, D extends JsonValue>(
 /**
  * The person a tool call runs for, resolved through its persisted call
  * ancestry, never from its arguments: a message's author, or the creator of
- * a scheduled run, or whoever started a chain of Familiars' replies.
- * Undefined for any other input, such as memory filing.
+ * a scheduled run, or whoever started a chain of Familiars' replies or
+ * asked for a background job. Undefined for any other input, such as memory filing.
  */
 export async function toolAuthor(
   tx: Tx,
@@ -224,8 +231,10 @@ export async function toolAuthor(
   if (input?.kind === RELAY_KIND || input?.kind === HANDOFF_KIND) {
     return startedBy(tx, (input.data as InRoom).entry)
   }
-  return input?.kind === MESSAGE_KIND
-    ? (input.data as MessageData).author
+  return input?.kind === MESSAGE_KIND ||
+    input?.kind === JOB_KIND ||
+    input?.kind === JOB_INPUT_KIND
+    ? (input.data as { author: Author }).author
     : input?.kind === SCHEDULED_KIND
       ? (input.data as ScheduledData).creator
       : undefined
@@ -233,7 +242,7 @@ export async function toolAuthor(
 
 /**
  * The person behind a room entry: a message's author, or a reminder's
- * creator, following the reply chain back to its source.
+ * creator, or who asked for a job, following the reply chain back to its source.
  */
 async function startedBy(
   tx: Tx,
@@ -242,7 +251,8 @@ async function startedBy(
   const record = entry === undefined ? undefined : await tx.entry(entry)
   switch (record?.kind) {
     case MESSAGE_KIND:
-      return (record.data as MessageData).author
+    case JOB_KIND:
+      return (record.data as { author: Author }).author
     case SCHEDULED_KIND:
       return (record.data as ScheduledData).creator
     case REPLY_KIND:
@@ -256,10 +266,11 @@ async function startedBy(
 
 /**
  * The input a tool call's run answers: a person's message, a scheduled
- * prompt or another Familiar's reply, whose data says who it's for and
- * which room it came from (`InRoom`), or any other input, such as memory
- * filing's, which has no such data. Nested calls follow their parent. Read
- * from the chat's live run, so call it while the tool runs.
+ * prompt, another Familiar's reply or a job's report, whose data says who
+ * it's for and which room it came from (`InRoom`); what a background job was
+ * told, which has no room; or any other input, such as memory filing's.
+ * Nested calls follow their parent. Read from the chat's live run, so call
+ * it while the tool runs.
  */
 export async function callInput(
   tx: Tx,

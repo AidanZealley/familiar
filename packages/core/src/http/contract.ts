@@ -5,6 +5,7 @@ import type { LiveUpdate } from '../live/index.ts'
 import type { MemoryState } from '../memory/index.ts'
 import type { Author } from '../conversation/message.ts'
 import type { RoomActivity, RoomsState } from '../rooms/index.ts'
+import type { RoomJobs } from '../jobs/index.ts'
 import type { SchedulesState } from '../schedules/index.ts'
 import type { MonitorsState } from '../monitors/index.ts'
 import type { FamiliarsState } from '../workspace/index.ts'
@@ -18,6 +19,8 @@ export type {
   Author,
   ForwardedBy,
   HANDOFF_KIND,
+  JOB_KIND,
+  JobOutcome,
   MESSAGE_KIND,
   NOTE_KIND,
   SCHEDULED_KIND,
@@ -35,12 +38,14 @@ export type {
   ImageRef,
 } from '../images/types.ts'
 export type { HistoryQuery, HistoryPage } from '../rooms/index.ts'
+export type { Job, JobListing, RoomJobs } from '../jobs/index.ts'
 export type { LiveSource, LiveUpdate } from '../live/index.ts'
 export type { ToolRead, ToolRun } from '../tool-runs/index.ts'
 export type {
   FORWARD_MESSAGE,
   ForwardedDetails,
   HandoffData,
+  JobData,
   Mention,
   NOTICE_KIND,
   NoticeAction,
@@ -169,6 +174,8 @@ export type Documents = {
   monitors: MonitorsState
   /** A room's `/events`: its turns in progress, live. */
   turns: RoomActivity
+  /** A room's `/events`: the background jobs under way for it, live. */
+  jobs: RoomJobs
 }
 
 export type DocumentName = keyof Documents

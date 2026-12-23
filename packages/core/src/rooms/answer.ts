@@ -10,14 +10,7 @@ import {
 } from '@earendil-works/pi-durable'
 import type { InRoom } from '../conversation/message.ts'
 import { filesForPerson } from '../files/index.ts'
-import {
-  claimImages,
-  IMAGE_LIMITS,
-  imagesForPerson,
-  type ImageId,
-  type ImagesApi,
-} from '../images/index.ts'
-import { fromBase64 } from '../images/prepare.ts'
+import { claimImages, keepForPerson, type ImagesApi } from '../images/index.ts'
 import { entriesOf } from '../pi/entries.ts'
 import { Familiars, familiarIn } from '../workspace/familiars.ts'
 import {
@@ -69,22 +62,6 @@ export function createAnswer(
   turn: TurnTask,
   images: ImagesApi,
 ) {
-  /** Stores the images in `messages` for the person. One that can't be isn't shown. */
-  const upload = async (messages: Message[]) => {
-    const ids = new Set<ImageId>()
-    for (const { data } of imagesForPerson(messages)) {
-      if (ids.size === IMAGE_LIMITS.count) {
-        break
-      }
-      try {
-        ids.add((await images.upload(fromBase64(data))).id)
-      } catch {
-        // The reply matters more. If the workspace closed, posting fails too.
-      }
-    }
-    return [...ids]
-  }
-
   const Answer = defineTask<AnswerInput, { phase: 'post' }, null>({
     name: ANSWER_TASK,
     version: 1,
@@ -117,7 +94,8 @@ export function createAnswer(
           return { input, messages }
         }, context)
         const { room, entry: cause } = input ?? {}
-        const shown = room === undefined ? [] : await upload(messages)
+        const shown =
+          room === undefined ? [] : await keepForPerson(images, messages)
 
         return runtime.commit(async (tx) => {
           const done = {
