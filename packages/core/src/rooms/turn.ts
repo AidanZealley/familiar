@@ -2,6 +2,7 @@ import type { Context } from '@earendil-works/chord/context'
 import {
   defineTask,
   LiveDoc,
+  SubmissionSettled,
   type EntryRecord,
   type Harness,
   type InputEntry,
@@ -44,7 +45,8 @@ import { replyingIn } from './status.ts'
 /**
  * A turn: delivering one room entry to one Familiar, as a task the room
  * owns. It fixes what the Familiar is shown, submits that to its chat as a
- * follow-up and waits for it to settle. Pi takes one follow-up per run, so
+ * follow-up and sleeps until it settles, so nothing runs while its chat is
+ * busy elsewhere or waits for the person. Pi takes one follow-up per run, so
  * each run answers one room entry, and the run's answer is posted to the
  * room when the run ends (see answer.ts). A turn posts only a note that its
  * input was stopped or failed. Each step finds what a rerun already did by
@@ -86,6 +88,9 @@ type ChatInput =
     }
   | { kind: typeof SCHEDULED_KIND; data: ScheduledData & Required<InRoom> }
   | { kind: typeof RELAY_KIND; data: RelayData & Required<InRoom> }
+
+/** The key a turn sleeps on until its input settles. */
+const INPUT = 'input'
 
 /** The turn task's name, by which removing a Familiar finds its turns. */
 export const TURN_TASK = 'familiar.turn'
@@ -401,23 +406,40 @@ export function createTurnTask(
               ...(recalled ? [{ type: 'text' as const, text: recalled }] : []),
             ],
             requestId: inputRequest(task.input),
+            notify: { taskId: task.id, key: INPUT },
             entry: entry as InputEntry,
           },
           context,
         )
+        const { notify } = await submission.status(context)
+        const checkpoint = {
+          phase: 'answer',
+          name,
+          submission: submission.id,
+        } as const
         await runtime.commit(
-          async () => ({
-            status: 'running',
-            checkpoint: { phase: 'answer', name, submission: submission.id },
-          }),
+          // An input an earlier version submitted, just before it stopped,
+          // tells no one when it settles.
+          () =>
+            notify
+              ? {
+                  status: 'sleeping',
+                  signals: [SubmissionSettled.key(INPUT)],
+                  checkpoint,
+                }
+              : { status: 'running', checkpoint },
           context,
         )
       },
 
       answer: async (task, runtime, context) => {
         const { name, submission: id } = task.state.checkpoint
-        const submission = await harness.submission(id, context)
-        const settled = await submission!.wait(context)
+        const told = await runtime.readSignal(SubmissionSettled, INPUT, context)
+        // Only a turn from an earlier version waits here (see `deliver`).
+        const settled =
+          told?.kind === 'value'
+            ? (told.value as SettledSubmissionRecord)
+            : await (await harness.submission(id, context))!.wait(context)
         await runtime.commit(
           async (tx) => ({
             status: 'terminal',

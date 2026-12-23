@@ -1,12 +1,15 @@
 import { BACKGROUND_CONTEXT, type Context } from '@earendil-works/chord/context'
+import * as schema from '@earendil-works/pi-schema'
 import {
   defineDoc,
   defineExtension,
+  defineSignal,
   hook,
   ToolTask,
   type Harness,
   type JsonObject,
   type RegistrySnapshot,
+  type TaskId,
   type Tx,
 } from '@earendil-works/pi-durable'
 import {
@@ -28,21 +31,24 @@ import { formProblem, type Form, type FormContent } from './form.ts'
 /**
  * Questions for the person while a Familiar works: Familiar asking before a
  * connection's tool runs, and an MCP server asking mid-call (elicitation).
- * Both wait here, the one owner of what's pending, until the person answers
- * in the chat, the call is stopped, or the workspace closes.
+ * This is the one owner of what's pending, kept in a document so clients see
+ * it through the same streams as the rest of a turn. A question lives only
+ * as long as what's waiting for it.
  *
- * They're kept in a document so clients see them through the same streams
- * as the rest of a turn, but a question lives only as long as what's
- * waiting for it: opening the workspace clears them all. After a restart a
- * gated call asks again, because Pi reruns a call from before its intent,
- * where the gate runs; a call the server was asking in is reported to the
- * model as interrupted, since MCP calls don't rerun.
+ * - **Before a tool runs**, the call sleeps in Pi, so nothing runs while it
+ *   waits, and a restart finds the same question. The document holds the
+ *   answer; the `Answered` signal only wakes the call to read it. A wake lost
+ *   to a crash is made up for by opening, when Pi reruns every sleeping gate.
+ * - **Mid-call**, for a server or a plugin's tool, the asking code waits in
+ *   memory, so a restart ends the question with it, and the call is reported
+ *   to the model as interrupted.
  */
 
 export type { Form, FormContent, FormField } from './form.ts'
 export { parseForm } from './form.ts'
 
 export type Question = {
+  /** A tool approval's is its call's task ID in Pi. */
   id: string
   /** Whose chat is waiting. */
   familiar: FamiliarId
@@ -79,9 +85,9 @@ export type Question = {
     }
 )
 
-/** Questions as asked, before they have an ID and a time. */
+/** What running code asks and waits on, before it has an ID and a time. */
 export type QuestionDraft = Question extends infer Q
-  ? Q extends Question
+  ? Q extends Exclude<Question, { kind: 'tool' }>
     ? Omit<Q, 'id' | 'at'>
     : never
   : never
@@ -105,6 +111,20 @@ export const Questions = defineDoc<Record<string, Pending>>({
   initial: () => ({}),
   checkpointWhen: () => true, // small: always store it whole
 })
+
+/** Wakes a call sleeping until its question has an answer, which it then reads. */
+const Answered = defineSignal({
+  name: 'familiar.question-answered',
+  version: 1,
+  schema: schema.nul(),
+})
+const ANSWER = 'answer'
+
+/** Whether the call an approval is for has ended, so nothing will read it. */
+async function callEnded(tx: Tx, { id }: Question) {
+  const task = await tx.task(Number(id) as TaskId)
+  return !task || task.state.status === 'terminal'
+}
 
 /** The pending questions in `state`, oldest first, without their answers. */
 export const pendingIn = (
@@ -308,12 +328,49 @@ export function createQuestions(
       }
     }, context)
 
+  /** Asks whether to run the call whose task is `id`, which then sleeps. */
+  const askToRun = async (
+    id: string,
+    draft: Omit<Extract<Question, { kind: 'tool' }>, 'id' | 'at' | 'kind'>,
+  ) => {
+    const question: Question = {
+      ...draft,
+      kind: 'tool',
+      id,
+      at: (options.now ?? Date.now)(),
+    }
+    await harness.commit(async (tx) => {
+      const questions = await tx.doc(Questions)
+      // Answered ones stay until their call ends, so a rerun can read them.
+      for (const other of Object.values(questions)) {
+        if (other.kind === 'tool' && (await callEnded(tx, other))) {
+          delete questions[other.id]
+        }
+      }
+      questions[id] = question
+    }, context)
+    void announce(question).catch(() => {})
+  }
+
   /** Before a connection's tool or a destructive Familiar tool runs, asks or applies the owner's settings. */
   const extension = defineExtension({
     name: 'familiar.questions',
     hooks: [
       hook(ToolTask, {
+        // Runs again each time the call wakes, and once it's asked, after
+        // every restart and registry change too.
         beforeTool: async (call, api, context) => {
+          const id = String(api.taskId)
+          const asked = (await api.snapshot(Questions, context))?.[id]
+          const reply = asked?.answer
+          if (reply && reply.action !== 'accept') {
+            return {
+              block:
+                reply.action === 'moved-on'
+                  ? "The person sent a new message instead of answering, so this call didn't run."
+                  : 'The person declined this call.',
+            }
+          }
           const registry = options.registry()
           const found = connectionToolOf(registry, call.name)
           // Familiar's own destructive tools always ask; the owner sets the
@@ -327,34 +384,31 @@ export function createQuestions(
                   tool.name === call.name &&
                   (tool as FamiliarTool).annotations?.destructiveHint === true,
               )
-          if (!found && !destructive) {
+          if (!asked && !found && !destructive) {
             return undefined
           }
-          const settings = async () =>
-            found
-              ? toolSettingsOf(
-                  await api.snapshot(ToolSettingsDocument, context),
-                  found.connection,
-                  found.tool,
-                  found.annotations,
-                )
-              : { enabled: true, askBeforeRunning: true }
+          const { enabled, askBeforeRunning } = found
+            ? toolSettingsOf(
+                await api.snapshot(ToolSettingsDocument, context),
+                found.connection,
+                found.tool,
+                found.annotations,
+              )
+            : { enabled: true, askBeforeRunning: true }
           // A plugin's tool, or one turned off while its question waited: an
           // MCP server's turned-off tools aren't registered at all.
-          const off = {
-            block: `The owner has turned ${call.name} off in Familiar.`,
-          }
-          const { enabled, askBeforeRunning } = await settings()
           if (!enabled) {
-            return off
+            return {
+              block: `The owner has turned ${call.name} off in Familiar.`,
+            }
           }
-          if (!askBeforeRunning) {
+          // Once it's asked, the answer decides, whatever the setting is by then.
+          if (reply || (!asked && !askBeforeRunning)) {
             return undefined
           }
-          const familiars = await api.snapshot(Familiars, context)
-          const reply = await ask(
-            {
-              kind: 'tool',
+          if (!asked) {
+            const familiars = await api.snapshot(Familiars, context)
+            await askToRun(id, {
               familiar:
                 (familiars && familiarIn(familiars, api.conversationId)) ??
                 api.conversationId,
@@ -362,18 +416,21 @@ export function createQuestions(
               callId: call.parent?.callId ?? call.id,
               tool: call.name,
               arguments: call.arguments as JsonObject,
-            },
-            context,
-          )
-          if (reply.action === 'accept') {
-            return (await settings()).enabled ? undefined : off
+            })
           }
-          return {
-            block:
-              reply.action === 'moved-on'
-                ? "The person sent a new message instead of answering, so this call didn't run."
-                : 'The person declined this call.',
+          return { sleep: { signals: [Answered.key(ANSWER)] } }
+        },
+        // A call that ended before its answer, such as a stopped one, takes
+        // its question with it.
+        afterTool: async (_call, _result, api, context) => {
+          const id = String(api.taskId)
+          const asked = (await api.snapshot(Questions, context))?.[id]
+          if (asked && !asked.answer) {
+            await harness.commit(async (tx) => {
+              delete (await tx.doc(Questions))[id]
+            }, context)
           }
+          return undefined
         },
       }),
     ],
@@ -383,13 +440,36 @@ export function createQuestions(
     ask,
     answer,
     extension,
-    /** Clears what an earlier process left: nothing waits for it now. */
-    clear: (tx: Tx) =>
-      tx.doc(Questions).then((questions) => {
-        for (const id of Object.keys(questions)) {
-          delete questions[id]
+    /**
+     * Clears what an earlier process left with nothing waiting for it: every
+     * question but the approvals of calls still asleep. Reads tasks, so call
+     * it before the commit writes any table.
+     */
+    clear: async (tx: Tx) => {
+      const questions = await tx.doc(Questions)
+      for (const question of Object.values(questions)) {
+        if (question.kind !== 'tool' || (await callEnded(tx, question))) {
+          delete questions[question.id]
         }
-      }),
+      }
+    },
+    /**
+     * Wakes calls as their questions are answered, whoever answers, until the
+     * Harness closes. Call it once `clear` has made the document.
+     */
+    start: async () => {
+      const watch = (await harness.watchDoc(Questions, context))!
+      watch.start(async () => {
+        for (const { id, kind, answer } of Object.values(watch.value ?? {})) {
+          if (kind === 'tool' && answer) {
+            // Again for one already woken does nothing.
+            await harness
+              .signal(Number(id) as TaskId, Answered, ANSWER, null, context)
+              .catch(() => {}) // closing: the next open reruns the gate
+          }
+        }
+      })
+    },
   }
 }
 

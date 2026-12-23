@@ -4,7 +4,11 @@ import {
 } from '@earendil-works/pi-ai/providers/faux'
 import { Suggestions } from '../monitors/suggest.ts'
 import type { AssistantMessage, ToolResultMessage } from '@earendil-works/pi-ai'
-import type { EntryRecord, Storage } from '@earendil-works/pi-durable'
+import type {
+  EntryRecord,
+  Storage,
+  StorageWrite,
+} from '@earendil-works/pi-durable'
 import type { ImageProcessor } from '@earendil-works/pi-durable/tools'
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
 import { expect, onTestFinished, test, vi } from 'vitest'
@@ -46,6 +50,7 @@ import {
 import type { RoomApi } from './index.ts'
 import { MAX_DEPTH, REPLY_KIND, type ReplyData } from './log.ts'
 import type { ForwardedDetails } from './tools.ts'
+import { TURN_TASK } from './turn.ts'
 
 // Rooms end to end through a workspace: posting, routing, catch-up, replies,
 // restarts, Stop and schedules.
@@ -809,6 +814,54 @@ test('a restart mid-turn finishes the turn without a second message, input or re
     .entries
   expect(chat.filter((entry) => entry.kind === MESSAGE_KIND)).toHaveLength(1)
   expect(chat.filter((entry) => entry.kind === 'pi.assistant')).toHaveLength(1)
+})
+
+test('a turn an earlier version left waiting for its reply still finishes', async () => {
+  // An earlier version stored a turn as running until its reply came, and an
+  // input that tells no one when it settles.
+  const turns: string[] = []
+  const asEarlier = (write: StorageWrite): StorageWrite => {
+    if (write.type === 'submission') {
+      return { ...write, value: { ...write.value, notify: undefined } }
+    }
+    if (write.type !== 'task' || write.value.kind !== TURN_TASK) {
+      return write
+    }
+    const { state } = write.value
+    turns.push(
+      state.status === 'terminal' ? state.outcome.status : state.status,
+    )
+    return state.status === 'sleeping'
+      ? {
+          ...write,
+          value: {
+            ...write.value,
+            state: { status: 'running', checkpoint: state.checkpoint },
+          },
+        }
+      : write
+  }
+  class EarlierStorage extends ReopenableStorage {
+    override commit(...[batches, ...rest]: Parameters<Storage['commit']>) {
+      return super.commit(
+        batches.map((writes) => writes.map(asEarlier)),
+        ...rest,
+      )
+    }
+  }
+  const storage = new EarlierStorage()
+  const first = await open((_request, signal) => hang(signal), { storage })
+  const ada = await first.create('Ada')
+  const id = await first.workspace.rooms.dm(ada, AIDAN.id)
+  await (
+    await first.room(id)
+  ).post({ author: AIDAN, text: 'Hi Ada', requestId: 'm1' })
+  await expect.poll(() => turns.at(-1)).toBe('sleeping')
+  await first.dismiss()
+
+  const second = await open(echo, { storage })
+  await expect.poll(() => turns.at(-1)).toBe('completed')
+  expect(await replies(await second.room(id))).toHaveLength(1)
 })
 
 test("stopping a room stops only its own turns: other rooms' work, in the same Familiar too, carries on", async () => {

@@ -107,6 +107,22 @@ const settled = async (bot: string) => {
   return (await status(bot)).alarm!
 }
 
+/** The one question the owner's DM shows, read from the room's live stream. */
+const waitingQuestion = async (bot: string) => {
+  const response = await api(bot, `/rooms/${await dm(bot)}/events`)
+  const decoder = new TextDecoder()
+  let text = ''
+  // Leaving the loop cancels the stream, so it doesn't hold the object.
+  for await (const chunk of response.body!) {
+    text += decoder.decode(chunk, { stream: true })
+    const id = /"questions":\[\{.*?"id":"(\d+)"/.exec(text)?.[1]
+    if (id) {
+      return id
+    }
+  }
+  throw new Error('The stream ended without a question.')
+}
+
 const evict = (bot: string) =>
   server.getWorker().evictDurableObject('Bot', { name: bot })
 
@@ -253,6 +269,36 @@ test("a Familiar calls an MCP server's tool over the Worker's own fetch, and kee
   await server.update((options) => ({ ...options }))
   await connected()
   expect((await status('mcp-user')).instance).not.toBe(instance)
+})
+
+test('a question waits without keeping the object running, and is answered after it was evicted', async () => {
+  const [{ id }] = (await (await api('asker', '/familiars')).json()) as {
+    id: number
+  }[]
+  await api('asker', `/familiars/${id}/capabilities`, 'PUT', {
+    plugins: ['lock'],
+  })
+  await send('asker', 'unlock')
+  await expect.poll(() => notifications('asker')).toEqual(['Run unlock?'])
+  // Only memory's hourly clock is left to wake for.
+  await settled('asker')
+
+  await evict('asker')
+  const question = await waitingQuestion('asker')
+  await settled('asker')
+  expect(await starts('asker')).toHaveLength(2)
+  expect(await notifications('asker')).toEqual(['Run unlock?'])
+
+  const answered = await api(
+    'asker',
+    `/familiars/${id}/questions/${question}`,
+    'POST',
+    { action: 'accept' },
+  )
+  expect(answered.ok).toBe(true)
+  await expect
+    .poll(async () => (await replies('asker')).map(textOf).at(-1))
+    .toBe('Unlocked.')
 })
 
 test("a plugin's WebSocket speaks first and reads binary messages", async () => {
