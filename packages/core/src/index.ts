@@ -51,9 +51,11 @@ export type {
   AccountState,
 } from './account/index.ts'
 export {
+  JOB_KIND,
   MESSAGE_LIMITS,
   MessageError,
   type Author,
+  type JobOutcome,
 } from './conversation/message.ts'
 export {
   FILE_LIMITS,
@@ -92,6 +94,7 @@ export {
   FORWARD_MESSAGE,
   type ForwardedDetails,
   type HandoffData,
+  type JobData,
   type Mention,
   type NoteData,
   type ReplyData,
@@ -116,6 +119,13 @@ export {
   type RoomsState,
   type RoomTurn,
 } from './rooms/index.ts'
+export {
+  MAX_JOB_STEPS,
+  type Job,
+  type JobId,
+  type JobListing,
+  type RoomJobs,
+} from './jobs/index.ts'
 export { defaultPersona } from './persona.ts'
 export {
   argsProblem,

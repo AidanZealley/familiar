@@ -6,6 +6,7 @@ import {
   defineSignal,
   hook,
   ToolTask,
+  type ConversationId,
   type Harness,
   type JsonObject,
   type RegistrySnapshot,
@@ -18,6 +19,7 @@ import {
 } from '../connections/tool-settings.ts'
 import type { Connection } from '../connections/index.ts'
 import { mcpExtensionName } from '../mcp/connection.ts'
+import { jobOf, Jobs, type JobId } from '../jobs/jobs.ts'
 import type { Notify } from '../notify.ts'
 import { pluginExtensionName, type FamiliarTool } from '../plugins/index.ts'
 import { runOrigin } from '../rooms/status.ts'
@@ -50,8 +52,10 @@ export { parseForm } from './form.ts'
 export type Question = {
   /** A tool approval's is its call's task ID in Pi. */
   id: string
-  /** Whose chat is waiting. */
+  /** Whose it is. */
   familiar: FamiliarId
+  /** The background job that's waiting, if it isn't its chat. */
+  job?: JobId
   /** The call it's about, as the model made it. */
   callId: string
   /** The tool called, by its name in Pi, such as `mcp__topsail__start_print`. */
@@ -85,12 +89,13 @@ export type Question = {
     }
 )
 
-/** What running code asks and waits on, before it has an ID and a time. */
-export type QuestionDraft = Question extends infer Q
-  ? Q extends Exclude<Question, { kind: 'tool' }>
-    ? Omit<Q, 'id' | 'at'>
-    : never
+/** A question as asked: by the conversation waiting, which says whose it is. */
+type Draft<Q> = Q extends Question
+  ? Omit<Q, 'id' | 'at' | 'familiar' | 'job'> & { conversation: ConversationId }
   : never
+
+/** What running code asks and waits on, before it has an ID and a time. */
+export type QuestionDraft = Draft<Exclude<Question, { kind: 'tool' }>>
 
 export type Answer =
   { action: 'accept'; content?: FormContent } | { action: 'decline' }
@@ -126,16 +131,21 @@ async function callEnded(tx: Tx, { id }: Question) {
   return !task || task.state.status === 'terminal'
 }
 
-/** The pending questions in `state`, oldest first, without their answers. */
+/**
+ * What `familiar` waits for in `state`, oldest first, without the answers:
+ * its chat's questions, or its background job's.
+ */
 export const pendingIn = (
   state: Readonly<Record<string, Pending>> | null | undefined,
-  familiar?: FamiliarId,
+  familiar: FamiliarId,
+  job?: JobId,
 ): Question[] =>
   Object.values(state ?? {})
     .filter(
       (question) =>
         !question.answer &&
-        (familiar === undefined || question.familiar === familiar),
+        question.familiar === familiar &&
+        question.job === job,
     )
     .sort((a, b) => a.at - b.at)
     .map(({ answer: _, ...question }) => question as Question)
@@ -176,14 +186,19 @@ export function connectionToolOf(registry: RegistrySnapshot, name: string) {
 }
 
 /**
- * The person sent a message to `familiars` instead of answering: each one's
- * waiting questions end as `moved-on`, so its turn goes on to read the
- * message rather than staying stuck behind them. In the commit that posts it.
+ * The person sent a message to `familiars` instead of answering: the
+ * questions each one's chat waits on end as `moved-on`, so its turn goes on
+ * to read the message rather than staying stuck behind them. In the commit
+ * that posts it. A job doesn't hold the chat up, so its questions wait on.
  */
 export async function declineWaiting(tx: Tx, familiars: readonly FamiliarId[]) {
   const questions = await tx.doc(Questions)
   for (const question of Object.values(questions)) {
-    if (!question.answer && familiars.includes(question.familiar)) {
+    if (
+      !question.answer &&
+      question.job === undefined &&
+      familiars.includes(question.familiar)
+    ) {
       question.answer = { action: 'moved-on' }
     }
   }
@@ -210,15 +225,27 @@ export function createQuestions(
   // ends the wait too.
   const privateValues = new Map<string, FormContent | undefined>()
 
+  /** Whose question `conversation` asks. */
+  const askedBy = async (tx: Tx, conversation: ConversationId) => {
+    const familiar = familiarIn(await tx.doc(Familiars), conversation)
+    const job = await jobOf(tx, conversation)
+    return {
+      familiar: familiar ?? conversation,
+      ...(job && { job: job.id }),
+    }
+  }
+
   /** Tells the person, through the host, where to answer. */
   const announce = async (question: Question) => {
     const { name, room } = await harness.commit(async (tx) => {
       const familiars = await tx.doc(Familiars)
-      // The room its run is replying in, if any.
-      const origin = await runOrigin(tx, question.familiar)
       return {
         name: familiars.familiars[question.familiar]?.name ?? 'A Familiar',
-        room: origin?.room,
+        // Its job's room, or the one its run is replying in, if any.
+        room:
+          question.job === undefined
+            ? (await runOrigin(tx, question.familiar))?.room
+            : (await tx.doc(Jobs))[question.familiar]?.room,
       }
     }, context)
     await options.notify?.({
@@ -235,12 +262,16 @@ export function createQuestions(
    * waiting and withdraws the question. An accepted private question returns
    * its values here; they're never stored.
    */
-  const ask = async (draft: QuestionDraft, waiting: Context) => {
+  const ask = async (
+    { conversation, ...draft }: QuestionDraft,
+    waiting: Context,
+  ) => {
     waiting.abortSignal?.throwIfAborted()
     const question = await harness.commit(async (tx) => {
       const questions = await tx.doc(Questions)
       const question = {
         ...draft,
+        ...(await askedBy(tx, conversation)),
         id: crypto.randomUUID(),
         at: (options.now ?? Date.now)(),
       } as Question
@@ -331,15 +362,12 @@ export function createQuestions(
   /** Asks whether to run the call whose task is `id`, which then sleeps. */
   const askToRun = async (
     id: string,
-    draft: Omit<Extract<Question, { kind: 'tool' }>, 'id' | 'at' | 'kind'>,
+    {
+      conversation,
+      ...draft
+    }: Omit<Draft<Extract<Question, { kind: 'tool' }>>, 'kind'>,
   ) => {
-    const question: Question = {
-      ...draft,
-      kind: 'tool',
-      id,
-      at: (options.now ?? Date.now)(),
-    }
-    await harness.commit(async (tx) => {
+    const question = await harness.commit(async (tx) => {
       const questions = await tx.doc(Questions)
       // Answered ones stay until their call ends, so a rerun can read them.
       for (const other of Object.values(questions)) {
@@ -347,7 +375,15 @@ export function createQuestions(
           delete questions[other.id]
         }
       }
+      const question: Question = {
+        ...draft,
+        ...(await askedBy(tx, conversation)),
+        kind: 'tool',
+        id,
+        at: (options.now ?? Date.now)(),
+      }
       questions[id] = question
+      return question
     }, context)
     void announce(question).catch(() => {})
   }
@@ -407,11 +443,8 @@ export function createQuestions(
             return undefined
           }
           if (!asked) {
-            const familiars = await api.snapshot(Familiars, context)
             await askToRun(id, {
-              familiar:
-                (familiars && familiarIn(familiars, api.conversationId)) ??
-                api.conversationId,
+              conversation: api.conversationId,
               // A nested call shows under the call that made it.
               callId: call.parent?.callId ?? call.id,
               tool: call.name,

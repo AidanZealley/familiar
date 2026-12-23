@@ -10,7 +10,13 @@ import {
   fauxToolCall,
   type RegisterFauxProviderOptions,
 } from '@earendil-works/pi-ai/providers/faux'
-import { readMessage, textOf } from '../conversation/message.ts'
+import {
+  readJobReport,
+  readMessage,
+  textOf,
+  type JobOutcome,
+} from '../conversation/message.ts'
+import { readJobInput } from '../jobs/prompts.ts'
 import { withoutRecall } from '../memory/recall.ts'
 import { introducedAs } from '../persona.ts'
 import { readRelay } from '../rooms/log.ts'
@@ -36,6 +42,10 @@ export type ScriptedRequest = {
   | { type: 'scheduled' }
   /** Another Familiar's reply in a room, by name. */
   | { type: 'reply'; from: string; text: string }
+  /** What a background job is told: its brief, a change to it, or to report. */
+  | { type: 'job'; title: string; text: string }
+  /** A background job's report, given to the chat that started it. */
+  | { type: 'job-report'; title: string; outcome: JobOutcome; text: string }
   /**
    * Memory's own call, which answers by calling `call`: filing what people
    * said (`file`) or tidying a page (`tidy`). `keepNothing` answers it.
@@ -126,6 +136,14 @@ function readRequest(context: TranscriptContext): ScriptedRequest {
     const reply = readRelay(text)
     if (reply) {
       return { type: 'reply', ...reply, context }
+    }
+    const job = readJobInput(text)
+    if (job) {
+      return { type: 'job', ...job, context }
+    }
+    const report = readJobReport(text)
+    if (report) {
+      return { type: 'job-report', ...report, context }
     }
     const said = readMessage(text)
     if (said) {

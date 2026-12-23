@@ -16,6 +16,7 @@ const CHAT = new Set<Operation>([
   'rooms.post',
   'rooms.history',
   'rooms.stop',
+  'jobs.stop',
   'events.room',
 ])
 

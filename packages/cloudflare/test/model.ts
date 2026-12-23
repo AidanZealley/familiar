@@ -33,6 +33,8 @@ function reply(request: ScriptedRequest) {
       return fauxAssistantMessage(request.output)
     case 'scheduled':
       return fauxAssistantMessage(REMINDER)
+    case 'job':
+    case 'job-report':
     case 'background':
       return fauxAssistantMessage('Nothing to note.')
     case 'memory':

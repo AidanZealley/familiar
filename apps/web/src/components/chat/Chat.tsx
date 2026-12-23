@@ -23,6 +23,7 @@ import { OlderMessages } from './components/older-messages'
 import { LiveReplies } from './components/live-replies'
 import { PendingMessages } from './components/pending-messages'
 import { ProviderNotice } from './components/provider-notice'
+import { RunningJobs } from './components/running-jobs'
 import { TranscriptItems } from './components/transcript-items'
 import { useReadWhileOpen } from './read'
 import type { ChatProps } from './types'
@@ -171,6 +172,7 @@ export const Chat = ({ room }: ChatProps) => {
               <div className="sticky bottom-0 z-30 mx-auto w-full max-w-(--page-width)">
                 <MessageScrollerButton className="data-[direction=end]:bottom-[calc(100%+1rem)]" />
                 <ProviderNotice room={room} />
+                <RunningJobs dm={room.kind === 'dm'} />
                 <Composer
                   room={room}
                   busy={transcript?.busy ?? false}

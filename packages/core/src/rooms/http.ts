@@ -23,6 +23,7 @@ import {
   type RoomSetup,
 } from './rooms.ts'
 import type { RoomApi, RoomsApi } from './index.ts'
+import type { JobId } from '../jobs/index.ts'
 import type { HistoryPage, HistoryQuery } from './index.ts'
 
 /** The status each refused image answers with. */
@@ -496,7 +497,13 @@ export function roomRoutes(
         await (await roomOf(c)).stop()
         return c.body(null, 202)
       })
-      // The room's log, then its turns in progress, live. A client that
+      // Stops a background job of the room's. One that has ended is no error.
+      .post('/:room/jobs/:job/stop', can('jobs.stop'), async (c) => {
+        const job = Number(c.req.param('job')) as JobId
+        await (await roomOf(c)).stopJob(job)
+        return c.body(null, 202)
+      })
+      // The room's log, then its turns and jobs in progress, live. A client that
       // reconnects asks `from` the entry after its newest, to miss nothing.
       .get(
         '/:room/events',
@@ -522,6 +529,7 @@ export function roomRoutes(
                 open: async (stream) => {
                   await stream.view(() => room.watch(window))
                   await stream.document('turns', () => room.watchTurns())
+                  await stream.document('jobs', () => room.watchJobs())
                 },
               },
             ],

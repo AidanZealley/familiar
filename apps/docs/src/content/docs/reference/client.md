@@ -40,6 +40,7 @@ Every store has `connection`: `'connecting' | 'open' | 'reconnecting' | 'unautho
 | Room      | `transcript` | `Transcript \| undefined`             |
 | Room      | `view`       | `ConversationView \| undefined`       |
 | Room      | `turns`      | `RoomActivity \| null \| undefined`   |
+| Room      | `jobs`       | `RoomJobs \| null \| undefined`       |
 
 Each is `undefined` until it arrives and `null` when the stream sends none, such as `account` when the host manages credentials. `account.provider` is the provider it signs in to.
 
@@ -52,6 +53,7 @@ type RoomListing = Room & {
   last?: RoomPreview // the newest entry worth showing
   unread?: number // entries since this person's read marker
   turns: { familiar: number; status: 'queued' | 'elsewhere' | 'running' }[]
+  jobs: { familiar: number; status: 'running' | 'asking' }[]
 }
 
 type RoomPreview = {
@@ -70,6 +72,37 @@ type RoomPreview = {
   | { kind: 'note' }
 )
 ```
+
+### Background jobs
+
+A room's `jobs` holds the [background jobs](/familiar/reference/core/#background-jobs) under way for it, by Familiar ID, since each Familiar has one at most. A job is there exactly while it runs, so its presence is the "working in the background" flag.
+
+```ts
+type RoomJobs = Record<string, Job>
+
+type Job = {
+  id: number // pass to `stopJob`
+  familiar: number
+  title: string // what it is, in a few words
+  startedAt: number
+  status: 'running' | 'asking' // `asking` while `questions` wait
+  doing?: string // the tool it's using now
+  questions?: Question[] // pass to `answer`
+}
+```
+
+```tsx
+const jobs = useRoom((state) => state.jobs)
+const store = useRoomStore()
+
+return Object.values(jobs ?? {}).map((job) => (
+  <p key={job.id}>
+    {job.title} <button onClick={() => store.stopJob(job.id)}>Stop</button>
+  </p>
+))
+```
+
+When a job ends it leaves `jobs`, and a `job` item joins the [transcript](#transcript). A job's turn at reporting back is an ordinary reply. For a list of rooms, `RoomListing.jobs` says the same without a stream per room.
 
 ## Commands
 
@@ -111,7 +144,8 @@ Commands return promises that reject with the server's error. They aren't retrie
 | `fileUrl(id)`                                            | Where a message or reply's file downloads from         |
 | `answer(question, answer)`                               | Answer a question a reply is waiting on                |
 | `retry(reply)`                                           | Try a failed reply's turn again                        |
-| `stop()`                                                 | Stop the room's turns                                  |
+| `stop()`                                                 | Stop the room's turns. Its background jobs carry on    |
+| `stopJob(job)`                                           | Stop one of the room's background jobs, by its ID      |
 | `read(entry)`                                            | Mark the room read up to `entry`. Never moves back     |
 | `loadOlder()`                                            | Load the page before the transcript's start            |
 | `loadGap(gap)`                                           | Load entries missing at a `gap` item                   |
@@ -176,6 +210,20 @@ type TranscriptItem =
       prompt: string
       creator?: Author
       due: number
+    }
+  | {
+      type: 'job' // a background job ended; its Familiar's reply follows
+      id: string
+      job: number
+      familiar: number
+      title: string
+      author: Author // who asked for it
+      outcome: 'finished' | 'limited' | 'failed' | 'stopped'
+      text: string // its report to its Familiar, which you may fold away
+      error?: string
+      images?: ImageRef[]
+      files?: FileRef[]
+      at: number
     }
 
 type ReplyingFamiliar = {

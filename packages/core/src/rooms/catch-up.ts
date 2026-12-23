@@ -7,6 +7,8 @@ import {
 } from '@earendil-works/pi-durable'
 import {
   HANDOFF_KIND,
+  JOB_KIND,
+  jobEndings,
   MESSAGE_KIND,
   NOTE_KIND,
   withFiles,
@@ -29,6 +31,7 @@ import {
   type WatchingData,
   type ToolRunData,
   type HandoffData,
+  type JobData,
   type NoteData,
   type ReplyData,
   type RoomMessageData,
@@ -87,7 +90,7 @@ function line(
 ) {
   const said = (name: string, text: string) =>
     text ? `[${name}]: ${text.replace(/\n/g, '\n  ')}` : undefined
-  const whoseMonitor = (familiar: FamiliarId) =>
+  const whose = (familiar: FamiliarId) =>
     familiar === own
       ? 'Your'
       : `${familiars[familiar]?.name ?? 'A removed assistant'}'s`
@@ -117,32 +120,41 @@ function line(
   if (entry.kind === TOOL_RUN_KIND) {
     // A person ran one of a Familiar's tools directly, with no model.
     const run = entry.data as ToolRunData
-    const whose =
+    const theirs =
       run.familiar === own
         ? 'your'
         : `${familiars[run.familiar]?.name ?? 'a removed assistant'}'s`
     const result =
       run.outcome === 'done' ? 'done' : `failed: ${run.message ?? ''}`
     return said(
-      `${run.author.name} ran ${whose} tool${run.from ? ('card' in run.from ? ' from a card' : ' from a notice') : ''}`,
+      `${run.author.name} ran ${theirs} tool${run.from ? ('card' in run.from ? ' from a card' : ' from a notice') : ''}`,
       `${run.tool} ${JSON.stringify(run.args)} → ${result}`,
     )
   }
   if (entry.kind === NOTICE_KIND) {
     // A monitor's notice, posted as written, with no turn.
     const notice = entry.data as unknown as NoticeData
-    const whose = whoseMonitor(notice.familiar)
     if (notice.silent !== undefined) {
       return said(
-        `${whose} monitor has no data`,
+        `${whose(notice.familiar)} monitor has no data`,
         `${notice.title}: nothing has been heard since ${new Date(notice.silent).toISOString()}${notice.affects ? `, which affects ${notice.affects.join('; ')}` : ''}`,
       )
     }
-    return said(`${whose} notice`, `${notice.title}: ${notice.text}`)
+    return said(
+      `${whose(notice.familiar)} notice`,
+      `${notice.title}: ${notice.text}`,
+    )
   }
   if (entry.kind === WATCHING_KIND) {
     const { familiar, about } = entry.data as unknown as WatchingData
-    return said(`${whoseMonitor(familiar)} new monitor`, about)
+    return said(`${whose(familiar)} new monitor`, about)
+  }
+  if (entry.kind === JOB_KIND) {
+    const { familiar, title, outcome, text } = entry.data as unknown as JobData
+    return said(
+      `${whose(familiar)} background job ${jobEndings[outcome]}`,
+      text ? `${title}: ${text}` : title,
+    )
   }
   return undefined
 }
@@ -192,6 +204,7 @@ async function lines(
 const why: Record<Addressed, string> = {
   dm: '',
   schedule: '',
+  job: '',
   mention: ', where you were mentioned',
   open: ', where everyone hears it',
   handoff: ', handed to you',

@@ -1,4 +1,4 @@
-import type { RoomActivity } from '@familiar-ai/core/http'
+import type { RoomActivity, RoomJobs } from '@familiar-ai/core/http'
 import { createStore } from 'zustand/vanilla'
 import { createApi, roomCommands } from './commands.ts'
 import type { Connection } from './events.ts'
@@ -8,7 +8,11 @@ import type { TranscriptGap } from './transcript.ts'
 import { fetchOf, openMirror, type Store, type StoreOptions } from './mirror.ts'
 
 /** What a room's stream has sent, as plain data, with its transcript. */
-export type RoomState = LogState & { connection: Connection }
+export type RoomState = LogState & {
+  connection: Connection
+  /** The background jobs under way for the room, live. */
+  jobs: RoomJobs | null | undefined
+}
 
 export type RoomStore = Store<RoomState> &
   Omit<ReturnType<typeof roomCommands>, 'history'> & {
@@ -32,8 +36,8 @@ export type RoomStore = Store<RoomState> &
   }
 
 /**
- * A live mirror of one room: its log, its turns in progress and the
- * transcript a chat UI draws from them, with posting and Stop. Commands
+ * A live mirror of one room: its log, its turns and background jobs in
+ * progress and the transcript a chat UI draws, with posting and Stop. Commands
  * behave as the workspace store's.
  *
  * @param baseUrl Where the HTTP API is mounted: `/api`, or a full URL.
@@ -55,6 +59,7 @@ export function createRoomStore(
     connection: 'connecting',
     view: undefined,
     turns: undefined,
+    jobs: undefined,
     transcript: undefined,
   }))
   const { setState: set, getState: get } = store

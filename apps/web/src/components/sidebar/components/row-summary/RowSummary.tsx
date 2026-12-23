@@ -8,6 +8,7 @@ import { useWorkspace } from '@/lib/familiar'
 import { formatLatest } from '@/lib/format'
 import { liveOf, previewOf, useFamiliars } from '@/lib/workspace'
 import { AttachedCount } from './components/attached-count'
+import { JobMarker } from './components/job-marker'
 import type { RowSummaryProps } from './types'
 
 /**
@@ -83,6 +84,7 @@ export const RowSummary = ({ title, room, fallback }: RowSummaryProps) => {
             </ItemDescription>
           )
         )}
+        <JobMarker jobs={room?.jobs ?? []} />
         {hasUnread && (
           <Badge
             className="ml-auto h-4 min-w-4 px-1 text-[10px] tabular-nums"

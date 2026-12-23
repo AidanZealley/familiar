@@ -8,18 +8,21 @@ import type {
 import { modelKey, type ModelChoice } from '../conversation/models.ts'
 import type { WorkspaceOptions } from './index.ts'
 import { FILING_EXTENSION } from '../memory/filing/task.ts'
+import { WORK_EXTENSION } from '../jobs/index.ts'
 import { SETUP_EXTENSION } from '../monitors/setup.ts'
 
 export const DEFAULT_CONTEXT_BUDGET = 128_000
 
 /**
  * Extensions for a Familiar's own calls, each selected only by its own
- * conversation: memory's filing (`file`, `tidy`) and an automatic
- * monitor's set-up step (`read`, `watch`). No chat is offered them.
+ * conversation: memory's filing (`file`, `tidy`), an automatic monitor's
+ * set-up step (`read`, `watch`) and a background job's rules. No chat is
+ * offered them.
  */
 const PRIVATE_EXTENSIONS: ReadonlySet<string> = new Set([
   FILING_EXTENSION,
   SETUP_EXTENSION,
+  WORK_EXTENSION,
 ])
 
 export function chatExtensions(registry: Registry) {

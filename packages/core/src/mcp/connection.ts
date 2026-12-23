@@ -4,6 +4,7 @@ import {
   withAbortSignal,
 } from '@earendil-works/chord/context'
 import type {
+  ConversationId,
   Extension,
   JsonObject,
   Registry,
@@ -24,7 +25,6 @@ import type {
 } from '../connections/index.ts'
 import { settingsOf, type ToolOverrides } from '../connections/tool-settings.ts'
 import { parseForm, type QuestionsApi } from '../questions/index.ts'
-import type { FamiliarId } from '../workspace/familiars.ts'
 import { idleDeadline, type IdleDeadline } from './deadline.ts'
 import { httpTransport } from './http-transport.ts'
 import {
@@ -50,7 +50,8 @@ export type McpInvocation = {
   /** The server's own name for the tool. */
   name: string
   args: JsonObject
-  familiar: FamiliarId
+  /** Where it was made: a Familiar's chat for a person's run. */
+  conversation: ConversationId
   callId: string
   /** The tool's name as the model sees it. */
   tool: string
@@ -155,7 +156,7 @@ export function mcpExtension(
             {
               name: own,
               args: args as JsonObject,
-              familiar: api.conversationId,
+              conversation: api.conversationId,
               callId: api.callId,
               tool: tool.name,
             },
@@ -336,7 +337,7 @@ export function openConnection(
   // question belongs to, so it's shown with the newest, and every call's
   // deadline waits while it's open.
   const calls: {
-    familiar: FamiliarId
+    conversation: ConversationId
     callId: string
     tool: string
     deadline: IdleDeadline
@@ -359,7 +360,7 @@ export function openConnection(
         const answer = await questions.ask(
           {
             kind: 'elicitation',
-            familiar: call.familiar,
+            conversation: call.conversation,
             callId: call.callId,
             tool: call.tool,
             server: server.name,
@@ -403,7 +404,7 @@ export function openConnection(
     }
     const deadline = idleDeadline(CALL_IDLE_MS, callSignal)
     const call = {
-      familiar: input.familiar,
+      conversation: input.conversation,
       callId: input.callId,
       tool: input.tool,
       deadline,

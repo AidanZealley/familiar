@@ -22,6 +22,7 @@ export const browserFileTools = (host: ComputerHost) => [
     description:
       "Gives a file on the computer to the open page: clicks the element that opens its file chooser, then shows the page as browser_snapshot does. A relative path starts in the computer's home directory. The file must be smaller than 50 MiB.",
     parameters: z.toJSONSchema(z.object({ ref, path: z.string() })) as object,
+    exclusive: true,
     annotations: { destructiveHint: true },
     execute: async (args: { ref: string; path: string }, api, context) => {
       const id = await familiar(context).familiarId()
@@ -47,6 +48,7 @@ export const browserFileTools = (host: ComputerHost) => [
     parameters: z.toJSONSchema(z.object({ id: z.string() })) as object,
     // Running it again only makes another copy.
     replay: 'safe',
+    exclusive: true,
     annotations: { destructiveHint: false },
     execute: async ({ id }: { id: string }, api, context) => {
       const { read, write, result } = chunks(

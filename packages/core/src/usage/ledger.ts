@@ -14,6 +14,7 @@ import {
 } from '@earendil-works/pi-durable'
 import {
   HANDOFF_KIND,
+  JOB_KIND,
   MESSAGE_KIND,
   RELAY_KIND,
   SCHEDULED_KIND,
@@ -37,10 +38,10 @@ import type { FamiliarId, FamiliarsState } from '../workspace/familiars.ts'
  */
 
 /**
- * What a call was for: a chat, memory's filing and tidying, a decision, or
- * a proactive call (a monitor's judgement turn).
+ * What a call was for: a chat, a background job, memory's filing and
+ * tidying, a decision, or a proactive call (a monitor's judgement turn).
  */
-export type RequestKind = 'chat' | 'memory' | 'decision' | 'proactive'
+export type RequestKind = 'chat' | 'job' | 'memory' | 'decision' | 'proactive'
 
 /** A call's tokens and their cost at the model catalogue's price. */
 export type Tokens = {
@@ -86,14 +87,14 @@ export type UsageRequest = Tokens & {
 export type Source = {
   conversation: ConversationId
   familiar: FamiliarId
-  /** What its calls are: its chat, its upkeep (memory), or its set-up (proactive). */
-  kind: 'chat' | 'memory' | 'proactive'
+  /** What its calls are: its chat, its jobs, its upkeep (memory), or its set-up (proactive). */
+  kind: 'chat' | 'job' | 'memory' | 'proactive'
 }
 
-/** Every current Familiar's chat, upkeep and set-up: never a room log. */
+/** Every current Familiar's chat, jobs, upkeep and set-up: never a room log. */
 export const sourcesOf = (registry: Readonly<FamiliarsState> | undefined) =>
   Object.entries(registry?.familiars ?? {}).flatMap(
-    ([id, { upkeep, watching }]): Source[] => {
+    ([id, { upkeep, watching, work }]): Source[] => {
       const familiar = Number(id) as FamiliarId
       return [
         { conversation: familiar, familiar, kind: 'chat' },
@@ -101,6 +102,9 @@ export const sourcesOf = (registry: Readonly<FamiliarsState> | undefined) =>
         ...(watching === undefined
           ? []
           : [{ conversation: watching, familiar, kind: 'proactive' as const }]),
+        ...(work === undefined
+          ? []
+          : [{ conversation: work, familiar, kind: 'job' as const }]),
       ]
     },
   )
@@ -119,7 +123,13 @@ export type Projection = {
 export const EMPTY: Projection = { upTo: undefined, requests: [], input: {} }
 
 /** The entry kinds a room turn or reminder is delivered to a chat as. */
-const INPUTS = new Set([MESSAGE_KIND, SCHEDULED_KIND, HANDOFF_KIND, RELAY_KIND])
+const INPUTS = new Set([
+  MESSAGE_KIND,
+  SCHEDULED_KIND,
+  HANDOFF_KIND,
+  RELAY_KIND,
+  JOB_KIND,
+])
 
 export const tokensOf = (usage: {
   input: number

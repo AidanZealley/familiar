@@ -174,7 +174,7 @@ export function createToolRuns(
       name: found.own,
       tool,
       args,
-      familiar,
+      conversation: familiar,
       callId,
     })
 

@@ -22,6 +22,8 @@ import type {
   TOOL_RUN_KIND as CoreToolRunKind,
   ToolRunData,
   HandoffData,
+  JOB_KIND as CoreJobKind,
+  JobData,
   MESSAGE_KIND as CoreMessageKind,
   FileRef,
   ImageRef,
@@ -49,6 +51,7 @@ export const REPLY_KIND: typeof CoreReplyKind = 'familiar.reply'
 const SCHEDULED_KIND: typeof CoreScheduledKind = 'familiar.scheduled'
 export const HANDOFF_KIND: typeof CoreHandoffKind = 'familiar.handoff'
 export const NOTE_KIND: typeof CoreNoteKind = 'familiar.note'
+export const JOB_KIND: typeof CoreJobKind = 'familiar.job'
 export const TOOL_RUN_KIND: typeof CoreToolRunKind = 'familiar.tool-run'
 export const NOTICE_KIND: typeof CoreNoticeKind = 'familiar.notice'
 const REPEATS_KIND: typeof CoreRepeatsKind = 'familiar.repeats'
@@ -177,6 +180,16 @@ export type TranscriptItem =
       /** How many times it happened in quick succession, when more than once. */
       count?: number
     } & NoticeData)
+  /**
+   * That a background job ended, with what it wrote for its Familiar, which
+   * then tells people in a reply. A client may fold the text away.
+   */
+  | ({
+      type: 'job'
+      id: string
+      /** Why a failed one broke off, in words. */
+      error?: string
+    } & Omit<JobData, 'failure'>)
   /** That a Familiar set up a monitor nobody asked for. */
   | ({ type: 'watching'; id: string } & WatchingData)
   /**
@@ -408,6 +421,17 @@ function toItems(
           entry: entry.id,
           runs: notices.byNotice.get(entry.id) ?? {},
           ...(count && { count }),
+        },
+      ]
+    }
+    case JOB_KIND: {
+      const { failure, ...job } = entry.data as unknown as JobData
+      return [
+        {
+          type: 'job',
+          id,
+          ...job,
+          ...(failure && { error: failureText(failure) }),
         },
       ]
     }

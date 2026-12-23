@@ -90,6 +90,7 @@ export function loginTools(host: ComputerHost, logins: ComputerLogins) {
         z.object({ site, username: z.string(), controls: signInControls }),
         { io: 'input' },
       ) as object,
+      exclusive: true,
       annotations: { destructiveHint: true },
       execute: async (
         args: {
