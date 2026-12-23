@@ -18,6 +18,7 @@ import { computerLimitRoutes, type ComputerLimit } from './computer-limit.ts'
 import { openDisplays, type Displays } from './displays/displays.ts'
 import { displayRoutes } from './displays/routes.ts'
 import { providerRoutes } from './providers.ts'
+import { snapshotRoutes, type SnapshotKeeper } from './snapshot-keeper.ts'
 import { updateRoutes, type Updater } from './updates.ts'
 import { voiceRoutes } from './voice.ts'
 import {
@@ -52,6 +53,8 @@ export type ServeOptions = {
   computers?: Pick<ComputerHost, 'summary'>
   /** Updating this installation, from the web UI's settings. */
   updater?: Updater
+  /** The owner's snapshots, from the web UI's settings. Needs `updater`. */
+  snapshots?: SnapshotKeeper
   /** Where speech goes, from the web UI's settings. */
   voice?: VoiceSettings
   /** Each Familiar's voice; in memory without it, as in the demo. */
@@ -158,6 +161,7 @@ export function daemonApp(
     | 'computerLimit'
     | 'computers'
     | 'updater'
+    | 'snapshots'
     | 'voice'
     | 'voices'
     | 'displays'
@@ -190,6 +194,13 @@ export function daemonApp(
   if (options.updater) {
     app.use('/api/update/*', ownersOnly)
     app.route('/api/update', updateRoutes(options.updater))
+    if (options.snapshots) {
+      app.use('/api/snapshots/*', ownersOnly)
+      app.route(
+        '/api/snapshots',
+        snapshotRoutes(options.snapshots, options.updater),
+      )
+    }
   }
   if (options.voice) {
     app.use('/api/voice', ownersOnly)

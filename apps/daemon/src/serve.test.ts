@@ -33,7 +33,13 @@ import { openDaemonWorkspace } from './workspace.ts'
 async function daemon(
   options: Pick<
     ServeOptions,
-    'webDir' | 'avatarsDir' | 'models' | 'computerLimit' | 'updater' | 'voice'
+    | 'webDir'
+    | 'avatarsDir'
+    | 'models'
+    | 'computerLimit'
+    | 'updater'
+    | 'snapshots'
+    | 'voice'
   > = {},
 ) {
   const models = createModels()
@@ -255,8 +261,14 @@ test('an update or restart starts only for the owner, on an installed service, n
     available: async () => ({ release: '0.5.0' }),
     start: vi.fn(),
     restart: vi.fn(),
+    restore: vi.fn(),
   }
-  const { app } = await daemon({ updater })
+  const snapshots = {
+    dataDir: '',
+    nightlyProblem: () => null,
+    take: vi.fn(),
+  }
+  const { app } = await daemon({ updater, snapshots })
   const start = (source: unknown, host = local) =>
     app.request('/api/update', {
       method: 'POST',
@@ -268,6 +280,13 @@ test('an update or restart starts only for the owner, on an installed service, n
 
   expect((await start('release', 'evil.example')).status).toBe(401)
   expect((await restart('evil.example')).status).toBe(401)
+  for (const path of ['', '/any', '/any/effect']) {
+    const url = `/api/snapshots${path}`
+    const response = await app.request(url, {
+      headers: { host: 'evil.example' },
+    })
+    expect(response.status).toBe(401)
+  }
   expect((await restart()).status).toBe(202)
   expect(updater.restart).toHaveBeenCalledOnce()
   expect((await start('nightly')).status).toBe(400)

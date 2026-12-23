@@ -30,6 +30,8 @@ export type Updater = {
   start(source: UpdateSource): void
   /** Runs `familiar restart` as a job outside the service it restarts. */
   restart(): void
+  /** Runs `familiar restore` of the snapshot named, the same way. */
+  restore(snapshot: string): void
 }
 
 const running = (last: LastUpdate | null) =>
@@ -56,8 +58,8 @@ export function installationUpdater(): Updater {
     }
     return service
   }
-  // The installation's one maintenance job: update and restart share its
-  // name, so the service manager refuses one while the other runs, from the
+  // The installation's one maintenance job: update, restart and restore share
+  // its name, so the service manager refuses one while another runs, from the
   // moment it's accepted, before it writes any record.
   const maintain = (args: string[]) =>
     openService(paths).runJob('maintenance', args)
@@ -73,6 +75,7 @@ export function installationUpdater(): Updater {
     available: availableVersions,
     start: (source) => maintain(updateArgs(source)),
     restart: () => maintain(['restart']),
+    restore: (snapshot) => maintain(['restore', snapshot, '--yes']),
   }
 }
 
@@ -83,10 +86,10 @@ const isSource = (value: unknown): value is UpdateSource =>
  * Starts `job` to `action` this installation, answering 202, unless this
  * daemon isn't the installed service or an update is already running.
  */
-function startJob(
+export function startJob(
   c: Context,
   info: UpdateInfo,
-  action: 'update' | 'restart',
+  action: 'update' | 'restart' | 'restore',
   job: () => void,
 ) {
   if (!info.installed || !info.service) {

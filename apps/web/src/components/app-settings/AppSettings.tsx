@@ -3,6 +3,7 @@ import {
   ArrowUpIcon,
   GearSixIcon,
   BellIcon,
+  CameraIcon,
   CpuIcon,
   DesktopTowerIcon,
   ArrowClockwiseIcon,
@@ -29,6 +30,7 @@ import { useWebhookPages, Webhooks } from '@/components/webhooks'
 import { computerLimitQuery } from '@/lib/computers'
 import { displaysQuery } from '@/lib/displays'
 import { useWorkspace } from '@/lib/familiar'
+import { snapshotsQuery } from '@/lib/snapshots'
 import { availableQuery, updateFor, updateQuery } from '@/lib/updates'
 import { voiceQuery } from '@/lib/voice'
 import { AppearanceSettings } from './components/appearance-settings'
@@ -39,6 +41,7 @@ import { Displays } from './components/displays'
 import { ModelDefaults } from './components/model-defaults'
 import { Providers } from './components/providers'
 import { RestartAction } from './components/restart-action'
+import { Snapshots } from './components/snapshots'
 import { Updates } from './components/updates'
 import { VoiceSettings } from './components/voice-settings'
 import { YourProfile } from './components/your-profile'
@@ -53,6 +56,8 @@ export const AppSettings = () => {
   const { data: maxComputers } = useQuery(computerLimitQuery)
   // Only where the daemon updates its own installation.
   const { data: update } = useQuery(updateQuery)
+  // Only where the daemon keeps snapshots.
+  const { data: snapshots } = useQuery(snapshotsQuery)
   // Only an installed Familiar has a newer version to offer.
   const { data: available } = useQuery({
     ...availableQuery,
@@ -213,6 +218,27 @@ export const AppSettings = () => {
                         />
                       </div>
                     ),
+                  },
+                ]
+              : []),
+            ...(snapshots
+              ? [
+                  {
+                    id: 'snapshots',
+                    label: 'Snapshots',
+                    icon: CameraIcon,
+                    badge: snapshots.nightlyProblem && (
+                      <Badge
+                        variant="destructive"
+                        aria-label="The nightly snapshot failed"
+                      >
+                        !
+                      </Badge>
+                    ),
+                    keywords: 'backup back up restore undo nightly save',
+                    description:
+                      'Everything Familiar knows, saved each night at about 03:00. Restoring one takes Familiar back to how it was then. The last 7 nightly ones are kept, and yours until you delete them.',
+                    content: <Snapshots />,
                   },
                 ]
               : []),

@@ -1,19 +1,28 @@
 import {
   closeSync,
   createWriteStream,
+  existsSync,
   openSync,
   readFileSync,
   renameSync,
   rmSync,
-  writeFileSync,
 } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout } from 'node:timers/promises'
-import { lockHeld, takeLock } from '@familiar-ai/core/node'
+import { DATABASE } from '../data-files.ts'
 import { resolvePaths } from '../paths.ts'
+import { createSnapshot, type SnapshotCode } from '../snapshots/index.ts'
+import { changeover } from './changeover.ts'
+import {
+  keepRecord,
+  readRecord,
+  takeMaintenanceLock,
+  uninterrupted,
+} from './maintenance.ts'
 import { runNpm } from './npm.ts'
+import { putBack } from './put-back.ts'
 import { readSettings } from '../settings.ts'
 import type { UpdateInfo } from '../updates.ts'
 import { openService } from './service/index.ts'
@@ -46,12 +55,12 @@ async function latestVersion(source: UpdateSource) {
 const packageUrl = (version: string) =>
   `${releases}/download/v${version}/familiar.tgz`
 
-const packageVersion = (dir: string) =>
-  (
-    JSON.parse(readFileSync(resolve(dir, 'package.json'), 'utf8')) as {
-      version: string
-    }
-  ).version
+const packageManifest = (dir: string) =>
+  JSON.parse(readFileSync(resolve(dir, 'package.json'), 'utf8')) as {
+    version: string
+    /** When its code was committed. Builds before snapshots don't say. */
+    codeDate?: string
+  }
 
 /**
  * The installed package, or undefined for a source checkout. Where it came
@@ -66,9 +75,9 @@ export function installedPackage(cliPath: string) {
   ) {
     return undefined
   }
-  const version = packageVersion(dir)
+  const { version, codeDate } = packageManifest(dir)
   const source: UpdateSource = version.includes('-main.') ? 'main' : 'release'
-  return { dir, version, source }
+  return { dir, version, codeDate, source }
 }
 
 export const describeSource = (source: UpdateSource) =>
@@ -82,8 +91,9 @@ export type UpdateRecord = {
   to?: string
   /**
    * `installing` happens beside the running version; only `restarting`
-   * stops the service. A new version that doesn't answer is rolled back
-   * within `restarting`, and the update ends `failed`, saying so.
+   * stops the service, and takes a snapshot first. A new version that
+   * doesn't answer is rolled back within `restarting`, with the data, and
+   * the update ends `failed`, saying so.
    */
   phase: 'downloading' | 'installing' | 'restarting' | 'done' | 'failed'
   error?: string
@@ -93,8 +103,6 @@ export type UpdateRecord = {
 
 /** An update's files in the data folder. */
 const updateFiles = (dataDir: string) => ({
-  /** Held by the running update's process: at most one at a time. */
-  lock: resolve(dataDir, 'update.lock'),
   /** The current or last update's `UpdateRecord`. */
   record: resolve(dataDir, 'update.json'),
   /** npm's output for the current or last update. */
@@ -136,9 +144,11 @@ const packageFolders = (live: string) => {
  *
  * The new version is downloaded and installed beside the live one while
  * Familiar keeps running, so a network or npm failure never stops it. Only
- * then is the service stopped, the new version swapped in by renaming
- * folders, and the service started. If the new version doesn't answer, the
- * same swap puts the old one back. Both folders are removed at the end.
+ * then is the service stopped, a snapshot taken, the new version swapped in
+ * by renaming folders, and the service started. If the new version doesn't
+ * answer, the snapshot and the same swap put the old data and version back,
+ * as the old one may not read what the new one changed. Both folders are
+ * removed at the end.
  */
 export async function update(source?: UpdateSource) {
   const paths = resolvePaths()
@@ -151,34 +161,21 @@ export async function update(source?: UpdateSource) {
   const from = source ?? installed.source
   const files = updateFiles(paths.dataDir)
   const folders = packageFolders(installed.dir)
-  const lock = takeLock(files.lock)
-  if (!lock.taken) {
-    throw new Error(
-      `An update is already running${lock.holder ? ` (process ${lock.holder})` : ''}.`,
-    )
-  }
+  const lock = takeMaintenanceLock(paths.dataDir)
   const record: UpdateRecord = {
     source: from,
     from: installed.version,
     phase: 'downloading',
     startedAt: new Date().toISOString(),
   }
-  const write = (change: Partial<UpdateRecord>) => {
-    Object.assign(record, change)
-    // Whole or not at all: the daemon reads it at any moment.
-    writeFileSync(`${files.record}.tmp`, JSON.stringify(record), {
-      mode: 0o600,
-    })
-    renameSync(`${files.record}.tmp`, files.record)
-  }
   const clear = () => {
     rmSync(files.package, { force: true })
     rmSync(folders.staging, { recursive: true, force: true })
-    rmSync(folders.previous, { recursive: true, force: true })
   }
-  write({})
+  const write = keepRecord(files.record, record)
   // An update that died part way may have left them.
   clear()
+  rmSync(folders.previous, { recursive: true, force: true })
   const log = openSync(files.log, 'w', 0o600)
   console.log(
     `Updating Familiar ${installed.version} from ${describeSource(from)}.`,
@@ -194,8 +191,14 @@ export async function update(source?: UpdateSource) {
       ['install', '--global', '--prefix', folders.staging, files.package],
       { stdio: ['ignore', log, log] },
     )
-    write({ phase: 'restarting', to: packageVersion(folders.staged) })
-    await activate(paths, folders, installed.version, record.to!)
+    const next = packageManifest(folders.staged)
+    write({ phase: 'restarting', to: next.version })
+    await activate(
+      paths,
+      folders,
+      { version: installed.version, date: installed.codeDate },
+      { version: next.version, date: next.codeDate },
+    )
     write({ phase: 'done', endedAt: new Date().toISOString() })
     console.log(`Updated Familiar to ${record.to}.`)
   } catch (error) {
@@ -211,6 +214,10 @@ export async function update(source?: UpdateSource) {
   } finally {
     closeSync(log)
     clear()
+    // Unless it's still needed: this version isn't back, nor the new one good.
+    if (record.phase === 'done' || isLive(folders.live, installed.version)) {
+      rmSync(folders.previous, { recursive: true, force: true })
+    }
     // Last, after the record's final phase.
     lock.release()
   }
@@ -219,7 +226,7 @@ export async function update(source?: UpdateSource) {
 /**
  * Puts the staged version live and leaves a registered service running
  * it, or, if it doesn't answer with its version, running the previous one
- * again. Throws unless the new version answered. Ctrl-C or a closed
+ * again on the data it had. Throws unless the new version answered. Ctrl-C or a closed
  * terminal waits for this to finish, so it never leaves Familiar stopped.
  *
  * From the first swap, this process's own package is at `previous`, so
@@ -228,50 +235,126 @@ export async function update(source?: UpdateSource) {
 async function activate(
   paths: ReturnType<typeof resolvePaths>,
   folders: ReturnType<typeof packageFolders>,
-  from: string,
-  to: string,
+  from: SnapshotCode,
+  to: SnapshotCode,
 ) {
   const service = openService(paths)
   const registered = service.isRegistered()
   const port = readSettings(paths.dataDir).port
-  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
-  const wait = () =>
-    console.log('Finishing the update, so Familiar is left running.')
-  for (const signal of signals) {
-    process.on(signal, wait)
+  await uninterrupted('update', async () => {
+    if (!registered) {
+      saveData(paths.dataDir, from)
+      swap(folders.live, folders.staged, folders.previous)
+      return
+    }
+    let before: string | undefined
+    let data = ''
+    const outcome = await changeover({
+      service,
+      change: () => {
+        before = saveData(paths.dataDir, from)
+        swap(folders.live, folders.staged, folders.previous)
+      },
+      // Registered afresh, which starts it, so a registration from an older
+      // version, such as one without the data folder as its working
+      // directory, doesn't outlive the update.
+      start: () => service.install(),
+      answers: () => answers(port, to.version),
+      undo: () => async () => {
+        // The data first: cut off between the two, the new version can start
+        // on the old data, but the old one may not start on the new.
+        data = before
+          ? await returnData(paths.dataDir, before, to)
+          : 'There was no data to put back.'
+        try {
+          swap(folders.live, folders.previous, folders.staged)
+        } catch (error) {
+          throw new Error(
+            `${to.version} didn't start, and ${from.version} couldn't be put back: ${reasonOf(error)} It's kept in ${folders.previous}. ${data}`,
+            { cause: error },
+          )
+        }
+      },
+      answersAfterUndo: () => answers(port, from.version),
+    })
+    if (outcome) {
+      const { failure, recovered } = outcome
+      const why = `${to.version} didn't start: ${reasonOf(failure)}`
+      throw new Error(
+        recovered
+          ? `${why} Familiar went back to ${from.version}. ${data}`
+          : `${why} Familiar went back to ${from.version}, but that didn't start either. ${data} Run familiar logs to see why.`,
+        { cause: failure },
+      )
+    }
+  })
+}
+
+/**
+ * Saves the data as a snapshot before an update changes it, returning its
+ * path, or undefined with no data yet. Throwing cancels the update.
+ */
+function saveData(dataDir: string, code: SnapshotCode) {
+  if (!existsSync(resolve(dataDir, DATABASE))) {
+    return undefined
   }
   try {
-    if (!registered) {
-      swap(folders.live, folders.staged, folders.previous)
-      return
-    }
-    service.stop()
-    try {
-      swap(folders.live, folders.staged, folders.previous)
-    } catch (error) {
-      service.start()
-      throw error
-    }
-    // Registered afresh, which starts it, so a registration from an older
-    // version, such as one without the data folder as its working
-    // directory, doesn't outlive the update.
-    service.install()
-    if (await answers(port, to)) {
-      return
-    }
-    service.stop()
-    swap(folders.live, folders.previous, folders.staged)
-    service.start()
+    const path = createSnapshot(dataDir, 'before-update', code)
+    console.log(`Saved your data first, as ${basename(path, '.snapshot')}.`)
+    return path
+  } catch (error) {
     throw new Error(
-      (await answers(port, from))
-        ? `${to} didn't answer after starting, so Familiar went back to ${from}.`
-        : `${to} didn't answer after starting, and ${from} didn't either once it was put back. Run familiar logs to see why.`,
+      `Couldn't save your data first, so nothing was updated: ${reasonOf(error)}`,
+      { cause: error },
     )
-  } finally {
-    for (const signal of signals) {
-      process.off(signal, wait)
-    }
   }
+}
+
+/**
+ * Puts the data back as `before` has it, keeping what the new version left
+ * as a snapshot too, and says how that went. It never throws, so the old
+ * version is put back whatever happens here.
+ */
+async function returnData(dataDir: string, before: string, to: SnapshotCode) {
+  let left: string | undefined
+  let kept: string
+  try {
+    left = createSnapshot(dataDir, 'failed-update', to)
+    kept = `What ${to.version} left is kept as ${basename(left, '.snapshot')}.`
+  } catch (error) {
+    kept = `What ${to.version} left couldn't be kept: ${reasonOf(error)}`
+  }
+  try {
+    try {
+      await putBack(dataDir, before)
+    } catch (error) {
+      if (!left) {
+        throw error
+      }
+      // The disk may have had room for only one of them: this one matters.
+      rmSync(left, { force: true })
+      kept = `There wasn't room to keep what ${to.version} left.`
+      await putBack(dataDir, before)
+    }
+    return `Your data is as it was before the update. ${kept}`
+  } catch (error) {
+    return `Your data couldn't be put back: ${reasonOf(error)} To try again, run familiar restore ${basename(before, '.snapshot')}.`
+  }
+}
+
+/** Whether the package at `live` is there, and is `version`. */
+function isLive(live: string, version: string) {
+  try {
+    return packageManifest(live).version === version
+  } catch {
+    return false
+  }
+}
+
+/** Why something failed, as a sentence. */
+const reasonOf = (error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error)
+  return /[.!?]$/.test(message) ? message : `${message}.`
 }
 
 /**
@@ -305,14 +388,14 @@ async function answers(port: number, version: string) {
       } else if (
         ((await response.json()) as UpdateInfo).installed?.version === version
       ) {
-        return true
+        return
       }
     } catch {
       // Not listening yet.
     }
     await setTimeout(250)
   }
-  return false
+  throw new Error("It didn't answer after starting")
 }
 
 async function fetchTo(url: string, file: string) {
@@ -338,18 +421,10 @@ export type LastUpdate = Omit<UpdateRecord, 'phase'> & {
 
 export function lastUpdate(dataDir: string): LastUpdate | undefined {
   const files = updateFiles(dataDir)
-  // The lock before the record: an update writes its last phase before it
-  // lets go, so a held lock and an unfinished record mean it's still running.
-  const running = lockHeld(files.lock)
-  const record = readJson<UpdateRecord>(files.record)
-  if (!record) {
-    return undefined
-  }
-  const final = record.phase === 'done' || record.phase === 'failed'
-  const phase = final || running ? record.phase : 'interrupted'
-  return phase === 'failed' || phase === 'interrupted'
-    ? { ...record, phase, log: tail(files.log, 40) }
-    : { ...record, phase }
+  const record = readRecord<UpdateRecord>(dataDir, files.record)
+  return record?.phase === 'failed' || record?.phase === 'interrupted'
+    ? { ...record, log: tail(files.log, 40) }
+    : record
 }
 
 /** The latest version each source offers. */
@@ -359,17 +434,6 @@ export async function availableVersions() {
     latestVersion('main'),
   ])
   return { release, main }
-}
-
-function readJson<T>(file: string) {
-  try {
-    return JSON.parse(readFileSync(file, 'utf8')) as T
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return undefined
-    }
-    throw error
-  }
 }
 
 function tail(file: string, lines: number) {

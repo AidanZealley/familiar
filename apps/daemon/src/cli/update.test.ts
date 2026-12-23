@@ -9,10 +9,14 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { takeLock } from '@familiar-ai/core/node'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { resolvePaths } from '../paths.ts'
+import { listSnapshots } from '../snapshots/index.ts'
+import { takeMaintenanceLock } from './maintenance.ts'
 import { runNpm } from './npm.ts'
+import { putBack } from './put-back.ts'
 import { openService } from './service/index.ts'
 import { lastUpdate, update } from './update.ts'
 
@@ -22,6 +26,10 @@ vi.mock('./service/index.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./service/index.ts')>()),
   openService: vi.fn(),
 }))
+vi.mock('./put-back.ts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./put-back.ts')>()
+  return { ...real, putBack: vi.fn(real.putBack) }
+})
 vi.mock('node:timers/promises', () => ({ setTimeout: async () => {} }))
 
 let root: string
@@ -156,7 +164,7 @@ test('stays on the source its version names, unless told to switch', async () =>
 test("a version that doesn't answer after starting is rolled back", async () => {
   starts = (version) => version !== '0.5.0'
   await expect(update()).rejects.toThrow(
-    "0.5.0 didn't answer after starting, so Familiar went back to 0.4.3.",
+    "0.5.0 didn't start: It didn't answer after starting. Familiar went back to 0.4.3.",
   )
   expect(events).toEqual([
     'download',
@@ -170,6 +178,132 @@ test("a version that doesn't answer after starting is rolled back", async () => 
   expect(live()).toBe('0.4.3')
   expect(readdirSync(resolve(root, modules))).toEqual(['familiar'])
   expect(record()).toMatchObject({ phase: 'failed', to: '0.5.0' })
+})
+
+/** Gives Familiar data, with `note` in its database. */
+const database = () => new DatabaseSync(resolve(dataDir(), 'familiar.sqlite'))
+const write = (note: string) => {
+  const db = database()
+  db.exec('CREATE TABLE IF NOT EXISTS notes (note TEXT)')
+  db.prepare('INSERT INTO notes VALUES (?)').run(note)
+  db.close()
+}
+const notes = (db = database()) => {
+  try {
+    return db
+      .prepare('SELECT note FROM notes')
+      .all()
+      .map(({ note }) => note)
+  } finally {
+    db.close()
+  }
+}
+/** Each snapshot's reason and notes. */
+const saved = () =>
+  Object.fromEntries(
+    listSnapshots(dataDir()).map(({ name, details }) => [
+      details!.reason,
+      notes(
+        new DatabaseSync(resolve(dataDir(), 'snapshots', `${name}.snapshot`), {
+          readOnly: true,
+        }),
+      ),
+    ]),
+  )
+/** The service, whose new version changes the data as it starts. */
+const upgrading = () =>
+  vi.mocked(openService).mockReturnValue({
+    isRegistered: () => true,
+    stop: () => events.push('stop'),
+    start: () => events.push(`start ${live()} on ${notes().join()}`),
+    install: () => {
+      write('upgraded')
+      events.push('register')
+    },
+  } as never)
+
+test('saves the data before the new version can change it', async () => {
+  write('mine')
+  upgrading()
+  await update()
+  expect(notes()).toEqual(['mine', 'upgraded'])
+  expect(saved()).toEqual({ 'before-update': ['mine'] })
+})
+
+test("a new version that changed the data and then doesn't answer is rolled back with it", async () => {
+  write('mine')
+  upgrading()
+  starts = (version) => version !== '0.5.0'
+  await expect(update()).rejects.toThrow(
+    'went back to 0.4.3. Your data is as it was before the update.',
+  )
+  // The old version never starts on data it may not be able to read.
+  expect(events.slice(-2)).toEqual(['start 0.4.3 on mine', 'answered 0.4.3'])
+  expect(saved()).toEqual({
+    'before-update': ['mine'],
+    'failed-update': ['mine', 'upgraded'],
+  })
+  expect(record().error).toContain('Your data is as it was')
+})
+
+test("a new version that can't even be started is rolled back too", async () => {
+  write('mine')
+  vi.mocked(openService).mockReturnValue({
+    isRegistered: () => true,
+    // Nothing to stop once registering failed.
+    stop: () => {
+      if (live() === '0.5.0') {
+        throw new Error('not loaded')
+      }
+    },
+    start: () => events.push(`start ${live()}`),
+    install: () => {
+      write('upgraded')
+      throw new Error('systemctl failed')
+    },
+  } as never)
+  await expect(update()).rejects.toThrow(
+    "0.5.0 didn't start: systemctl failed. Familiar went back to 0.4.3. Your data is as it was",
+  )
+  expect(events.slice(-2)).toEqual(['start 0.4.3', 'answered 0.4.3'])
+  expect(notes()).toEqual(['mine'])
+  expect(live()).toBe('0.4.3')
+})
+
+test('without room for both, the old data comes before what the new version left', async () => {
+  write('mine')
+  upgrading()
+  starts = (version) => version !== '0.5.0'
+  vi.mocked(putBack).mockRejectedValueOnce(new Error('ENOSPC'))
+  await expect(update()).rejects.toThrow("There wasn't room to keep")
+  expect(notes()).toEqual(['mine'])
+  expect(saved()).toEqual({ 'before-update': ['mine'] })
+})
+
+test("the old version is put back even if the data can't be", async () => {
+  write('mine')
+  upgrading()
+  starts = (version) => {
+    if (version === '0.5.0') {
+      // Nothing can be unpacked where a restore prepares.
+      for (const name of readdirSync(resolve(dataDir(), 'snapshots'))) {
+        writeFileSync(resolve(dataDir(), 'snapshots', name), 'damaged')
+      }
+      return false
+    }
+    return true
+  }
+  await expect(update()).rejects.toThrow(
+    /went back to 0\.4\.3\. Your data couldn't be put back.*familiar restore .*-before-update/,
+  )
+  expect(live()).toBe('0.4.3')
+})
+
+test("data that can't be saved cancels the update, and the old version starts again", async () => {
+  writeFileSync(resolve(dataDir(), 'familiar.sqlite'), 'not a database')
+  await expect(update()).rejects.toThrow('nothing was updated')
+  expect(events).toEqual(['download', 'install', 'stop', 'start'])
+  expect(live()).toBe('0.4.3')
 })
 
 test('a failed download never stops the service', async () => {
@@ -208,6 +342,11 @@ test('one update at a time, and an abandoned one reads as interrupted', async ()
     lock.release()
   }
   expect(lastUpdate(dataDir())?.phase).toBe('interrupted')
+
+  // Nor does it read as running while something else, such as a snapshot, is.
+  const other = takeMaintenanceLock(dataDir())
+  expect(lastUpdate(dataDir())?.phase).toBe('interrupted')
+  other.release()
 })
 
 test('source checkouts cannot install a second copy through update', async () => {
