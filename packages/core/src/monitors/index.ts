@@ -181,8 +181,12 @@ export function createMonitors(
     // One delivery per occurrence, started with its firing or not at all.
     onFire: (tx, monitor, occurrence) =>
       startDelivery(tx, delivery, monitor, { occurrence }),
-    onSilent: async (tx, monitor, since) => {
-      await startDelivery(tx, delivery, monitor, { silent: since })
+    onSilent: async (tx, { connection, since, monitors }) => {
+      await startDelivery(tx, delivery, monitors[0]!, {
+        silent: since,
+        connection,
+        monitors: monitors.map(({ id }) => id),
+      })
     },
     onOver: runsOver,
     onStored: options.onStored,

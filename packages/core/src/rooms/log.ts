@@ -273,6 +273,11 @@ export type NoticeData = {
    * has had no value. It has no occurrence and no actions.
    */
   silent?: number
+  /**
+   * Only on a no-data notice for several monitors: their titles. `title` is
+   * then the connection they read, and `monitor` the first of them.
+   */
+  affects?: string[]
   title: string
   /** The Familiar's words, as written with the monitor; empty on a no-data notice. */
   text: string

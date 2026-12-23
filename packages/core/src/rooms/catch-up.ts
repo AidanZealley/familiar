@@ -135,7 +135,7 @@ function line(
     if (notice.silent !== undefined) {
       return said(
         `${whose} monitor has no data`,
-        `${notice.title}: nothing has been heard since ${new Date(notice.silent).toISOString()}`,
+        `${notice.title}: nothing has been heard since ${new Date(notice.silent).toISOString()}${notice.affects ? `, which affects ${notice.affects.join('; ')}` : ''}`,
       )
     }
     return said(`${whose} notice`, `${notice.title}: ${notice.text}`)
