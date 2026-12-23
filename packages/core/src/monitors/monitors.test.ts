@@ -579,6 +579,53 @@ test("a silent resource is told of once per silence, across a restart, and a web
   await expect.poll(async () => (await silent()).length).toBe(2)
 })
 
+test('a lost connection is one notice for the follow-up monitors on it, and none for the rest', async () => {
+  const clock = fakeClock(start)
+  const printer = subscribablePrinter('modern')
+  const { host, familiar, watch, health } = await withPrinter(printer, {
+    now: clock.now,
+    setTimer: clock.setTimer,
+  })
+  await watch(STATUS, 'follow-up')
+  await watch(CAMERA, 'follow-up')
+  await familiar.monitors.create({
+    room: host.dm().id,
+    people: ['aidan'],
+    signals: {
+      state: { connection: 'printer', resource: STATUS, path: 'state' },
+    },
+    trigger: { kind: 'state', when: { signal: 'state', is: 'done' } },
+    notice: { title: 'Print done', text: 'It finished.' },
+    proactivity: 'notify',
+  })
+  await expect.poll(() => health(STATUS)).toBe('ok')
+  await expect.poll(() => health(CAMERA)).toBe('ok')
+  const notices = async () =>
+    (await host.dm().history({ order: 'ascending' }, 100)).items.flatMap(
+      ({ kind, data }) =>
+        kind === 'familiar.notice' ? [data as NoticeData] : [],
+    )
+
+  await printer.drop()
+  await expect.poll(() => health(STATUS)).toBe('failing')
+  await expect.poll(() => health(CAMERA)).toBe('failing')
+  const since = clock.now()
+  clock.advanceTo(since + SILENT_AFTER_MS)
+  await host.workspace().monitors.settled()
+  await expect.poll(notices).toMatchObject([
+    {
+      silent: since,
+      title: 'printer',
+      affects: [`${STATUS} failed`, `${CAMERA} failed`],
+    },
+  ])
+
+  // Days later, still off: nothing more, whatever the other monitor missed.
+  clock.advanceTo(since + 3 * 24 * 60 * MINUTE)
+  await host.workspace().monitors.settled()
+  expect(await notices()).toHaveLength(1)
+})
+
 test('a monitor is refused with every problem at once, each with its field', async () => {
   const host = await testHost()
   const webhook = await homeWebhook(host, host.familiar().id)

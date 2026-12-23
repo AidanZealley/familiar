@@ -43,10 +43,12 @@ export type PostRoom = (
 ) => Promise<EntryId>
 
 /**
- * What to deliver, started in the commit that stores it: an occurrence, or a
- * monitor's resource gone silent since `silent`.
+ * What to deliver, started in the commit that stores it: an occurrence, or
+ * the silence since `silent` of `monitors`, by ID, on `connection`. Tasks
+ * stored before silences were told of together have neither.
  */
-type About = { occurrence: Occurrence } | { silent: number }
+type Silent = { silent: number; connection?: string; monitors?: string[] }
+type About = { occurrence: Occurrence } | Silent
 type DeliveryInput = { familiar: FamiliarId; monitor: string } & About
 
 /** An event's run is over: how many times it came, and when it last did. */
@@ -122,10 +124,13 @@ export const FOLLOW_UP_AFTER_MS = 15 * 60_000
  * `input`'s monitor if what's delivered is still due as of `tx`, else
  * undefined. A firing's first notice: while the monitor exists. Its
  * follow-up (`repeat`): while the monitor is follow-up and the occurrence
- * still fires. A silence: while the evaluator still holds that silence. Read
+ * still fires. A silence: see `stillSilent`. Read
  * in the commit that acts on it, so the evaluator never cancels a task.
  */
 async function stillDue(tx: Tx, input: DeliveryInput, repeat = false) {
+  if ('silent' in input) {
+    return (await stillSilent(tx, input))[0]
+  }
   const monitor = monitorOf(
     await familiarDoc(tx, Monitors, input.familiar),
     input.monitor,
@@ -133,15 +138,10 @@ async function stillDue(tx: Tx, input: DeliveryInput, repeat = false) {
   if (!monitor) {
     return undefined
   }
-  if (!repeat && 'occurrence' in input) {
+  if (!repeat) {
     return monitor
   }
   const states = await tx.doc(MonitorStates)
-  if ('silent' in input) {
-    return states.silences?.[input.monitor]?.since === input.silent
-      ? monitor
-      : undefined
-  }
   const state = states.states[input.monitor]
   return monitor.proactivity === 'follow-up' &&
     state?.status === 'firing' &&
@@ -151,14 +151,27 @@ async function stillDue(tx: Tx, input: DeliveryInput, repeat = false) {
 }
 
 /**
+ * The monitors of a silence that exist and that the evaluator still holds
+ * as silent and told of, as of `tx`.
+ */
+async function stillSilent(tx: Tx, input: DeliveryInput & Silent) {
+  const doc = await familiarDoc(tx, Monitors, input.familiar)
+  const { silences } = await tx.doc(MonitorStates)
+  return (input.monitors ?? [input.monitor]).flatMap((id) => {
+    const monitor = monitorOf(doc, id)
+    return monitor && silences?.[id]?.told ? [monitor] : []
+  })
+}
+
+/**
  * One task per occurrence, created by `onFire` in the commit that stores
  * the firing. With context, it saves the wording before posting so later
  * phases can resume without calling the model again. It posts once per
  * occurrence and tells the host unless the monitor is quiet. A follow-up monitor's
  * task then sleeps, and tells once more if, when it wakes, the monitor is
  * still follow-up and this occurrence still fires. `onSilent` starts one
- * for a no-data notice the same way, with no picture and no repeat, sent
- * only while that silence lasts. An event's task sleeps until `runsOver`
+ * for a no-data notice the same way, with no picture and no repeat, naming
+ * the monitors still silent. An event's task sleeps until `runsOver`
  * tells it of its run's end, then posts the count to the room its notice
  * went to, whatever became of the monitor. What `stillDue` says is no
  * longer due sends nothing. A crash between notifying and finishing
@@ -257,7 +270,7 @@ export function createDeliveryTask(options: {
         const { familiar, monitor: id } = task.input
         const occurrence =
           'occurrence' in task.input ? task.input.occurrence : undefined
-        const silent = 'silent' in task.input ? task.input.silent : undefined
+        const since = 'silent' in task.input ? task.input.silent : undefined
         const current = (tx: Tx) => stillDue(tx, task.input)
         // A task commit returns its next state, not values, so read into this.
         let monitor: Monitor | undefined
@@ -288,7 +301,15 @@ export function createDeliveryTask(options: {
             ? (await claimImages(tx, [picture.id]).catch(() => []))[0]
             : undefined
           const room = await noticeRoom(tx, still)
-          const { title } = still.notice
+          // Several silent together go by what they have in common.
+          const silent =
+            'silent' in task.input ? await stillSilent(tx, task.input) : []
+          const affects =
+            silent.length > 1 ? silent.map(({ notice }) => notice.title) : []
+          const title =
+            (affects.length && 'silent' in task.input
+              ? task.input.connection
+              : undefined) ?? still.notice.title
           const text = task.state.checkpoint.text ?? still.notice.text
           if (room !== undefined) {
             await options.post(
@@ -317,8 +338,9 @@ export function createDeliveryTask(options: {
                     }
                   : {
                       familiar,
-                      monitor: id,
-                      silent,
+                      monitor: still.id,
+                      silent: since,
+                      ...(affects.length && { affects }),
                       title,
                       text: '',
                       values: {},
@@ -328,7 +350,7 @@ export function createDeliveryTask(options: {
               },
               occurrence
                 ? `notice:${id}:${occurrence.id}`
-                : `silent:${id}:${silent}`,
+                : `silent:${id}:${since}`,
             )
           }
           // "Tell me when it's done": told, so it ends, with no record.
@@ -337,15 +359,11 @@ export function createDeliveryTask(options: {
             ended = true
           }
           const { proactivity } = still
-          // A no-data notice only notifies when it must not be missed.
-          const notifies =
-            proactivity !== 'quiet' &&
-            (occurrence !== undefined || proactivity === 'follow-up')
           return {
             status: 'running',
             checkpoint: {
               phase: 'notify',
-              ...(notifies && {
+              ...(proactivity !== 'quiet' && {
                 tell: {
                   notification: {
                     title: name,

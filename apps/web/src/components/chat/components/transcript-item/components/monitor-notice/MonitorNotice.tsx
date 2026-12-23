@@ -14,14 +14,13 @@ import {
 } from '@/components/ui/card'
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker'
 import { workspace } from '@/lib/familiar'
-import { formatTime } from '@/lib/format'
 import { useMonitor } from '@/lib/monitors'
 import { MessageImages } from '../../../message-images'
 import { NoticeAction } from './components/notice-action'
 import { NoticeAfter } from './components/notice-after'
 import { NoticeMenu } from './components/notice-menu'
 import type { MonitorNoticeProps, NoticeAfter as After } from './types'
-import { valuesLine } from './values'
+import { silenceLine, valuesLine } from './values'
 
 /**
  * A monitor's notice as a card, under a marker saying what it is: `No data`
@@ -29,7 +28,7 @@ import { valuesLine } from './values'
  * it says how many times its event came in quick succession, its buttons
  * show how their runs came out, and while the monitor exists (live, from its
  * Familiar's stream) its menu steps it down a level, with undo, and at quiet
- * asks whether to stop watching.
+ * asks whether to stop watching. One about several monitors has no menu.
  */
 export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
   const monitor = useMonitor(notice.familiar, notice.monitor)
@@ -75,7 +74,7 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
               </Badge>
             )}
           </CardTitle>
-          {monitor && !asking && !stopped && (
+          {monitor && !notice.affects && !asking && !stopped && (
             <CardAction>
               <NoticeMenu
                 title={notice.title}
@@ -86,9 +85,7 @@ export const MonitorNotice = ({ notice }: MonitorNoticeProps) => {
         </CardHeader>
         <CardContent className="flex min-w-0 flex-col gap-4">
           <p className="text-sm wrap-anywhere whitespace-pre-wrap">
-            {notice.silent
-              ? `Nothing heard since ${formatTime(notice.silent)}.`
-              : notice.text}
+            {silenceLine(notice) ?? notice.text}
           </p>
           {values && (
             <p className="truncate text-muted-foreground tabular-nums">

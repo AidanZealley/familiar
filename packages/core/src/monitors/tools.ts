@@ -254,7 +254,7 @@ const watchFields = {
   ),
   proactivity: schema.oneOf(PROACTIVITY, {
     description:
-      'quiet: room only; notify; follow-up: must not be missed (states only)',
+      'quiet: room only; notify; follow-up: must not be missed, nor its device going offline (states only)',
   }),
   tags: schema.opt(schema.arr(schema.oneOf(TAGS))),
   context: schema.opt(
