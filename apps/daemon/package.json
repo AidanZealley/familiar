@@ -29,6 +29,7 @@
     "@earendil-works/pi-codemode": "catalog:",
     "@earendil-works/pi-durable": "catalog:",
     "@familiar-ai/computer": "workspace:*",
+    "@familiar-ai/email": "workspace:*",
     "@familiar-ai/core": "workspace:*",
     "@familiar-ai/web": "workspace:*",
     "@hono/node-server": "2.1.11",
@@ -52,6 +53,7 @@
     "@types/mdast": "4.0.4",
     "@types/web-push": "3.6.4",
     "@types/ws": "8.18.2",
+    "imapkit": "6.5.0",
     "rolldown": "1.2.15"
   }
 }

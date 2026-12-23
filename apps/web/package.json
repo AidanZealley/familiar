@@ -18,6 +18,7 @@
     "@base-ui/react": "^1.9.0",
     "@familiar-ai/client": "workspace:*",
     "@familiar-ai/computer": "workspace:*",
+    "@familiar-ai/email": "workspace:*",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@novnc/novnc": "1.7.0",

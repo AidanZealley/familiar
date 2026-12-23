@@ -1,0 +1,45 @@
+{
+  "name": "@familiar-ai/email",
+  "version": "0.0.0",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AidanZealley/familiar.git",
+    "directory": "packages/email"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./providers": "./src/providers.ts"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": "./dist/index.js",
+      "./providers": "./dist/providers.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@familiar-ai/core": "workspace:*",
+    "hono": "catalog:"
+  },
+  "dependencies": {
+    "html-to-text": "10.0.1",
+    "imapflow": "2.15.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-codemode": "catalog:",
+    "@familiar-ai/core": "workspace:*",
+    "@types/html-to-text": "9.0.4",
+    "hono": "catalog:",
+    "imapkit": "6.5.0"
+  }
+}

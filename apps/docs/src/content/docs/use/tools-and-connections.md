@@ -16,6 +16,12 @@ Familiar sends the Brave key only to Brave's search endpoint. Keys are write-onl
 
 Treat what these tools bring back as untrusted. A web page can contain text written to mislead the model.
 
+## Email
+
+A Familiar can read a mailbox, for things like login codes and orders. Open its settings, then **Email**, turn it on and save the address and password. Gmail, iCloud and Fastmail need an app password, which the form links to; any other host needs its IMAP server too. Outlook.com doesn't work, as it needs Microsoft's own sign-in.
+
+Give it a mailbox of its own, not yours: it can read everything in it, and what it reads stays in its chat. It can't send, delete or mark anything as read. Treat what emails say as untrusted, like web pages.
+
 ## MCP servers
 
 Familiar can use tools from [Model Context Protocol](https://modelcontextprotocol.io) servers. Add one under **Connections** with a short name, such as `home-assistant`, and a transport:
