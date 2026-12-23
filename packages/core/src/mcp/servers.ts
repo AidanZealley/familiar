@@ -105,6 +105,13 @@ export type McpApi = {
     enabled: boolean,
     confirmed?: number,
   ): Promise<void>
+  /**
+   * Changes how the server is reached, then reconnects. Its name, tool
+   * settings, mode, monitors and choice to listen for updates stay. Its token
+   * is deleted unless the server still takes one at the same origin, so a
+   * saved token never goes anywhere new. Rejects like `add`.
+   */
+  setTransport(name: string, transport: McpServer['transport']): Promise<void>
   /** Chooses how its tools reach the model; null lets its weight decide. */
   setMode(name: string, mode: McpMode | null): Promise<void>
 }
@@ -155,10 +162,20 @@ export function parseServer(value: unknown): McpServer {
     throw new McpConfigError(parsed.error.message)
   }
   const server = parsed.data
-  if (server.transport.type === 'stdio') {
-    return server
+  return { ...server, transport: parseTransport(server.transport) }
+}
+
+/** As `parseServer`, for a transport alone. */
+export function parseTransport(value: unknown): McpServer['transport'] {
+  const parsed = serverSchema.shape.transport.safeParse(value)
+  if (!parsed.success) {
+    throw new McpConfigError(parsed.error.message)
   }
-  const url = new URL(server.transport.url)
+  const transport = parsed.data
+  if (transport.type === 'stdio') {
+    return transport
+  }
+  const url = new URL(transport.url)
   if (
     !['http:', 'https:'].includes(url.protocol) ||
     url.username ||
@@ -170,8 +187,18 @@ export function parseServer(value: unknown): McpServer {
       'Use HTTP or HTTPS without embedded credentials, query or fragment.',
     )
   }
-  return { ...server, transport: { ...server.transport, url: url.href } }
+  return { ...transport, url: url.href }
 }
+
+/** Whether a token saved for `from` may be sent by `to`. */
+export const keepsToken = (
+  from: McpServer['transport'],
+  to: McpServer['transport'],
+) =>
+  from.type === 'http' &&
+  to.type === 'http' &&
+  to.auth.type === 'bearer' &&
+  new URL(from.url).origin === new URL(to.url).origin
 
 export function tokenDeclaration(transport: McpHttpTransport): PluginSecret {
   const url = new URL(transport.url)

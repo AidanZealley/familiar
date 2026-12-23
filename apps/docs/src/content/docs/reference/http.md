@@ -201,6 +201,7 @@ Every route answers 404 when the host passes no `push`. Familiar validates the s
 | `DELETE /mcp/:name`                                   | `mcp.remove`                     |                           | 204                    |
 | `POST /mcp/:name/reconnect`                           | `mcp.reconnect`                  |                           | 202                    |
 | `PATCH /mcp/:name/live-updates`                       | `mcp.setListenForUpdates`        | `{ enabled, confirmed? }` | 204 or 409             |
+| `PUT /mcp/:name/transport`                            | `mcp.setTransport`               | the new `transport`       | 204                    |
 | `PATCH /mcp/:name`                                    | `mcp.setMode`                    | `{ mode }`                | 204                    |
 
 - `:kind` is `plugin` or `mcp`. A missing connection or server answers 404.

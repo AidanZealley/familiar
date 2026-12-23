@@ -7,6 +7,7 @@ import {
   McpConfigError,
   parseMode,
   parseServer,
+  parseTransport,
 } from './servers.ts'
 import type { McpApi } from './servers.ts'
 
@@ -54,6 +55,21 @@ export const mcpRoutes = (mcp: McpApi) =>
       }),
       async (c) => {
         await mcp.setMode(c.req.param('name'), c.req.valid('json').mode)
+        return c.body(null, 204)
+      },
+    )
+    .put(
+      '/:name/transport',
+      can('mcp.setTransport'),
+      validator('json', (body, c) => {
+        try {
+          return parseTransport(body)
+        } catch (error) {
+          return c.json({ error: (error as Error).message }, 400)
+        }
+      }),
+      async (c) => {
+        await mcp.setTransport(c.req.param('name'), c.req.valid('json'))
         return c.body(null, 204)
       },
     )

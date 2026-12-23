@@ -267,6 +267,55 @@ test('removing an MCP server forgets its tool settings', async () => {
   })
 })
 
+test('changing a transport keeps its choices, and its token only at the same origin', async () => {
+  const server = mcpServer()
+  const secrets = memorySecrets()
+  const host = await testHost({ secrets, mcpFetch: server.fetch })
+  let workspace = host.workspace()
+  await workspace.mcp.add(home)
+  await workspace.connections.setSecret(connection, 'token', server.state.token)
+  await workspace.mcp.setListenForUpdates(home.name, true)
+  await workspace.mcp.setMode(home.name, 'code')
+  await workspace.connections.updateToolSettings(connection, 'echo', {
+    askBeforeRunning: true,
+  })
+
+  // Same origin: the token carries over, and calls go to the new path.
+  const moved = 'http://homeassistant.local:8123/mcp'
+  await workspace.mcp.setTransport(home.name, { ...home.transport, url: moved })
+  await expect.poll(() => status(workspace)).toBe('connected')
+  expect(server.state.requests.at(-1)?.url).toBe(moved)
+  workspace = (await host.reopen()).workspace
+  await expect.poll(() => status(workspace)).toBe('connected')
+  expect(await info(workspace)).toMatchObject({
+    mode: 'code',
+    transport: { url: moved, listenForUpdates: true },
+    tools: [{ name: 'echo', askBeforeRunning: true }],
+  })
+
+  // Nothing malformed is saved, or costs the token.
+  await expect(
+    workspace.mcp.setTransport(home.name, {
+      ...home.transport,
+      url: 'https://user:pass@home.local/mcp',
+    }),
+  ).rejects.toBeInstanceOf(McpConfigError)
+  expect(await secrets.get(connection, 'token')).toBe(server.state.token)
+
+  // Another origin never hears the old token.
+  await workspace.mcp.setTransport(home.name, {
+    ...home.transport,
+    url: 'http://elsewhere.local/mcp',
+  })
+  await expect.poll(() => status(workspace)).toBe('needs-auth')
+  expect(await secrets.get(connection, 'token')).toBeUndefined()
+  // Its tools stay listed, as through any reconnect.
+  expect((await info(workspace)).tools).toMatchObject([{ name: 'echo' }])
+  expect(
+    server.state.requests.some(({ url }) => url.includes('elsewhere')),
+  ).toBe(false)
+})
+
 test.each([
   { name: 'Not a name', transport: home.transport },
   { name: 'home', transport: { type: 'ftp', url: 'ftp://home.local/' } },

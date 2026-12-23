@@ -24,10 +24,13 @@ import {
 import type { ResourceRead, SubscribableResource } from './subscriptions.ts'
 import { unavailableTools } from './unavailable.ts'
 import {
+  allowsUpdates,
+  keepsToken,
   McpListings,
   McpServers,
   parseMode,
   parseServer,
+  parseTransport,
   tokenDeclaration,
   type McpApi,
   type McpListing,
@@ -249,6 +252,31 @@ export async function createMcp(
         const { server, choices } = enabled
           ? await harness.commit(save, BACKGROUND_CONTEXT)
           : await options.commitRemoval({ updates: name, confirmed }, save)
+        await entry.close()
+        start(server, choices, entry.listing())
+      }),
+    setTransport: (name, input) =>
+      edit(async () => {
+        const entry = get(name)
+        const previous = entry.server.transport
+        const transport = parseTransport(input)
+        if (transport.type === 'http') {
+          // Only setListenForUpdates changes this: it guards the monitors.
+          transport.listenForUpdates = allowsUpdates(previous)
+        }
+        // First, so a failure never leaves the token with a new address.
+        if (!keepsToken(previous, transport)) {
+          await options.secrets?.delete({ kind: 'mcp', name }, 'token')
+        }
+        const { server, choices } = await harness.commit(async (tx) => {
+          const { servers } = await tx.doc(McpServers)
+          const server = servers.find((saved) => saved.name === name)!
+          server.transport = transport
+          return {
+            server: parseServer(server),
+            choices: await choicesOf(tx, name),
+          }
+        }, BACKGROUND_CONTEXT)
         await entry.close()
         start(server, choices, entry.listing())
       }),
