@@ -1,3 +1,4 @@
+import type { DisplayView } from '@familiar-ai/web/display'
 import type { Message } from '@earendil-works/pi-ai'
 import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import { MemoryStorage } from '@earendil-works/pi-durable'
@@ -12,6 +13,7 @@ import {
   type RoomApi,
 } from '@familiar-ai/core'
 import { scriptedModels } from '@familiar-ai/core/models/scripted'
+import { openDisplays } from './displays/displays.ts'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import {
   ACKNOWLEDGMENTS,
@@ -465,8 +467,18 @@ test("a message passed on is followed into the other Familiar's reply, for spoke
   const glados = await workspace.familiars.create({ name: 'GLaDOS' })
   const printy = await workspace.familiars.create({ name: 'Printy' })
   const heard: (string | undefined)[] = []
+  const displays = openDisplays()
+  displays.save('tv', { name: 'Kitchen TV', location: 'Living Kitchen' })
+  displays.save('hall', { name: 'Hall Show', location: 'Hall' })
+  const seen: DisplayView[] = []
+  displays.watch('tv', (state) => {
+    if (state.kind === 'added') {
+      seen.push(state.display.view)
+    }
+  })
   const app = voiceTurnRoutes({
     workspace,
+    displays,
     person: AIDAN,
     understand: async (_text, _familiars, usual, chatting, asked) => {
       heard.push(asked)
@@ -481,10 +493,26 @@ test("a message passed on is followed into the other Familiar's reply, for spoke
       ),
     )
 
+  const on = (familiar: number): DisplayView => ({
+    kind: 'familiar',
+    familiar,
+    computer: null,
+  })
+
+  // Nowhere, or nowhere with a display, turns none.
   await speak('How is my print going?')
-  const all = await speak('Yes, send it to Printy', { chat: true })
+  await speak('And now?', { location: 'Bathroom' })
+  expect(seen).toEqual([{ kind: 'home' }])
+  const all = await speak('Yes, send it to Printy', {
+    chat: true,
+    location: ' living kitchen',
+  })
   // Only an answer is judged by what it answers.
-  expect(heard).toEqual([undefined, 'Shall I pass that on to Printy?'])
+  expect(heard).toEqual([
+    undefined,
+    undefined,
+    'Shall I pass that on to Printy?',
+  ])
   expect(all.filter(({ type }) => type !== 'ack')).toEqual([
     { type: 'familiar', id: glados.id, name: 'GLaDOS' },
     { type: 'tool', id: expect.any(String), name: 'forward_message' },
@@ -496,7 +524,36 @@ test("a message passed on is followed into the other Familiar's reply, for spoke
   ])
   // Printy knows it's read aloud, in a chat.
   expect(notes).toEqual([expect.stringContaining('back-and-forth')])
+  // The display there follows, and is named to both.
+  expect(seen.slice(1)).toMatchObject([on(glados.id), on(printy.id)])
+  expect(notes[0]).toContain('Displays there: Kitchen TV. ')
 
   await speak('Thanks', { answering: true })
   expect(heard.at(-1)).toBe('Passing you to Printy.')
+
+  // One already on whoever answers keeps their computer there.
+  const browser = { ...on(glados.id), computer: 'browser' } as DisplayView
+  displays.show('tv', browser)
+  await speak('Thanks again', { location: 'Living kitchen' })
+  expect(seen.at(-1)).toEqual(browser)
+
+  // Words that name no one are for whoever's on the open displays there, and
+  // for the device's own Familiar if those disagree. One on Home has no say.
+  const answers = async (text: string, more: object = {}) =>
+    (await speak(text, { location: 'Living kitchen', ...more }))[0]
+  displays.save('hall', { name: 'Kitchen Show', location: 'Living Kitchen' })
+  displays.show('tv', on(printy.id))
+  expect(await answers('Hello')).toMatchObject({ name: 'Printy' })
+  displays.watch('hall', () => {})
+  displays.show('hall', { kind: 'home' })
+  expect(await answers('Hello again')).toMatchObject({ name: 'Printy' })
+  displays.show('hall', on(glados.id))
+  expect(await answers('Which of you?')).toMatchObject({ name: 'GLaDOS' })
+
+  // An answer is for who it answers, whoever's on screen.
+  displays.show('tv', on(printy.id))
+  displays.show('hall', on(printy.id))
+  expect(await answers('No', { answering: true })).toMatchObject({
+    name: 'GLaDOS',
+  })
 })

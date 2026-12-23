@@ -3,6 +3,7 @@ import { mkdirSync, realpathSync } from 'node:fs'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { computer } from '@familiar-ai/computer'
 import { dockerHost } from '@familiar-ai/computer/docker'
+import type { Workspace } from '@familiar-ai/core'
 import { FilingRejected } from '@familiar-ai/core/diagnostics'
 import { createNodePhotonImages, fileSecretStore } from '@familiar-ai/core/node'
 import { cardsPlugin } from './cards/plugin.ts'
@@ -19,6 +20,8 @@ import { OWNER_ID, serveWorkspace } from './serve.ts'
 import { webPlugin } from './web/plugin.ts'
 import { keepSnapshots } from './snapshot-keeper.ts'
 import { installationUpdater } from './updates.ts'
+import { openDisplays } from './displays/displays.ts'
+import { DISPLAYS, displaysPlugin } from './displays/plugin.ts'
 import { familiarVoices } from './familiar-voices.ts'
 import { fileVoiceSettings } from './voice-setting.ts'
 import { openDaemonWorkspace } from './workspace.ts'
@@ -46,6 +49,9 @@ export async function serve() {
     models,
     modelChoicesIn(models),
   )
+  const displays = openDisplays(dataPath('displays.json'))
+  let isOpen!: (workspace: Workspace) => void
+  const opened = new Promise<Workspace>((resolve) => (isOpen = resolve))
   const { workspace } = await openDaemonWorkspace(
     {
       storage: await openNodeSqliteStorage(dataPath('familiar.sqlite')),
@@ -65,13 +71,16 @@ export async function serve() {
       plugins: await loadPlugins(config.pluginsDir, [
         webPlugin,
         cardsPlugin,
+        displaysPlugin(displays, opened),
         computer({ host: computers, exports: exportsIn(exported), files }),
       ]),
       // What Familiars call the owner, until they choose another name.
       people: [{ id: OWNER_ID, name: config.owner }],
-      // Web search and pages are useful to any Familiar, and cards do
-      // only what it already can; others opt in.
-      defaultCapabilities: { plugins: [webPlugin.name, cardsPlugin.name] },
+      // Web search and pages are useful to any Familiar, cards do only
+      // what it already can, and displays only show it; others opt in.
+      defaultCapabilities: {
+        plugins: [webPlugin.name, cardsPlugin.name, DISPLAYS],
+      },
       secrets: fileSecretStore(dataPath('secrets.json'), dataPath('vault.key')),
       mcpFetch: fetch,
       mcpStdio: stdioTransport,
@@ -86,6 +95,7 @@ export async function serve() {
     },
     config.name,
   )
+  isOpen(workspace)
 
   serveWorkspace(workspace, {
     host: config.host,
@@ -102,6 +112,7 @@ export async function serve() {
     snapshots: keepSnapshots(config.dataDir),
     voice: fileVoiceSettings(dataPath('voice.json'), dataPath('vault.key')),
     voices: familiarVoices(dataPath('voices.json')),
+    displays,
   })
 }
 

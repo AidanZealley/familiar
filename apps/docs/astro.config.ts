@@ -61,6 +61,7 @@ export default defineConfig({
             'use/webhooks',
             'use/tools-and-connections',
             'use/cards',
+            'use/displays',
             'use/extend',
             'use/settings-and-maintenance',
           ],

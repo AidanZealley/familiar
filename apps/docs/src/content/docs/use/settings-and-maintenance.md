@@ -61,6 +61,8 @@ Through a Home Assistant voice satellite, say you want to talk something over, a
 
 If you reach the wrong Familiar, it offers to pass your words on. Say yes, and the right one answers aloud, and keeps the conversation.
 
+A [display](/familiar/use/displays/) in the same area as the satellite turns to whoever answers, and what you say next goes to them.
+
 Recordings go to that service and its providers; Familiar keeps none. The microphone needs the web app's HTTPS address, or the computer Familiar runs on. `FAMILIAR_VOICE_URL`, with `FAMILIAR_VOICE_TOKEN`, sets your own service from the environment instead, as a development daemon might.
 
 ### Usage and context
@@ -93,7 +95,7 @@ Your own images go in the `avatars` folder in the data directory. Each is a 64×
 
 ## Snapshots
 
-A snapshot is one file holding everything Familiar knows: chats and the images in them, memory, schedules, monitors, settings, logins, keys, notification subscriptions, your plugins and portraits.
+A snapshot is one file holding everything Familiar knows: chats and the images in them, memory, schedules, monitors, settings, logins, keys, notification subscriptions, displays, your plugins and portraits.
 
 Familiar takes one each night at about 03:00, or as soon as it's running again after that, and keeps the last seven. **Settings › Snapshots** lists them all, takes one now, and restores or deletes any. If a nightly one fails, that page says why, and Familiar tries again every hour. Restoring there works only for an installed Familiar running as its service.
 

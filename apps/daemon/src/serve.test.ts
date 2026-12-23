@@ -26,6 +26,7 @@ import { WebSocket } from 'ws'
 import { settingsComputerLimit } from './computer-limit.ts'
 import { daemonApp, listen, OWNER_ID, type ServeOptions } from './serve.ts'
 import type { UpdateInfo } from './updates.ts'
+import { LOCATION_LENGTH } from './voice-turns.ts'
 import { memoryVoiceSettings } from './voice-setting.ts'
 import { openDaemonWorkspace } from './workspace.ts'
 
@@ -62,7 +63,7 @@ async function daemon(
   /** A Stop, which has no body, as a page or client sends it. */
   const post = (headers: Record<string, string>) =>
     app.request(`/api/rooms/${dm.id}/stop`, { method: 'POST', headers })
-  return { abort, post, app }
+  return { abort, post, app, familiar }
 }
 
 const local = '127.0.0.1:4317'
@@ -126,13 +127,22 @@ test.each<Record<string, string>>([
 test("the daemon's own UI refuses to be framed", async () => {
   const webDir = mkdtempSync(join(tmpdir(), 'familiar-web-'))
   writeFileSync(join(webDir, 'index.html'), '<!doctype html><title>UI</title>')
+  writeFileSync(
+    join(webDir, 'display.html'),
+    '<!doctype html><title>Display</title>',
+  )
   const { app } = await daemon({ webDir })
 
   // The page itself, and the client-side routes it answers for.
-  for (const path of ['/', '/schedules']) {
+  for (const [path, title] of [
+    ['/', 'UI'],
+    ['/schedules', 'UI'],
+    ['/display', 'Display'],
+  ]) {
     const page = await app.request(path, { headers: { host: local } })
     expect(page.status).toBe(200)
     expect(page.headers.get('content-type')).toMatch(/^text\/html/)
+    expect(await page.text()).toContain(`<title>${title}</title>`)
     expect(page.headers.get('content-security-policy')).toBe(
       "frame-ancestors 'none'",
     )
@@ -354,6 +364,72 @@ test("plugins' WebSocket routes echo, behind the owner's network and same origin
   expect(await open({ host: 'evil.example' })).toBe(401)
 })
 
+test('a display talks through whatever says it can listen in its room', async () => {
+  const { app, familiar } = await daemon()
+  const server = listen(app, { host: '127.0.0.1', port: 0 })
+  onTestFinished(() => void server.close())
+  await once(server, 'listening')
+  const { port } = server.address() as AddressInfo
+  const url = `127.0.0.1:${port}/api`
+  const send = (method: string, path: string, body?: unknown) =>
+    fetch(`http://${url}/displays/${path}`, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    })
+  const rooms = async () =>
+    (
+      (await (await fetch(`http://${url}/displays`)).json()) as {
+        rooms: string[]
+      }
+    ).rooms
+
+  const refused = new WebSocket(`ws://${url}/voice/rooms`, {
+    origin: 'https://evil.example',
+  })
+  const [, response] = await once(refused, 'unexpected-response')
+  expect(response.statusCode).toBe(403)
+
+  const [show, tv] = ['a'.repeat(32), 'b'.repeat(32)]
+  await send('PUT', show!, { name: 'Show', location: 'living room' })
+  await send('PUT', tv!, { name: 'TV', location: 'Living Room' })
+  expect((await send('POST', `${show}/talk`, { familiar })).status).toBe(409)
+  await send('PUT', `${show}/view`, {
+    kind: 'familiar',
+    familiar,
+    computer: null,
+  })
+
+  const devices = new WebSocket(`ws://${url}/voice/rooms`)
+  await once(devices, 'open')
+  // Names nothing could use don't cost the others.
+  const names = ['\ufeff', 'a'.repeat(LOCATION_LENGTH + 1), ' Living Room ']
+  devices.send(JSON.stringify({ type: 'rooms', rooms: names }))
+  await vi.waitFor(async () => expect(await rooms()).toEqual([names[2]]))
+
+  devices.once('message', (data) => {
+    const { id, ...asked } = JSON.parse(String(data))
+    expect(asked).toEqual({ type: 'listen', room: names[2] })
+    devices.send(JSON.stringify({ type: 'listening', id }))
+  })
+  expect((await send('POST', `${show}/talk`, { familiar })).status).toBe(204)
+  // The other one there turned too, so it's clear who's spoken to.
+  expect(await (await fetch(`http://${url}/displays`)).json()).toMatchObject({
+    displays: [{ view: { familiar } }, { view: { familiar } }],
+  })
+
+  // Its screen may still show who was there before.
+  const behind = await send('POST', `${show}/talk`, { familiar: familiar + 1 })
+  expect(behind.status).toBe(409)
+  expect(await behind.json()).toEqual({
+    error: 'The display just changed. Try again.',
+  })
+
+  devices.close()
+  await vi.waitFor(async () => expect(await rooms()).toEqual([]))
+  expect((await send('POST', `${show}/talk`, { familiar })).status).toBe(409)
+})
+
 test("a computer's screen streams over its socket, which owns it", async () => {
   /** Each viewer's stream: an echo, opened with a banner, and its signal. */
   const viewers: { signal: AbortSignal; end: () => void }[] = []
@@ -543,4 +619,61 @@ test('spoken turns are open to the owner’s addresses only, with or without a v
   expect((await turn('evil.example')).status).toBe(401)
   // Reached: no such Familiar.
   expect((await turn('100.97.253.21:4320')).status).toBe(404)
+})
+
+test('a screen that opens its stream can be added, then pointed at a Familiar', async () => {
+  const { app, familiar } = await daemon()
+  const id = 'a'.repeat(32)
+  const send = async (path: string, body: unknown) => {
+    const response = await app.request(`/api/displays/${path}`, {
+      method: 'PUT',
+      headers: { host: local, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    return response.status
+  }
+  const list = async () =>
+    (await app.request('/api/displays', { headers: { host: local } })).json()
+
+  const events = (
+    await app.request(`/api/displays/${id}/events`, {
+      headers: { host: local },
+    })
+  ).body!.pipeThrough(new TextDecoderStream())
+  const reader = events.getReader()
+  /** The next thing to show, passing over whether it can talk. */
+  const next = async () => {
+    let value: string
+    do {
+      value = (await reader.read()).value!
+    } while (value.startsWith('event: talk'))
+    return JSON.parse(value.replace(/^data: /, ''))
+  }
+
+  const { code } = await next()
+  expect(await list()).toEqual({
+    displays: [],
+    waiting: [{ id, code }],
+    rooms: [],
+  })
+
+  expect(await send(id, { name: ' ', location: 'Kitchen' })).toBe(400)
+  expect(await send(id, { name: 'Show', location: 'Kitchen' })).toBe(204)
+  expect(await next()).toMatchObject({ display: { view: { kind: 'home' } } })
+
+  expect(
+    await send(`${id}/view`, {
+      kind: 'familiar',
+      familiar: 99,
+      computer: null,
+    }),
+  ).toBe(404)
+  const view = { kind: 'familiar', familiar, computer: 'browser' }
+  expect(await send(`${id}/view`, view)).toBe(204)
+  expect(await next()).toMatchObject({ kind: 'added', display: { view } })
+
+  await reader.cancel()
+  await vi.waitFor(async () =>
+    expect(await list()).toMatchObject({ displays: [{ online: false }] }),
+  )
 })

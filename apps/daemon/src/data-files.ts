@@ -19,6 +19,7 @@ export const DATA_FILES = {
   'voices.json': 'saved',
   'vapid.json': 'saved',
   'push.json': 'saved',
+  'displays.json': 'saved',
   plugins: 'saved',
   avatars: 'saved',
   // After the files it encrypts, as it's made before the first of them: a

@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./cards": "./src/cards/catalog.ts"
+    "./cards": "./src/cards/catalog.ts",
+    "./display": "./src/lib/display-types.ts"
   },
   "scripts": {
     "dev": "vite",

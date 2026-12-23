@@ -15,10 +15,17 @@ import type { Models } from '@earendil-works/pi-ai'
 import { WebSocketServer } from 'ws'
 import { avatarRoutes } from './avatars.ts'
 import { computerLimitRoutes, type ComputerLimit } from './computer-limit.ts'
+import { openDisplays, type Displays } from './displays/displays.ts'
+import { displayRoutes } from './displays/routes.ts'
 import { providerRoutes } from './providers.ts'
 import { snapshotRoutes, type SnapshotKeeper } from './snapshot-keeper.ts'
 import { updateRoutes, type Updater } from './updates.ts'
 import { voiceRoutes } from './voice.ts'
+import {
+  openVoiceRooms,
+  voiceRoomRoutes,
+  type VoiceRooms,
+} from './voice-rooms.ts'
 import { decidedUnderstanding } from './voice-request.ts'
 import { voiceTurnRoutes } from './voice-turns.ts'
 import type { VoiceSettings } from './voice-setting.ts'
@@ -52,6 +59,10 @@ export type ServeOptions = {
   voice?: VoiceSettings
   /** Each Familiar's voice; in memory without it, as in the demo. */
   voices?: FamiliarVoices
+  /** The home's screens; in memory without it, as in the demo. */
+  displays?: Displays
+  /** Where something can listen; the demo gives its own, which pretends. */
+  voiceRooms?: VoiceRooms
   /** Runs before every route, such as the demo's rough network. */
   middleware?: MiddlewareHandler
 }
@@ -106,6 +117,19 @@ function browserRequestsSameOrigin(): MiddlewareHandler {
 }
 
 /**
+ * Refuses a WebSocket opened by a page on another site, as browsers let any
+ * page try and the guard above only checks changes. The workspace's API
+ * checks its own.
+ */
+const sameOriginSocket: MiddlewareHandler = async (c, next) => {
+  const origin = c.req.header('origin')
+  if (origin !== undefined && !sameHost(origin, c.req.header('host'))) {
+    return c.json({ error: 'cross-origin WebSocket' }, 403)
+  }
+  await next()
+}
+
+/**
  * The daemon's own UI is never shown inside another page, which could
  * otherwise overlay it to trick the owner into clicking. Only the daemon's
  * UI: hosts embedding Familiar serve their own pages with their own policy.
@@ -140,6 +164,8 @@ export function daemonApp(
     | 'snapshots'
     | 'voice'
     | 'voices'
+    | 'displays'
+    | 'voiceRooms'
     | 'middleware'
   >,
 ) {
@@ -189,6 +215,13 @@ export function daemonApp(
       }),
     )
   }
+  const displays = options.displays ?? openDisplays()
+  const voiceRooms = options.voiceRooms ?? openVoiceRooms()
+  app.use('/api/displays', ownersOnly)
+  app.use('/api/displays/*', ownersOnly)
+  app.route('/api/displays', displayRoutes(displays, workspace, voiceRooms))
+  app.use('/api/voice/rooms', ownersOnly, sameOriginSocket)
+  app.route('/api/voice/rooms', voiceRoomRoutes(voiceRooms))
   // Spoken turns need no speech service here: the device's does the speaking.
   app.use('/api/voice/turns', ownersOnly)
   app.route(
@@ -197,6 +230,7 @@ export function daemonApp(
       workspace,
       person: { id: OWNER_ID, name: options.owner },
       understand: decidedUnderstanding(workspace.decide),
+      displays,
     }),
   )
   // Every Familiar's computer at once, which the plugin's routes, each
@@ -236,6 +270,11 @@ export function daemonApp(
   if (options.webDir && existsSync(options.webDir)) {
     app.use(unframed)
     app.use(serveStatic({ root: options.webDir }))
+    // A screen's own page, apart from the app.
+    app.get(
+      '/display',
+      serveStatic({ root: options.webDir, path: 'display.html' }),
+    )
     app.get('*', serveStatic({ root: options.webDir, path: 'index.html' }))
   }
   return app

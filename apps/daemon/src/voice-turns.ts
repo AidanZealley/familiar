@@ -14,6 +14,7 @@ import {
 } from '@familiar-ai/core'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
+import { openDisplays, type Displays } from './displays/displays.ts'
 import { speakable } from './speakable.ts'
 import type { RequestKind, Understand } from './voice-request.ts'
 
@@ -33,6 +34,9 @@ import type { RequestKind, Understand } from './voice-request.ts'
  * one answered: a turn's last line says a chat is open, and the next turn
  * says so back. It says too when words answer the Familiar it last heard, as
  * after a question, so a name in the answer isn't taken for who it's for.
+ *
+ * Displays where the words were said turn to whoever answers, and words that
+ * name no one are for whoever is on them, rather than the device's own.
  */
 
 /**
@@ -65,6 +69,8 @@ export type VoiceTurnOptions = {
    * Familiar answers, acknowledging as if asked to find something out.
    */
   understand?: Understand
+  /** The home's screens; without it, there are none to turn. */
+  displays?: Pick<Displays, 'at' | 'turn' | 'keep'>
 }
 
 /** What a Familiar says at once, while it thinks, by what's asked of it. */
@@ -97,6 +103,7 @@ const TOOL_ACTIVITIES: Record<string, string> = {
   recall: 'checking my memory',
   read_memory: 'checking my memory',
   forward_message: 'passing that on',
+  show_on_display: 'changing the display',
 }
 
 const words = (name: string) => name.replace(/[_-]+/g, ' ').trim()
@@ -128,7 +135,7 @@ const pick = (phrases: readonly string[]) =>
   phrases[Math.floor(Math.random() * phrases.length)]!
 
 /** The longest `location` a device may name. */
-const LOCATION_LENGTH = 100
+export const LOCATION_LENGTH = 100
 
 /** Where words leave a chat: open for more, or ended by them. */
 type ChatState = 'open' | 'ended'
@@ -146,14 +153,17 @@ const CHAT_NOTES: Record<ChatState, string> = {
 
 /**
  * What a Familiar is told with spoken words: from where they were said, the
- * acknowledgment already said for it, and the chat they're part of, if any.
+ * acknowledgment already said for it, the chat they're part of, if any, and
+ * the names of the displays there, so it knows which one "the TV" is.
  */
 export const spokenNote = (
   acknowledged: string,
   location?: string,
   chat?: ChatState,
+  displays: readonly string[] = [],
 ) =>
   `Spoken aloud to a voice device${location ? ` in ${location}` : ''}. ` +
+  (displays.length ? `Displays there: ${displays.join(', ')}. ` : '') +
   'Your reply will be read aloud, so keep it brief and plain. ' +
   `“${acknowledged}” has been said for you already, so don't acknowledge again.` +
   (chat ? CHAT_NOTES[chat] : '')
@@ -189,7 +199,23 @@ export function voiceTurnRoutes({
   workspace,
   person,
   understand,
+  displays = openDisplays(),
 }: VoiceTurnOptions) {
+  /** The one of `familiars` on the open displays there, if it's only one. */
+  const onScreen = (
+    location: string | undefined,
+    familiars: readonly { id: number }[],
+  ) => {
+    const shown = new Set(
+      displays
+        .at(location)
+        .flatMap(({ online, view }) =>
+          online && view.kind === 'familiar' ? [view.familiar] : [],
+        )
+        .filter((familiar) => familiars.some(({ id }) => id === familiar)),
+    )
+    return shown.size === 1 ? [...shown][0] : undefined
+  }
   return new Hono().post(
     '/',
     validator('json', (body, c) => {
@@ -229,12 +255,16 @@ export function voiceTurnRoutes({
       }
     }),
     async (c) => {
-      const { familiar, text, requestId, location, chatting, answering } =
+      const { text, requestId, location, chatting, answering, ...device } =
         c.req.valid('json')
       const familiars = await workspace.familiars.list()
-      if (!familiars.some(({ id }) => id === familiar)) {
+      if (!familiars.some(({ id }) => id === device.familiar)) {
         return c.json({ error: 'No such Familiar.' }, 404)
       }
+      // An answer is for who it answers, whom the device names.
+      const familiar =
+        (answering ? undefined : onScreen(location, familiars)) ??
+        device.familiar
       const understood = understand
         ? await understand(
             text,
@@ -261,7 +291,12 @@ export function voiceTurnRoutes({
         entry = await room.post({
           author: person,
           text,
-          note: spokenNote(ack, location, state),
+          note: spokenNote(
+            ack,
+            location,
+            state,
+            displays.at(location).map(({ name }) => name),
+          ),
           requestId,
         })
       } catch (error) {
@@ -270,17 +305,20 @@ export function voiceTurnRoutes({
         }
         throw error
       }
+      displays.turn(location, found.id)
       const turns = await room.watchTurns()
       const follow = async (to: ForwardedDetails) => {
         const theirs = await workspace.rooms.get(to.room, person.id)
-        return (
-          theirs && {
-            room: theirs,
-            turns: await theirs.watchTurns(),
-            familiar: { id: to.familiar, name: to.name },
-            entry: to.entry,
-          }
-        )
+        if (!theirs) {
+          return undefined
+        }
+        displays.turn(location, to.familiar)
+        return {
+          room: theirs,
+          turns: await theirs.watchTurns(),
+          familiar: { id: to.familiar, name: to.name },
+          entry: to.entry,
+        }
       }
       const { id, name } = found
       return new Response(
@@ -289,6 +327,7 @@ export function voiceTurnRoutes({
           ack,
           chat,
           follow,
+          (answering) => displays.keep(location, answering),
         ),
         { headers: { 'content-type': 'application/x-ndjson' } },
       )
@@ -333,13 +372,15 @@ const forwardsIn = (ending: Ending): ForwardedDetails[] =>
  * reading early: it's theirs to answer in the app. An answered turn keeps
  * its `chat` open; any other ends it. A room's
  * activity is watched until its reading ends or the caller leaves. `follow`
- * opens the turn a message was passed on to.
+ * opens the turn a message was passed on to. `talking` hears who's answering
+ * with every line, which are never long apart, so it lasts as long as they do.
  */
 function reading(
   first: Turn,
   ack: string,
   chat: boolean,
   follow: (to: ForwardedDetails) => Promise<Turn | undefined>,
+  talking: (familiar: number) => void,
 ) {
   const encoder = new TextEncoder()
   const line = (value: VoiceLine) =>
@@ -350,6 +391,7 @@ function reading(
   const hush = () => clearTimeout(quiet)
   let left = false
   let watching = first.turns
+  let answering = first.familiar.id
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       // What it's doing with the tool it last started, until it next
@@ -368,6 +410,10 @@ function reading(
       // Anything said starts the wait over, `quietFor` long.
       const send = (value: VoiceLine, quietFor = QUIET.first) => {
         controller.enqueue(line(value))
+        if (value.type === 'familiar') {
+          answering = value.id
+        }
+        talking(answering)
         if (value.type === 'tool') {
           using = toolActivity(value.name) ?? using
         } else if (value.type === 'say' || value.type === 'ack') {
@@ -482,6 +528,7 @@ function reading(
         forwards = [...followed.forwards, ...forwards]
       }
       hush()
+      talking(answering)
       controller.enqueue(
         line({
           type: 'done',
