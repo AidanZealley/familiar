@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -295,6 +296,31 @@ test('keeps the last three made before restores, and every manual one', () => {
     expect(listSnapshots(dataDir)[0]?.details?.reason).toBe('before-restore')
   } finally {
     vi.useRealTimers()
+  }
+})
+
+test('a restore onto another disk copies read-only files, and touches nothing else there', () => {
+  const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'familiar-disk-')))
+  try {
+    chmodSync(join(dataDir, 'plugins/tides.ts'), 0o444)
+    const path = createSnapshot(dataDir, 'manual')
+    const wanted = state()
+    rmSync(join(dataDir, 'plugins'), { recursive: true, force: true })
+    symlinkSync(elsewhere, join(dataDir, 'plugins'), 'junction')
+    put('files/mine', 'untouched')
+    if (process.platform !== 'win32') {
+      symlinkSync(
+        join(dataDir, 'files/mine'),
+        join(elsewhere, 'tides.ts.restoring'),
+      )
+    }
+    disk.other = elsewhere
+    prepareRestore(dataDir, path)
+    applyRestore(dataDir)
+    expect(state()).toEqual(wanted)
+    expect(readFileSync(join(dataDir, 'files/mine'), 'utf8')).toBe('untouched')
+  } finally {
+    rmSync(elsewhere, { recursive: true, force: true })
   }
 })
 

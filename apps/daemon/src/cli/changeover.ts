@@ -6,7 +6,8 @@ import type { PlatformService } from './service/index.ts'
  * stop until Familiar is known to run, so nothing in between leaves it
  * stopped without trying to go back:
  *
- * - `change` fails: it left things as they were, so the service starts again.
+ * - Stopping or `change` fails: things are as they were, so the service starts
+ *   again.
  * - Starting fails, or `answers` rejects: `undo` puts back what was there and
  *   the service starts with that. The failure is returned, with whether what
  *   was put back answers. Without `undo`, it's thrown.
@@ -36,11 +37,19 @@ export async function changeover({
     }
   }
 
-  service.stop()
   try {
+    service.stop()
     await change()
   } catch (error) {
-    startAgain()
+    // Stopping too: it can fail having already stopped it from starting.
+    try {
+      startAgain()
+    } catch (second) {
+      throw new Error(
+        `${messageOf(error)} Familiar couldn't be started again either: ${messageOf(second)}`,
+        { cause: second },
+      )
+    }
     throw error
   }
   try {
@@ -70,3 +79,6 @@ export async function changeover({
     }
   }
 }
+
+const messageOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error)

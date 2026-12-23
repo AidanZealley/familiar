@@ -2,6 +2,8 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { lockHeld, takeLock } from '@familiar-ai/core/node'
+import { finishRestore, restorePending } from '../snapshots/index.ts'
+import { withDataDir } from './put-back.ts'
 
 /**
  * Held by whatever is changing the installation: an update, a snapshot or a
@@ -20,12 +22,18 @@ export function takeMaintenanceLock(dataDir: string) {
   }
   // Holding it proves nothing else runs, so whatever these say does was cut
   // off. Left as they are, they'd read as this one's progress.
-  for (const name of ['update.json', 'restore.json']) {
-    const file = resolve(dataDir, name)
-    const record = readJson<{ phase: string }>(file)
-    if (record && !isFinal(record.phase)) {
-      keepRecord(file, { ...record, phase: 'interrupted' })
+  try {
+    for (const name of ['update.json', 'restore.json']) {
+      const file = resolve(dataDir, name)
+      const record = readJson<{ phase: string }>(file)
+      if (record && !isFinal(record.phase)) {
+        keepRecord(file, { ...record, phase: 'interrupted' })
+      }
     }
+  } catch (error) {
+    // The daemon takes it too, and would hold it until it exits.
+    lock.release()
+    throw error
   }
   return lock
 }
@@ -47,6 +55,10 @@ export async function withMaintenanceLock<T>(
   }
   const lock = takeMaintenanceLock(dataDir)
   try {
+    if (restorePending(dataDir)) {
+      // It would replace what `work` writes when it's finished.
+      await withDataDir(dataDir, () => finishRestore(dataDir))
+    }
     return await work()
   } finally {
     lock.release()

@@ -51,6 +51,11 @@ test('starts again however it fails, going back once the change was made', async
     ],
     outcome: { failure: new Error('quiet'), recovered: true },
   })
+  // Stopping can fail having already kept it from starting.
+  expect(await run({}, { stop: fail('denied') })).toEqual({
+    events: ['stop', 'start'],
+    outcome: 'denied',
+  })
   // Going back fails too, but Familiar is still started with what's there.
   const lost = await run({ answers: fail('quiet'), undo: () => fail('lost') })
   expect(lost.outcome).toBe('lost')

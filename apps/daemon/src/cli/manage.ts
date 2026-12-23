@@ -3,7 +3,6 @@ import { ensureDataDir, resolvePaths } from '../paths.ts'
 import { withMaintenanceLock } from './maintenance.ts'
 import { openService } from './service/index.ts'
 import { readSettings, saveSettings } from '../settings.ts'
-import { restorePending } from '../snapshots/index.ts'
 import { publishedUrl, unpublish } from './tailnet.ts'
 import { describeSource, installedPackage } from './update.ts'
 
@@ -27,11 +26,6 @@ export async function signIn() {
   const login = await import('./sign-in.ts')
   // Until it's saved, as a restore would replace it.
   await withMaintenanceLock(paths.dataDir, async () => {
-    if (restorePending(paths.dataDir)) {
-      throw new Error(
-        'A restore was interrupted. Run familiar restart to finish it first.',
-      )
-    }
     if (['linux', 'darwin', 'win32'].includes(process.platform)) {
       await openService(paths).withStopped(() => login.signIn())
     } else {

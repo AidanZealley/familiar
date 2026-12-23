@@ -1,11 +1,17 @@
+import { randomUUID } from 'node:crypto'
 import {
   chmodSync,
+  closeSync,
   copyFileSync,
   existsSync,
+  fchmodSync,
+  fsyncSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -175,9 +181,18 @@ function move(from: string, to: string) {
     if ((error as NodeJS.ErrnoException).code !== 'EXDEV') {
       throw error
     }
-    const temporary = `${to}.restoring`
-    copyFileSync(from, temporary)
-    flush(temporary)
+    // A new file under a name nothing else has: that folder is the owner's. One
+    // left by a cut-off isn't in the snapshot, so the next try removes it.
+    const temporary = join(dirname(to), `.${randomUUID()}.restoring`)
+    const file = openSync(temporary, 'wx', 0o600)
+    try {
+      writeFileSync(file, readFileSync(from))
+      // Last, as it may make it read-only.
+      fchmodSync(file, statSync(from).mode & 0o777)
+      fsyncSync(file)
+    } finally {
+      closeSync(file)
+    }
     renameSync(temporary, to)
     flushFolder(dirname(to))
     rmSync(from)

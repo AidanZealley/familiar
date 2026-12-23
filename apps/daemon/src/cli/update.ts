@@ -171,11 +171,11 @@ export async function update(source?: UpdateSource) {
   const clear = () => {
     rmSync(files.package, { force: true })
     rmSync(folders.staging, { recursive: true, force: true })
-    rmSync(folders.previous, { recursive: true, force: true })
   }
   const write = keepRecord(files.record, record)
   // An update that died part way may have left them.
   clear()
+  rmSync(folders.previous, { recursive: true, force: true })
   const log = openSync(files.log, 'w', 0o600)
   console.log(
     `Updating Familiar ${installed.version} from ${describeSource(from)}.`,
@@ -214,6 +214,10 @@ export async function update(source?: UpdateSource) {
   } finally {
     closeSync(log)
     clear()
+    // Unless it's still needed: this version isn't back, nor the new one good.
+    if (record.phase === 'done' || isLive(folders.live, installed.version)) {
+      rmSync(folders.previous, { recursive: true, force: true })
+    }
     // Last, after the record's final phase.
     lock.release()
   }
@@ -262,7 +266,14 @@ async function activate(
         data = before
           ? await returnData(paths.dataDir, before, to)
           : 'There was no data to put back.'
-        swap(folders.live, folders.previous, folders.staged)
+        try {
+          swap(folders.live, folders.previous, folders.staged)
+        } catch (error) {
+          throw new Error(
+            `${to.version} didn't start, and ${from.version} couldn't be put back: ${reasonOf(error)} It's kept in ${folders.previous}. ${data}`,
+            { cause: error },
+          )
+        }
       },
       answersAfterUndo: () => answers(port, from.version),
     })
@@ -328,6 +339,15 @@ async function returnData(dataDir: string, before: string, to: SnapshotCode) {
     return `Your data is as it was before the update. ${kept}`
   } catch (error) {
     return `Your data couldn't be put back: ${reasonOf(error)} To try again, run familiar restore ${basename(before, '.snapshot')}.`
+  }
+}
+
+/** Whether the package at `live` is there, and is `version`. */
+function isLive(live: string, version: string) {
+  try {
+    return packageManifest(live).version === version
+  } catch {
+    return false
   }
 }
 
