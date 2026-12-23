@@ -6,6 +6,7 @@ import { HomeKey } from '../home-key'
 import { MediaView } from '../media-view'
 import { NameLine } from '../name-line'
 import { useStage } from '../stage/size'
+import { TalkFailure } from '../talk-failure'
 import { TalkKey } from '../talk-key'
 import type { MediaPageProps } from './types'
 
@@ -28,14 +29,7 @@ export const MediaPage = ({
   const column = (
     <>
       <div className="w-full px-4 pt-5">
-        {talk?.failure ? (
-          // There's no room for both.
-          <p role="alert" className="text-[20px] leading-tight font-medium">
-            {talk.failure}
-          </p>
-        ) : (
-          <NameLine name={familiar.name} mood={mood} className="text-[20px]" />
-        )}
+        <NameLine name={familiar.name} mood={mood} className="text-[20px]" />
         <p
           className={cn(
             'mt-3 text-[20px] leading-[1.25] wrap-break-word',
@@ -57,7 +51,7 @@ export const MediaPage = ({
   return (
     <div className="flex h-full">
       <aside
-        className="flex w-[192px] shrink-0 flex-col overflow-hidden"
+        className="relative flex w-[192px] shrink-0 flex-col overflow-hidden"
         style={pageStyle(colours)}
       >
         {touch ? (
@@ -76,6 +70,7 @@ export const MediaPage = ({
             >
               {column}
             </button>
+            <TalkFailure talk={talk} className="px-4 py-3 text-[20px]" />
           </>
         ) : (
           <div className={layout}>{column}</div>

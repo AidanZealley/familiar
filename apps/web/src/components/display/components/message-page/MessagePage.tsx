@@ -6,6 +6,7 @@ import { MessageText } from '../message-text'
 import { NameLine } from '../name-line'
 import { PageKey } from '../page-key'
 import { useStage } from '../stage/size'
+import { TalkFailure } from '../talk-failure'
 import { TalkKey } from '../talk-key'
 import type { MessagePageProps } from './types'
 
@@ -40,20 +41,23 @@ export const MessagePage = ({
           <NameLine
             name={familiar.name}
             mood={mood}
-            note={talk?.failure}
             className="h-full min-w-0 flex-1 pr-6 pl-8"
           />
           <TalkKey talk={talk} />
         </div>
-        {message ? (
-          <MessageText
-            key={message.after}
-            text={message.text}
-            live={message.live}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {message && (
+            <MessageText
+              key={message.after}
+              text={message.text}
+              live={message.live}
+            />
+          )}
+          <TalkFailure
+            talk={talk}
+            className="min-h-[72px] px-8 py-3 text-[24px]"
           />
-        ) : (
-          <div className="flex-1" />
-        )}
+        </div>
         {touch && waiting && (
           <PageKey
             label={`Back to the ${waiting.toLowerCase()}`}

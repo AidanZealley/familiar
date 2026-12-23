@@ -1,12 +1,15 @@
-import { cn } from 'cn'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { Clock } from '../clock'
 import { HomeColumn } from '../home-column'
 import { STAGE_WIDTH, useStage } from '../stage/size'
 import type { DisplayHomeProps } from './types'
 
 const HEADER = 88
+/** How many fit side by side with a whole face each. */
+const FIT = 4
 const COLUMN = 224
+/** With more than fit, wide enough that the screen's edge cuts through a face. */
+const WIDE = 288
 
 /** Where Home was left, for coming back to it. */
 let scrolled = 0
@@ -21,13 +24,12 @@ const gridFor = (count: number, height: number) => {
 }
 
 /**
- * The time, and everyone, to choose who's on this display. By touch, four and a
- * bit fit, so the fifth says there are more to swipe to. A TV has no one to
+ * The time, and everyone, to choose who's on this display. By touch, the
+ * edge cuts through a face when there are more to swipe to. A TV has no one to
  * swipe it, so it shows them all.
  */
 export const DisplayHome = ({ characters, onPick }: DisplayHomeProps) => {
   const { height, touch } = useStage()
-  const [from, setFrom] = useState(scrolled)
   const list = useRef<HTMLDivElement>(null)
   const grid = gridFor(characters.length, height - HEADER)
 
@@ -38,28 +40,10 @@ export const DisplayHome = ({ characters, onPick }: DisplayHomeProps) => {
   return (
     <div className="flex h-full flex-col">
       <header
-        className="flex shrink-0 items-center justify-between gap-6 px-5"
+        className="flex shrink-0 items-center justify-between px-5"
         style={{ height: HEADER }}
       >
         <Clock />
-        {touch && characters.length * COLUMN > STAGE_WIDTH && (
-          <div aria-hidden className="flex gap-1.5">
-            {characters.map(({ familiar, colours }, index) => {
-              const middle = (index + 0.5) * COLUMN
-              const seen = middle >= from && middle <= from + STAGE_WIDTH
-              return (
-                <span
-                  key={familiar.id}
-                  className={cn(
-                    'size-3.5 transition-opacity',
-                    !seen && 'opacity-30',
-                  )}
-                  style={{ background: colours.paper }}
-                />
-              )
-            })}
-          </div>
-        )}
       </header>
       {touch ? (
         <div
@@ -67,7 +51,6 @@ export const DisplayHome = ({ characters, onPick }: DisplayHomeProps) => {
           className="flex min-h-0 flex-1 snap-x snap-proximity [scrollbar-width:none] gap-0.5 overflow-x-auto overscroll-x-contain"
           onScroll={({ currentTarget }) => {
             scrolled = currentTarget.scrollLeft
-            setFrom(scrolled)
           }}
           onWheel={({ currentTarget, deltaX, deltaY }) => {
             // A mouse's wheel only goes up and down.
@@ -80,7 +63,7 @@ export const DisplayHome = ({ characters, onPick }: DisplayHomeProps) => {
             <HomeColumn
               key={character.familiar.id}
               character={character}
-              size={COLUMN}
+              size={characters.length > FIT ? WIDE : COLUMN}
               onPick={() => onPick(character.familiar.id)}
             />
           ))}

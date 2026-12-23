@@ -2,10 +2,11 @@ import { openVoiceRooms } from '../voice-rooms.ts'
 
 const STARTS_IN_MS = 800
 
+const BUSY = 'Busy room'
+
 /**
- * Pretend voice devices, so a display's Talk can be tried without any: one in
- * the Kitchen that listens, though it hears nothing, and one in the Office
- * that's always busy.
+ * Pretend voice devices, so a display's Talk can be tried without any. They
+ * listen, though they hear nothing, except the one that's always busy.
  */
 export const demoVoiceRooms = () => {
   const rooms = openVoiceRooms()
@@ -14,7 +15,7 @@ export const demoVoiceRooms = () => {
       void setTimeout(
         () =>
           devices.hear(
-            room === 'Office'
+            room === BUSY
               ? { type: 'failed', id, reason: 'busy' }
               : { type: 'listening', id },
           ),
@@ -22,6 +23,6 @@ export const demoVoiceRooms = () => {
       ),
     close: () => {},
   })
-  devices.hear({ type: 'rooms', rooms: ['Kitchen', 'Office'] })
+  devices.hear({ type: 'rooms', rooms: ['Kitchen', 'Office', BUSY] })
   return rooms
 }
