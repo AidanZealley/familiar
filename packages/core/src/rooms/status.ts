@@ -1,6 +1,7 @@
 import type { EntryId, SubmissionId, Tx } from '@earendil-works/pi-durable'
 import { LiveDoc } from '@earendil-works/pi-durable'
 import type { InRoom } from '../conversation/message.ts'
+import { placedInput } from '../pi/entries.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import type { RoomId } from './rooms.ts'
 
@@ -25,12 +26,7 @@ export const originOf = (data: unknown): Origin | null => {
 
 /** Where the placed input `id` came from, read in `tx`. */
 export async function inputOrigin(tx: Tx, id: SubmissionId) {
-  const submission = await tx.submission(id)
-  const entry =
-    submission?.type === 'input' && submission.entry !== undefined
-      ? await tx.entry(submission.entry)
-      : undefined
-  return originOf(entry?.data)
+  return originOf((await placedInput(tx, id))?.data)
 }
 
 /**
