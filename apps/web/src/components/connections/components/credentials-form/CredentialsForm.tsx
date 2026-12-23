@@ -10,21 +10,18 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldSeparator,
 } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { workspace, queryClient } from '@/lib/familiar'
 import { connectionsQuery } from '../../query'
-import { TransportDetails } from '../transport-details'
 import type { CredentialsFormProps } from './types'
 
 /**
  * Write-only: fields start empty, because the server only says whether a
- * value is set. Saving or removing an MCP token reconnects the server.
+ * value is set.
  */
 export const CredentialsForm = ({
   connection,
-  error: initialError,
   onDone,
 }: CredentialsFormProps) => {
   const id = useId()
@@ -46,7 +43,7 @@ export const CredentialsForm = ({
     onError: () =>
       queryClient.invalidateQueries({ queryKey: connectionsQuery.queryKey }),
   })
-  const error = change.isIdle ? initialError : change.error?.message
+  const error = change.error?.message
 
   return (
     <form
@@ -101,12 +98,6 @@ export const CredentialsForm = ({
           </Field>
         ))}
         <FieldError>{error}</FieldError>
-        {connection.kind === 'mcp' && (
-          <>
-            <FieldSeparator />
-            <TransportDetails transport={connection.transport} />
-          </>
-        )}
       </FieldGroup>
       <DrawerFooter>
         <LoadingButton

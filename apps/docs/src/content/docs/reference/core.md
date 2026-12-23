@@ -150,23 +150,23 @@ Each `RoomApi` has:
 
 **Shared**
 
-| Member                                                                                  | Meaning                                                                 |
-| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `people.get(author)`, `people.watch(author)`                                            | An `Author` with the name they chose, if any                            |
-| `people.rename(id, name)`                                                               | What Familiars call a person, from their next message                   |
-| `connections.list()`                                                                    | Plugin and MCP connections, their tools, and whether each secret is set |
-| `connections.setSecret(connection, name, value)`                                        | Store a secret. `connection` is `{ kind, name }`                        |
-| `connections.deleteSecret(connection, name)`                                            | Remove a secret                                                         |
-| `connections.updateToolSettings(connection, tool, change)`                              | `{ enabled?, askBeforeRunning? }`                                       |
-| `mcp.add(server)`, `mcp.remove(name)`, `mcp.reconnect(name)`, `mcp.setMode(name, mode)` | Owner-configured MCP servers. `add` throws `McpConfigError`             |
-| `images.upload(bytes)`, `images.get(id)`                                                | See [Images](#images)                                                   |
-| `files.upload(name, bytes)`, `files.open(id)`                                           | See [Files](#files)                                                     |
-| `questions.answer(familiar, id, answer)`                                                | Answer a tool approval, an MCP server's question or a private form      |
-| `monitors.webhooks.list()`, `add({ name })`, `remove(id)`, `values(id)`                 | Webhooks, and the latest value about each subject. Throw `WebhookError` |
-| `monitors.webhooks.use(id, familiar, on)`                                               | Switch one on or off for a Familiar; new ones are off for all           |
-| `monitors.receive(token, { kind, subject?, value })`                                    | A message to a webhook: `'stored'`, `'unknown'` or `'full'`             |
-| `live.watch({ room, familiar, source }, listener)`                                      | A value that stays current. See [Live values](#live-values)             |
-| `account`                                                                               | The account's API, if `account` was passed                              |
+| Member                                                                                                                       | Meaning                                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `people.get(author)`, `people.watch(author)`                                                                                 | An `Author` with the name they chose, if any                                  |
+| `people.rename(id, name)`                                                                                                    | What Familiars call a person, from their next message                         |
+| `connections.list()`                                                                                                         | Plugin and MCP connections, their tools, and whether each secret is set       |
+| `connections.setSecret(connection, name, value)`                                                                             | Store a secret. `connection` is `{ kind, name }`                              |
+| `connections.deleteSecret(connection, name)`                                                                                 | Remove a secret                                                               |
+| `connections.updateToolSettings(connection, tool, change)`                                                                   | `{ enabled?, askBeforeRunning? }`                                             |
+| `mcp.add(server)`, `mcp.remove(name)`, `mcp.reconnect(name)`, `mcp.setMode(name, mode)`, `mcp.setTransport(name, transport)` | Owner-configured MCP servers. `add` and `setTransport` throw `McpConfigError` |
+| `images.upload(bytes)`, `images.get(id)`                                                                                     | See [Images](#images)                                                         |
+| `files.upload(name, bytes)`, `files.open(id)`                                                                                | See [Files](#files)                                                           |
+| `questions.answer(familiar, id, answer)`                                                                                     | Answer a tool approval, an MCP server's question or a private form            |
+| `monitors.webhooks.list()`, `add({ name })`, `remove(id)`, `values(id)`                                                      | Webhooks, and the latest value about each subject. Throw `WebhookError`       |
+| `monitors.webhooks.use(id, familiar, on)`                                                                                    | Switch one on or off for a Familiar; new ones are off for all                 |
+| `monitors.receive(token, { kind, subject?, value })`                                                                         | A message to a webhook: `'stored'`, `'unknown'` or `'full'`                   |
+| `live.watch({ room, familiar, source }, listener)`                                                                           | A value that stays current. See [Live values](#live-values)                   |
+| `account`                                                                                                                    | The account's API, if `account` was passed                                    |
 
 **Lifecycle**
 
@@ -238,6 +238,6 @@ A message outside these throws `MessageError`, posting nothing.
 
 A repeat is a five-field cron expression in the workspace's time zone, read by [Croner](https://croner.56k.guru/), such as `0 7 * * 1-5` for 07:00 on weekdays. It runs at most hourly: closer occurrences are skipped.
 
-**MCP.** One connection is one session under one account, shared by every Familiar that uses it. For separate accounts, add separate named connections. `mcp.add` saves any well-shaped server and connects through `mcpFetch` or `mcpStdio`, which decide what's allowed. One that fails shows `{ type: 'failed', error }` in `connections.list()`; an HTTP server missing its bearer token shows `needs-auth`. A server's tools are offered on every request, or, in code mode, called from scripts; `mcp.setMode` chooses, and unset picks code mode for servers heavier than `AUTO_CODE_TOKENS`.
+**MCP.** One connection is one session under one account, shared by every Familiar that uses it. For separate accounts, add separate named connections. `mcp.add` saves any well-shaped server and connects through `mcpFetch` or `mcpStdio`, which decide what's allowed. One that fails shows `{ type: 'failed', error }` in `connections.list()`; an HTTP server missing its bearer token shows `needs-auth`. A server's tools are offered on every request, or, in code mode, called from scripts; `mcp.setMode` chooses, and unset picks code mode for servers heavier than `AUTO_CODE_TOKENS`. `mcp.setTransport` changes how a server is reached and keeps everything else, except that its token is deleted unless the server still takes one at the same origin.
 
 Every type and error named on this page is exported from `@familiar-ai/core`. The `schema` namespace re-exports the pinned `@earendil-works/pi-schema`, including `schema.obj`, `schema.str`, `schema.opt` and `schema.oneOf`.

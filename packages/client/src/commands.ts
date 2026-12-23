@@ -180,6 +180,11 @@ export const workspaceCommands = (api: Api) => ({
       }
       return 0
     },
+    /** Drops its token unless it still takes one at the same origin. */
+    setTransport: (name: string, transport: McpServer['transport']) =>
+      succeed(
+        api.mcp[':name'].transport.$put({ param: { name }, json: transport }),
+      ),
     /** Null lets the server's weight decide. */
     setMode: (name: string, mode: McpMode | null) =>
       succeed(api.mcp[':name'].$patch({ param: { name }, json: { mode } })),

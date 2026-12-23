@@ -13,9 +13,10 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { useDialogs } from '@/lib/dialogs'
 import { workspace } from '@/lib/familiar'
+import type { NewFamiliarDialogProps } from './types'
 
 /** Makes a Familiar with the default tools, then opens its DM. */
-export const NewFamiliarDialog = () => {
+export const NewFamiliarDialog = ({ open }: NewFamiliarDialogProps) => {
   const id = useId()
   const navigate = useNavigate()
   const { close: closeDialog } = useDialogs()
@@ -39,11 +40,17 @@ export const NewFamiliarDialog = () => {
 
   return (
     <FormDialog
+      open={open}
       title="New Familiar"
       description="It starts with the default tools and an empty memory. You can change both in its settings."
       canSubmit={!!name.trim() && !create.isPending}
       onSubmit={() => create.mutate()}
       onClose={() => void closeDialog()}
+      onClosed={() => {
+        setName('')
+        setPersona('')
+        create.reset()
+      }}
     >
       <FieldGroup>
         <Field>
