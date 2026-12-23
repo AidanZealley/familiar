@@ -15,10 +15,19 @@ import { DATABASE } from '../data-files.ts'
 import { flush, flushFolder, restorePending, savedFiles } from './files.ts'
 
 /** Why a snapshot was made. */
-export type SnapshotReason = 'manual' | 'before-restore'
+export type SnapshotReason =
+  | 'manual'
+  | 'before-restore'
+  | 'before-update'
+  /** What a new version that didn't start left behind. */
+  | 'failed-update'
 
 /** How many of the automatic ones to keep. The owner's stay until deleted. */
-const KEPT: Partial<Record<SnapshotReason, number>> = { 'before-restore': 3 }
+const KEPT: Partial<Record<SnapshotReason, number>> = {
+  'before-restore': 3,
+  'before-update': 3,
+  'failed-update': 1,
+}
 
 const FORMAT = 1
 const EXTENSION = '.snapshot'

@@ -9,9 +9,11 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { takeLock } from '@familiar-ai/core/node'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { resolvePaths } from '../paths.ts'
+import { listSnapshots } from '../snapshots/index.ts'
 import { runNpm } from './npm.ts'
 import { openService } from './service/index.ts'
 import { lastUpdate, update } from './update.ts'
@@ -170,6 +172,98 @@ test("a version that doesn't answer after starting is rolled back", async () => 
   expect(live()).toBe('0.4.3')
   expect(readdirSync(resolve(root, modules))).toEqual(['familiar'])
   expect(record()).toMatchObject({ phase: 'failed', to: '0.5.0' })
+})
+
+/** Gives Familiar data, with `note` in its database. */
+const database = () => new DatabaseSync(resolve(dataDir(), 'familiar.sqlite'))
+const write = (note: string) => {
+  const db = database()
+  db.exec('CREATE TABLE IF NOT EXISTS notes (note TEXT)')
+  db.prepare('INSERT INTO notes VALUES (?)').run(note)
+  db.close()
+}
+const notes = (db = database()) => {
+  try {
+    return db
+      .prepare('SELECT note FROM notes')
+      .all()
+      .map(({ note }) => note)
+  } finally {
+    db.close()
+  }
+}
+/** Each snapshot's reason and notes. */
+const saved = () =>
+  Object.fromEntries(
+    listSnapshots(dataDir()).map(({ name, details }) => [
+      details!.reason,
+      notes(
+        new DatabaseSync(resolve(dataDir(), 'snapshots', `${name}.snapshot`), {
+          readOnly: true,
+        }),
+      ),
+    ]),
+  )
+/** The service, whose new version changes the data as it starts. */
+const upgrading = () =>
+  vi.mocked(openService).mockReturnValue({
+    isRegistered: () => true,
+    stop: () => events.push('stop'),
+    start: () => events.push(`start ${live()} on ${notes().join()}`),
+    install: () => {
+      write('upgraded')
+      events.push('register')
+    },
+  } as never)
+
+test('saves the data before the new version can change it', async () => {
+  write('mine')
+  upgrading()
+  await update()
+  expect(notes()).toEqual(['mine', 'upgraded'])
+  expect(saved()).toEqual({ 'before-update': ['mine'] })
+})
+
+test("a new version that changed the data and then doesn't answer is rolled back with it", async () => {
+  write('mine')
+  upgrading()
+  starts = (version) => version !== '0.5.0'
+  await expect(update()).rejects.toThrow(
+    'went back to 0.4.3. Your data is as it was before the update.',
+  )
+  // The old version never starts on data it may not be able to read.
+  expect(events.slice(-2)).toEqual(['start 0.4.3 on mine', 'answered 0.4.3'])
+  expect(saved()).toEqual({
+    'before-update': ['mine'],
+    'failed-update': ['mine', 'upgraded'],
+  })
+  expect(record().error).toContain('Your data is as it was')
+})
+
+test("the old version is put back even if the data can't be", async () => {
+  write('mine')
+  upgrading()
+  starts = (version) => {
+    if (version === '0.5.0') {
+      // Nothing can be unpacked where a restore prepares.
+      for (const name of readdirSync(resolve(dataDir(), 'snapshots'))) {
+        writeFileSync(resolve(dataDir(), 'snapshots', name), 'damaged')
+      }
+      return false
+    }
+    return true
+  }
+  await expect(update()).rejects.toThrow(
+    /went back to 0\.4\.3\. Your data couldn't be put back.*familiar restore .*-before-update/,
+  )
+  expect(live()).toBe('0.4.3')
+})
+
+test("data that can't be saved cancels the update, and the old version starts again", async () => {
+  writeFileSync(resolve(dataDir(), 'familiar.sqlite'), 'not a database')
+  await expect(update()).rejects.toThrow('nothing was updated')
+  expect(events).toEqual(['download', 'install', 'stop', 'start'])
+  expect(live()).toBe('0.4.3')
 })
 
 test('a failed download never stops the service', async () => {

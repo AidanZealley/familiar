@@ -1,6 +1,7 @@
 import {
   closeSync,
   createWriteStream,
+  existsSync,
   openSync,
   readFileSync,
   renameSync,
@@ -12,13 +13,16 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout } from 'node:timers/promises'
 import { lockHeld } from '@familiar-ai/core/node'
+import { DATABASE } from '../data-files.ts'
 import { resolvePaths } from '../paths.ts'
+import { createSnapshot, type SnapshotCode } from '../snapshots/index.ts'
 import {
   maintenanceLock,
   takeMaintenanceLock,
   uninterrupted,
 } from './maintenance.ts'
 import { runNpm } from './npm.ts'
+import { putBack } from './put-back.ts'
 import { readSettings } from '../settings.ts'
 import type { UpdateInfo } from '../updates.ts'
 import { openService } from './service/index.ts'
@@ -87,8 +91,9 @@ export type UpdateRecord = {
   to?: string
   /**
    * `installing` happens beside the running version; only `restarting`
-   * stops the service. A new version that doesn't answer is rolled back
-   * within `restarting`, and the update ends `failed`, saying so.
+   * stops the service, and takes a snapshot first. A new version that
+   * doesn't answer is rolled back within `restarting`, with the data, and
+   * the update ends `failed`, saying so.
    */
   phase: 'downloading' | 'installing' | 'restarting' | 'done' | 'failed'
   error?: string
@@ -139,9 +144,11 @@ const packageFolders = (live: string) => {
  *
  * The new version is downloaded and installed beside the live one while
  * Familiar keeps running, so a network or npm failure never stops it. Only
- * then is the service stopped, the new version swapped in by renaming
- * folders, and the service started. If the new version doesn't answer, the
- * same swap puts the old one back. Both folders are removed at the end.
+ * then is the service stopped, a snapshot taken, the new version swapped in
+ * by renaming folders, and the service started. If the new version doesn't
+ * answer, the snapshot and the same swap put the old data and version back,
+ * as the old one may not read what the new one changed. Both folders are
+ * removed at the end.
  */
 export async function update(source?: UpdateSource) {
   const paths = resolvePaths()
@@ -192,8 +199,14 @@ export async function update(source?: UpdateSource) {
       ['install', '--global', '--prefix', folders.staging, files.package],
       { stdio: ['ignore', log, log] },
     )
-    write({ phase: 'restarting', to: packageManifest(folders.staged).version })
-    await activate(paths, folders, installed.version, record.to!)
+    const next = packageManifest(folders.staged)
+    write({ phase: 'restarting', to: next.version })
+    await activate(
+      paths,
+      folders,
+      { version: installed.version, date: installed.codeDate },
+      { version: next.version, date: next.codeDate },
+    )
     write({ phase: 'done', endedAt: new Date().toISOString() })
     console.log(`Updated Familiar to ${record.to}.`)
   } catch (error) {
@@ -217,7 +230,7 @@ export async function update(source?: UpdateSource) {
 /**
  * Puts the staged version live and leaves a registered service running
  * it, or, if it doesn't answer with its version, running the previous one
- * again. Throws unless the new version answered. Ctrl-C or a closed
+ * again on the data it had. Throws unless the new version answered. Ctrl-C or a closed
  * terminal waits for this to finish, so it never leaves Familiar stopped.
  *
  * From the first swap, this process's own package is at `previous`, so
@@ -226,19 +239,22 @@ export async function update(source?: UpdateSource) {
 async function activate(
   paths: ReturnType<typeof resolvePaths>,
   folders: ReturnType<typeof packageFolders>,
-  from: string,
-  to: string,
+  from: SnapshotCode,
+  to: SnapshotCode,
 ) {
   const service = openService(paths)
   const registered = service.isRegistered()
   const port = readSettings(paths.dataDir).port
   await uninterrupted('update', async () => {
     if (!registered) {
+      saveData(paths.dataDir, from)
       swap(folders.live, folders.staged, folders.previous)
       return
     }
     service.stop()
+    let before: string | undefined
     try {
+      before = saveData(paths.dataDir, from)
       swap(folders.live, folders.staged, folders.previous)
     } catch (error) {
       service.start()
@@ -248,18 +264,69 @@ async function activate(
     // version, such as one without the data folder as its working
     // directory, doesn't outlive the update.
     service.install()
-    if (await answers(port, to)) {
+    if (await answers(port, to.version)) {
       return
     }
     service.stop()
+    // The data first: cut off between the two, the new version can start on
+    // the old data, but the old one may not start on the new.
+    const data = before
+      ? await returnData(paths.dataDir, before, to)
+      : 'There was no data to put back.'
     swap(folders.live, folders.previous, folders.staged)
     service.start()
     throw new Error(
-      (await answers(port, from))
-        ? `${to} didn't answer after starting, so Familiar went back to ${from}.`
-        : `${to} didn't answer after starting, and ${from} didn't either once it was put back. Run familiar logs to see why.`,
+      (await answers(port, from.version))
+        ? `${to.version} didn't answer after starting, so Familiar went back to ${from.version}. ${data}`
+        : `${to.version} didn't answer after starting, and ${from.version} didn't either once it was put back. ${data} Run familiar logs to see why.`,
     )
   })
+}
+
+/**
+ * Saves the data as a snapshot before an update changes it, returning its
+ * path, or undefined with no data yet. Throwing cancels the update.
+ */
+function saveData(dataDir: string, code: SnapshotCode) {
+  if (!existsSync(resolve(dataDir, DATABASE))) {
+    return undefined
+  }
+  try {
+    const path = createSnapshot(dataDir, 'before-update', code)
+    console.log(`Saved your data first, as ${basename(path, '.snapshot')}.`)
+    return path
+  } catch (error) {
+    throw new Error(
+      `Couldn't save your data first, so nothing was updated: ${reasonOf(error)}`,
+      { cause: error },
+    )
+  }
+}
+
+/**
+ * Puts the data back as `before` has it, keeping what the new version left
+ * as a snapshot too, and says how that went. It never throws, so the old
+ * version is put back whatever happens here.
+ */
+async function returnData(dataDir: string, before: string, to: SnapshotCode) {
+  let kept: string
+  try {
+    kept = `What ${to.version} left is kept as ${basename(createSnapshot(dataDir, 'failed-update', to), '.snapshot')}.`
+  } catch (error) {
+    kept = `What ${to.version} left couldn't be kept: ${reasonOf(error)}`
+  }
+  try {
+    await putBack(dataDir, before)
+    return `Your data is as it was before the update. ${kept}`
+  } catch (error) {
+    return `Your data couldn't be put back: ${reasonOf(error)} To try again, run familiar restore ${basename(before, '.snapshot')}.`
+  }
+}
+
+/** Why something failed, as a sentence. */
+const reasonOf = (error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error)
+  return /[.!?]$/.test(message) ? message : `${message}.`
 }
 
 /**

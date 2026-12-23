@@ -133,6 +133,17 @@ Familiars' computers start empty. Schedules follow the new machine's time zone, 
 
 **Settings › Updates** in the web app does the same and follows Familiar through the restart. It works only for an installed Familiar running as its service.
 
-A failed download leaves Familiar running, and a failed install starts it again on the old version. If an interrupted update leaves it unable to start, run the install script again. Updates don't back up your data, so [take a snapshot](#snapshots) first.
+A failed download leaves Familiar running, and a failed install starts it again on the old version. If an interrupted update leaves it unable to start, run the install script again.
+
+Once Familiar has stopped, an update saves your data as a [snapshot](#snapshots), or is cancelled if it can't. If the new version doesn't answer within about 30 seconds, the old version and your data from before both go back. What the new version left is kept as a snapshot too, ending in `failed-update`. The last three from before updates are kept.
+
+If a new version starts but turns out to be bad, install the one you had, then restore the snapshot from before the update. Its version is in `familiar snapshots`:
+
+```sh
+curl -fsSL https://github.com/AidanZealley/familiar/releases/latest/download/install.sh | FAMILIAR_VERSION=v0.6.0 sh
+familiar restore 2026-12-23-150405123-before-update
+```
+
+The old version may not start until you restore, as it can't always read what the new one changed. You lose what was said since the update. Builds of `main` install the same way, but only the newest 10 stay available.
 
 `familiar uninstall` removes the background service and the Tailscale address. Your data directory stays where it is.

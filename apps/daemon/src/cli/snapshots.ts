@@ -5,10 +5,8 @@ import {
   readFileSync,
   statSync,
 } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
-import { setTimeout } from 'node:timers/promises'
-import { takeLock } from '@familiar-ai/core/node'
 import { DATABASE } from '../data-files.ts'
 import { ensureDataDir, resolvePaths } from '../paths.ts'
 import { readSettings } from '../settings.ts'
@@ -29,6 +27,7 @@ import {
   type SnapshotDetails,
 } from '../snapshots/index.ts'
 import { takeMaintenanceLock, uninterrupted } from './maintenance.ts'
+import { putBack, withDataDir } from './put-back.ts'
 import { openService, waitForService } from './service/index.ts'
 import { installedPackage } from './update.ts'
 
@@ -240,8 +239,7 @@ async function replaceData(
       throw error
     }
     service.stop()
-    prepareRestore(dataDir, before)
-    await withDataDir(dataDir, () => applyRestore(dataDir))
+    await putBack(dataDir, before)
     service.start()
     await waitForService(port, 30)
     throw new Error(
@@ -295,25 +293,5 @@ function saveCurrent(
     }
     console.log(`Copied the damaged data to ${aside}.`)
     return undefined
-  }
-}
-
-/** Runs `work` holding the daemon's lock, once a stopped daemon lets it go. */
-async function withDataDir<T>(dataDir: string, work: () => T) {
-  for (let attempt = 0; ; attempt++) {
-    const lock = takeLock(resolve(dataDir, 'daemon.lock'))
-    if (lock.taken) {
-      try {
-        return work()
-      } finally {
-        lock.release()
-      }
-    }
-    if (attempt === 5) {
-      throw new Error(
-        `Familiar is still running${lock.holder ? ` (process ${lock.holder})` : ''}. Stop it first.`,
-      )
-    }
-    await setTimeout(500)
   }
 }
