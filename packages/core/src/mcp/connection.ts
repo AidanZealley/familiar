@@ -4,6 +4,7 @@ import {
   withAbortSignal,
 } from '@earendil-works/chord/context'
 import type {
+  ConversationId,
   Extension,
   JsonObject,
   Registry,
@@ -24,14 +25,15 @@ import type {
 } from '../connections/index.ts'
 import { settingsOf, type ToolOverrides } from '../connections/tool-settings.ts'
 import { parseForm, type QuestionsApi } from '../questions/index.ts'
-import type { FamiliarId } from '../workspace/familiars.ts'
 import { idleDeadline, type IdleDeadline } from './deadline.ts'
 import { httpTransport } from './http-transport.ts'
 import {
   allowsUpdates,
   AUTO_CODE_TOKENS,
+  type McpListing,
   type McpMode,
   type McpServer,
+  type McpTool,
   type McpStdioFactory,
   type McpStatus,
 } from './servers.ts'
@@ -48,7 +50,8 @@ export type McpInvocation = {
   /** The server's own name for the tool. */
   name: string
   args: JsonObject
-  familiar: FamiliarId
+  /** Where it was made: a Familiar's chat for a person's run. */
+  conversation: ConversationId
   callId: string
   /** The tool's name as the model sees it. */
   tool: string
@@ -104,7 +107,7 @@ export const effectiveModeOf = (
  */
 export function mcpExtension(
   server: string,
-  tools: readonly Tool[],
+  tools: readonly McpTool[],
   choices: McpChoices,
   call: (
     invocation: McpInvocation,
@@ -153,7 +156,7 @@ export function mcpExtension(
             {
               name: own,
               args: args as JsonObject,
-              familiar: api.conversationId,
+              conversation: api.conversationId,
               callId: api.callId,
               tool: tool.name,
             },
@@ -179,14 +182,34 @@ function namespaceLine(
   return purpose ? `${purpose} ${names}` : names
 }
 
+/** What Familiar uses of a server's tools and instructions. */
+const listingOf = (
+  tools: readonly Tool[],
+  instructions: string | undefined,
+): McpListing => ({
+  tools: tools.map(({ name, description, inputSchema, annotations }) => ({
+    name,
+    ...(description !== undefined && { description }),
+    inputSchema: inputSchema as JsonObject,
+    ...(annotations && { annotations }),
+  })),
+  instructions: instructions ?? null,
+})
+
 /**
  * One server's connection: its client, its status and its tools in the
  * registry, until closed. A closed connection changes nothing, whatever is
  * still finishing.
+ *
+ * The tools are in the registry from the start, as `known` last listed them,
+ * and stay as the connection comes and goes: a call waits for it, or fails
+ * with why there's none. Only removing the server takes them out.
  */
 export function openConnection(
   server: McpServer,
   initial: McpChoices,
+  /** What an earlier connection listed, if any did. */
+  known: McpListing | undefined,
   registry: Registry,
   options: {
     fetch?: PluginFetch
@@ -196,22 +219,22 @@ export function openConnection(
     questions?: Pick<QuestionsApi, 'ask'>
     /** What's wanted of this server's resources: the connection subscribes to it. */
     resources: ServerResources
+    /** The server listed something other than what was known. */
+    listed(listing: McpListing): void
     /** A tool not declared read-only was called, whatever came of it. */
     changing?(): void
     /** The server forgot its session; the owner of connections replaces this one. */
     expired(): void
   },
 ) {
-  const extensionName = mcpExtensionName(server.name)
   const closing = new AbortController()
   const { signal } = closing
-  // What the connection knows: its status and the server's tools, written
-  // only here, and the owner's choices, written only by `configure`. The
-  // registry's extension and `info()` are derived from them.
+  // What the connection knows: its status and what the server last listed,
+  // written only here, and the owner's choices, written only by `configure`.
+  // The registry's extension and `info()` are derived from them.
   let status: McpStatus = { type: 'connecting' }
-  let tools: Tool[] = []
+  let listing = known
   let choices = initial
-  let instructions: string | undefined
   // The turned-on tools' weight, as last installed.
   let weight = 0
   // Only reconcile opens or ends subscriptions, while the connection
@@ -258,10 +281,9 @@ export function openConnection(
       options.resources.deliver(uri, { outcome: 'failed', message })
     }
   }
-  const update = (next: McpStatus, listed = tools) => {
+  const update = (next: McpStatus) => {
     if (!signal.aborted) {
       status = next
-      tools = listed
       reconcile()
     }
   }
@@ -298,7 +320,7 @@ export function openConnection(
                   failed(error)
                   return
                 }
-                install(changed ?? [])
+                list(changed ?? [])
               },
             },
           }
@@ -315,7 +337,7 @@ export function openConnection(
   // question belongs to, so it's shown with the newest, and every call's
   // deadline waits while it's open.
   const calls: {
-    familiar: FamiliarId
+    conversation: ConversationId
     callId: string
     tool: string
     deadline: IdleDeadline
@@ -338,7 +360,7 @@ export function openConnection(
         const answer = await questions.ask(
           {
             kind: 'elicitation',
-            familiar: call.familiar,
+            conversation: call.conversation,
             callId: call.callId,
             tool: call.tool,
             server: server.name,
@@ -368,9 +390,21 @@ export function openConnection(
     const callSignal = context.abortSignal
       ? AbortSignal.any([context.abortSignal, signal])
       : signal
+    if (!connected) {
+      await new Promise<void>((resolve, reject) => {
+        callSignal.throwIfAborted()
+        callSignal.addEventListener('abort', () => reject(callSignal.reason), {
+          once: true,
+        })
+        void ready.then(resolve)
+      })
+      if (!connected) {
+        throw new Error(describeStatus(server.name, status))
+      }
+    }
     const deadline = idleDeadline(CALL_IDLE_MS, callSignal)
     const call = {
-      familiar: input.familiar,
+      conversation: input.conversation,
       callId: input.callId,
       tool: input.tool,
       deadline,
@@ -408,32 +442,56 @@ export function openConnection(
     } finally {
       deadline.done()
       calls.splice(calls.indexOf(call), 1)
-      const tool = tools.find(({ name }) => name === input.name)
+      const tool = listing?.tools.find(({ name }) => name === input.name)
       if (tool?.annotations?.readOnlyHint !== true) {
         options.changing?.()
       }
     }
   }
 
-  // The registry's view of this server, derived from its tools and
-  // `choices` alone, so it's derived again whenever either changes.
-  const install = (next = tools) => {
+  // The registry's view of this server, derived from `listing` and `choices`
+  // alone, so it's derived again whenever either changes.
+  const install = (next: McpListing) => {
+    const installed = mcpExtension(
+      server.name,
+      next.tools,
+      choices,
+      invoke,
+      next.instructions ?? undefined,
+    )
+    registry.install(installed.extension)
+    weight = installed.weight
+    listing = next
+  }
+
+  /** Installs what's known already, if anything is. */
+  const reinstall = () => {
     try {
-      const installed = mcpExtension(
-        server.name,
-        next,
-        choices,
-        invoke,
-        instructions,
-      )
-      if (!signal.aborted) {
-        registry.install(installed.extension)
-        weight = installed.weight
-        update({ type: 'connected' }, next)
+      if (listing) {
+        install(listing)
       }
     } catch (error) {
       failed(error)
     }
+  }
+
+  /** The server listed `tools`: it's connected, and these are now its tools. */
+  const list = (tools: readonly Tool[]) => {
+    if (signal.aborted) {
+      return
+    }
+    const next = listingOf(tools, client.getInstructions())
+    const changed = JSON.stringify(next) !== JSON.stringify(listing)
+    try {
+      install(next)
+    } catch (error) {
+      failed(error)
+      return
+    }
+    if (changed) {
+      options.listed(next)
+    }
+    update({ type: 'connected' })
   }
 
   const token = () =>
@@ -468,8 +526,10 @@ export function openConnection(
     )
   }
 
-  // Set once connected: only an open session is ended on close.
+  // Set while connected: calls wait for it, and only an open session is
+  // ended on close.
   let connected: Transport | undefined
+  reinstall()
   const ready = (async () => {
     const config = server.transport
     try {
@@ -488,15 +548,14 @@ export function openConnection(
         timeout: TIMEOUT_MS,
         signal,
       })
-      instructions = client.getInstructions()
       connected = transport
-      install(listed.tools)
+      list(listed.tools)
       // Only an established client reports closing; a failed start may
       // finish closing later.
       client.onclose = () => {
         if (!signal.aborted) {
-          registry.uninstall({ name: extensionName })
-          update({ type: 'disconnected' }, [])
+          connected = undefined
+          update({ type: 'disconnected' })
         }
       }
     } catch (error) {
@@ -515,7 +574,7 @@ export function openConnection(
         title: server.name,
         secrets: [],
         status,
-        tools: tools.map((tool) => ({
+        tools: (listing?.tools ?? []).map((tool) => ({
           name: tool.name,
           ...(tool.description !== undefined && {
             description: tool.description,
@@ -528,6 +587,8 @@ export function openConnection(
         weight,
       })
     },
+    /** What the server last listed, for the connection that replaces this one. */
+    listing: () => listing,
     /** Calls a tool once, as a model's call does, outside any task. */
     call: invoke,
     /** What's wanted of its resources changed: subscribe to match, once connected. */
@@ -547,15 +608,13 @@ export function openConnection(
     /** The owner changed this server's mode or tool settings. */
     configure: (next: McpChoices) => {
       choices = next
-      if (status.type === 'connected') {
-        install()
-      }
+      reinstall()
     },
     close: async () => {
       // Its values are unknown before the next connection reads them.
       update({ type: 'disconnected' })
-      closing.abort()
-      registry.uninstall({ name: extensionName })
+      // What a call made before the next connection starts fails with.
+      closing.abort(new Error(`${server.name} is disconnected.`))
       await ready
       if (connected instanceof StreamableHTTPClientTransport) {
         try {
@@ -566,7 +625,6 @@ export function openConnection(
       }
       await client.close()
       status = { type: 'disconnected' }
-      tools = []
     },
   }
 }

@@ -153,7 +153,9 @@ export async function nextBatch(
               ? `said by ${said.from}, another Familiar`
               : said.role === 'assistant'
                 ? 'its reply'
-                : 'it ran a scheduled job',
+                : said.role === 'job'
+                  ? 'its background job reported'
+                  : 'it ran a scheduled job',
       })
     } else if (messages.length && entry.kind === 'pi.tool-result') {
       // A reply that set up, changed or cancelled a schedule: the schedule

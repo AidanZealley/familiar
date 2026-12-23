@@ -3,6 +3,7 @@ import {
   ArrowClockwiseIcon,
   BroadcastIcon,
   KeyIcon,
+  PencilSimpleIcon,
 } from '@phosphor-icons/react'
 import { Badge } from '@/components/ui/badge'
 import { RemoveMonitorsDialog } from '@/components/remove-monitors-dialog'
@@ -55,14 +56,18 @@ export const ConnectionDetail = ({
               : 'MCP server run as a local command'}
         </p>
         <div className="flex flex-wrap gap-2">
-          {connection.secrets.length > 0 && (
+          {connection.kind === 'plugin' && connection.secrets.length > 0 && (
             <Button variant="outline" onClick={onEdit}>
               <KeyIcon />
-              Edit {connection.kind === 'plugin' ? 'keys' : 'token'}
+              Edit keys
             </Button>
           )}
           {connection.kind === 'mcp' && (
             <>
+              <Button variant="outline" onClick={onEdit}>
+                <PencilSimpleIcon />
+                Edit
+              </Button>
               <LoadingButton
                 variant="outline"
                 isLoading={reconnect.isPending}

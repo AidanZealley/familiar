@@ -20,21 +20,29 @@ import { useIsPhone } from '@/lib/media'
 import type { FormDialogProps } from './types'
 
 /**
- * A short form that makes something, open while it's mounted: a centred dialog, or on
- * a phone a drawer from the bottom, within reach of a thumb.
+ * A short form that makes something: a centred dialog, or on a phone a drawer
+ * from the bottom, within reach of a thumb. Keep it mounted while it's closed:
+ * one that mounts open, or unmounts to close, doesn't animate.
  */
 export const FormDialog = ({
+  open,
   title,
   description,
   canSubmit,
   onSubmit,
   onClose,
+  onClosed,
   children,
 }: FormDialogProps) => {
   const isPhone = useIsPhone()
   const submit = (event: FormEvent) => {
     event.preventDefault()
     onSubmit()
+  }
+  const root = {
+    open,
+    onOpenChange: (next: boolean) => !next && onClose(),
+    onOpenChangeComplete: (next: boolean) => !next && onClosed(),
   }
   const cancel = (
     <Button type="button" variant="outline" onClick={onClose}>
@@ -49,7 +57,7 @@ export const FormDialog = ({
 
   if (isPhone) {
     return (
-      <Drawer open showSwipeHandle onOpenChange={(open) => !open && onClose()}>
+      <Drawer {...root} showSwipeHandle>
         <DrawerContent>
           <form className="flex min-h-0 flex-1 flex-col" onSubmit={submit}>
             <DrawerHeader>
@@ -68,7 +76,7 @@ export const FormDialog = ({
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog {...root}>
       <DialogContent className="max-h-[calc(var(--app-height)-2rem)] overflow-y-auto sm:max-w-md">
         <form className="flex flex-col gap-4" onSubmit={submit}>
           <DialogHeader>

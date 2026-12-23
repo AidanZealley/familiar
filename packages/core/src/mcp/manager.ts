@@ -16,6 +16,7 @@ import {
 } from '../connections/tool-settings.ts'
 import type { QuestionsApi } from '../questions/index.ts'
 import {
+  mcpExtensionName,
   openConnection,
   type McpChoices,
   type McpInvocation,
@@ -23,11 +24,16 @@ import {
 import type { ResourceRead, SubscribableResource } from './subscriptions.ts'
 import { unavailableTools } from './unavailable.ts'
 import {
+  allowsUpdates,
+  keepsToken,
+  McpListings,
   McpServers,
   parseMode,
   parseServer,
+  parseTransport,
   tokenDeclaration,
   type McpApi,
+  type McpListing,
   type McpServer,
   type McpStdioFactory,
 } from './servers.ts'
@@ -48,6 +54,12 @@ async function choicesOf(tx: Tx, name: string): Promise<McpChoices> {
     }),
   }
 }
+
+/**
+ * A longer listing isn't kept for the next open: a Cloudflare Durable Object
+ * can't store a value over 2 MB, and a failed write closes the workspace.
+ */
+const MAX_LISTING_CHARS = 500_000
 
 /** One resource on a connection. */
 export type ResourceRef = { connection: string; uri: string }
@@ -131,9 +143,26 @@ export async function createMcp(
     }
     return entry
   }
-  const start = (server: McpServer, choices: McpChoices) => {
-    const entry = openConnection(server, choices, registry, {
+  const start = (
+    server: McpServer,
+    choices: McpChoices,
+    known?: McpListing,
+  ) => {
+    const entry = openConnection(server, choices, known, registry, {
       ...options,
+      listed: (listing) => {
+        const fits = JSON.stringify(listing).length <= MAX_LISTING_CHARS
+        void harness
+          .commit(async (tx) => {
+            const kept = await tx.doc(McpListings, server.name, null)
+            if (fits) {
+              kept.listing = listing
+            } else {
+              delete kept.listing
+            }
+          }, BACKGROUND_CONTEXT)
+          .catch(() => {}) // closing: the next connection lists it again
+      },
       resources: {
         wanted: () => new Set(wanted.get(server.name)?.keys()),
         deliver: (uri, read) => {
@@ -162,7 +191,7 @@ export async function createMcp(
   const reconnect = async (name: string) => {
     const entry = get(name)
     await entry.close()
-    start(entry.server, await committedChoices(name))
+    start(entry.server, await committedChoices(name), entry.listing())
   }
   const api: McpApi = {
     monitorCount: options.monitorCount,
@@ -195,10 +224,12 @@ export async function createMcp(
         const remove = async (tx: Tx) => {
           const doc = await tx.doc(McpServers)
           await removeToolSettings(tx, { kind: 'mcp', name })
+          await tx.retireDoc(McpListings, name)
           doc.servers = doc.servers.filter((server) => server.name !== name)
         }
         await options.commitRemoval({ connection: name }, remove)
         entries.delete(name)
+        registry.uninstall({ name: mcpExtensionName(name) })
       }),
     reconnect: (name) => edit(() => reconnect(name)),
     setListenForUpdates: (name, enabled, confirmed = 0) =>
@@ -222,7 +253,32 @@ export async function createMcp(
           ? await harness.commit(save, BACKGROUND_CONTEXT)
           : await options.commitRemoval({ updates: name, confirmed }, save)
         await entry.close()
-        start(server, choices)
+        start(server, choices, entry.listing())
+      }),
+    setTransport: (name, input) =>
+      edit(async () => {
+        const entry = get(name)
+        const previous = entry.server.transport
+        const transport = parseTransport(input)
+        if (transport.type === 'http') {
+          // Only setListenForUpdates changes this: it guards the monitors.
+          transport.listenForUpdates = allowsUpdates(previous)
+        }
+        // First, so a failure never leaves the token with a new address.
+        if (!keepsToken(previous, transport)) {
+          await options.secrets?.delete({ kind: 'mcp', name }, 'token')
+        }
+        const { server, choices } = await harness.commit(async (tx) => {
+          const { servers } = await tx.doc(McpServers)
+          const server = servers.find((saved) => saved.name === name)!
+          server.transport = transport
+          return {
+            server: parseServer(server),
+            choices: await choicesOf(tx, name),
+          }
+        }, BACKGROUND_CONTEXT)
+        await entry.close()
+        start(server, choices, entry.listing())
       }),
     setMode: (name, mode) =>
       edit(async () => {
@@ -264,7 +320,11 @@ export async function createMcp(
       try {
         await write()
       } finally {
-        start(entry.server, await committedChoices(connection.name))
+        start(
+          entry.server,
+          await committedChoices(connection.name),
+          entry.listing(),
+        )
       }
     })
   const connections: ConnectionsSource &
@@ -324,7 +384,14 @@ export async function createMcp(
       ),
     BACKGROUND_CONTEXT,
   )
-  saved.forEach(({ server, choices }) => start(server, choices))
+  for (const { server, choices } of saved) {
+    const known = await harness.snapshot(
+      McpListings,
+      server.name,
+      BACKGROUND_CONTEXT,
+    )
+    start(server, choices, known?.listing)
+  }
   const resources: McpResources = {
     subscribe: ({ connection, uri }, listener) => {
       const uris: NonNullable<ReturnType<typeof wanted.get>> =

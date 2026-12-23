@@ -6,7 +6,9 @@ import {
   type SubmissionId,
   type WatchHandle,
 } from '@earendil-works/pi-durable'
+import { jobListings, Jobs, type JobListing } from '../jobs/index.ts'
 import { derivedWatch } from '../pi/watch.ts'
+import { Questions } from '../questions/index.ts'
 import type { FamiliarId } from '../workspace/familiars.ts'
 import {
   activityOf,
@@ -56,6 +58,8 @@ export type RoomListing = Room & {
    * its Familiar works in another room. Empty when no one is.
    */
   turns: RoomTurn[]
+  /** The background jobs under way for it, and which wait for a person. */
+  jobs: JobListing[]
 }
 
 /** The rooms a list shows, by RoomId. */
@@ -68,6 +72,8 @@ export type RoomsState = {
 type Sources = {
   registry: Readonly<RoomRegistry> | null | undefined
   shown: Readonly<Record<string, RoomShown>> | null | undefined
+  jobs: Parameters<typeof jobListings>[0]
+  questions: Parameters<typeof jobListings>[1]
   chatOf: (familiar: FamiliarId) => Chat
 }
 
@@ -96,6 +102,7 @@ function listingsOf(sources: Sources, person: string | undefined) {
       turns: Object.values(activityOf(id, membersOf(room), sources.chatOf)).map(
         ({ familiar, status }) => ({ familiar, status }),
       ),
+      jobs: jobListings(sources.jobs, sources.questions, id),
     }
   }
   return { rooms } satisfies RoomsState
@@ -109,9 +116,11 @@ const inRooms = (registry: Readonly<RoomRegistry> | null | undefined) =>
 
 /** The rooms `person` sees, as their list shows them now. */
 export async function listRooms(harness: Harness, person?: string) {
-  const [registry, shown] = await Promise.all([
+  const [registry, shown, jobs, questions] = await Promise.all([
     harness.snapshot(Rooms, context),
     harness.snapshot(Shown, context),
+    harness.snapshot(Jobs, context),
+    harness.snapshot(Questions, context),
   ])
   const chats = new Map<FamiliarId, Chat>()
   for (const familiar of inRooms(registry)) {
@@ -136,6 +145,8 @@ export async function listRooms(harness: Harness, person?: string) {
     {
       registry,
       shown,
+      jobs,
+      questions,
       chatOf: (familiar) =>
         chats.get(familiar) ?? {
           live: undefined,
@@ -160,9 +171,11 @@ export async function watchRooms(
   person?: string,
 ): Promise<WatchHandle<RoomsState>> {
   // Opening the workspace creates each of these.
-  const [registry, shown] = await Promise.all([
+  const [registry, shown, jobs, questions] = await Promise.all([
     harness.watchDoc(Rooms, context),
     harness.watchDoc(Shown, context),
+    harness.watchDoc(Jobs, context),
+    harness.watchDoc(Questions, context),
   ])
   const familiars = () => inRooms(registry!.value)
   const chats = chatsOf(harness)
@@ -172,6 +185,8 @@ export async function watchRooms(
       {
         registry: registry!.value,
         shown: shown!.value,
+        jobs: jobs!.value,
+        questions: questions!.value,
         chatOf: chats.chatOf,
       },
       person,
@@ -180,5 +195,7 @@ export async function watchRooms(
   chats.start(derived)
   derived.follow(registry!, () => void chats.follow(familiars()))
   derived.follow(shown!)
+  derived.follow(jobs!)
+  derived.follow(questions!)
   return derived.watch
 }

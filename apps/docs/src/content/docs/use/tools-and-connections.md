@@ -23,7 +23,9 @@ Familiar can use tools from [Model Context Protocol](https://modelcontextprotoco
 - **HTTP**: the server's URL, with an optional bearer token. Familiar sends the token only to that server's origin and path. Use `https://` when the token crosses a network you don't trust. HTTP servers can be on your private network.
 - **Local command**: a program and its arguments, such as `uvx mcp-server-time`. Familiar starts it on the computer it runs on.
 
-Connections shows each server's status, for example **Ready**, **Needs a token** or **Failed**, and can reconnect or remove it.
+Connections shows each server's status, for example **Ready**, **Needs a token** or **Failed**, and can edit, reconnect or remove it. Familiar remembers each server's tools, so they stay available while it reconnects. A call made then waits for the connection, or tells the Familiar why there isn't one.
+
+Editing a server changes everything but its name, and keeps its tool settings and monitors. If you change the URL to a different host or port, Familiar deletes the saved token, so enter it again.
 
 Each server's **Tool mode** is **Eager**, where its tools are sent with every message, or **Code**, where the Familiar writes a short script that calls the ones it needs. **Auto** picks code mode for a server whose tools would add more than about 3,000 tokens. Tools you turn off aren't sent at all, and a Familiar's **Tools** settings show roughly how many tokens its tools add to every message.
 
@@ -37,7 +39,7 @@ Pictures a server marks as meant for you, with MCP's `audience` annotation, appe
 
 A connection's tool can run as soon as a Familiar calls it, ask you first, or never run. By default, Familiar asks for tools that explicitly declare a destructive action. Tools without hints run by default. Check **Ask first** on any tool you want to approve manually.
 
-When a tool asks, the reply shows **Waiting for you** with **Approve** and **Decline**, and you get a notification if they're turned on. Declining tells the Familiar you said no. If you send the Familiar a new message instead, the question is declined and it reads your message.
+When a tool asks, the reply shows **Waiting for you** with **Approve** and **Decline**, and you get a notification if they're turned on. Declining tells the Familiar you said no. The question waits for as long as you need, even if Familiar restarts. If you send the Familiar a new message instead, the question is declined and it reads your message.
 
 An MCP server can also ask you something itself while a tool runs, such as "Start printing benchy.gcode?" or a short form. Its question shows the same way. Familiar shows yes or no, text, number and single-choice questions; anything else can only be declined.
 

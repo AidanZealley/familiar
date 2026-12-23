@@ -67,6 +67,12 @@ export type FamiliarRecord = FamiliarIdentity & {
    * from nothing (see monitors/setup.ts). Not a room, never filed.
    */
   watching: ConversationId
+  /**
+   * Where it does jobs in the background while its chat goes on, one at a
+   * time, each from nothing (see jobs/). Made by its first job; not a room,
+   * never filed.
+   */
+  work?: ConversationId
 }
 
 export type FamiliarsState = {
@@ -123,7 +129,9 @@ export function familiarIn(
   }
   const owner = Object.entries(state.familiars).find(
     ([, record]) =>
-      record.upkeep === conversation || record.watching === conversation,
+      record.upkeep === conversation ||
+      record.watching === conversation ||
+      record.work === conversation,
   )
   return owner && (Number(owner[0]) as FamiliarId)
 }

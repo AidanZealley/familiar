@@ -180,6 +180,11 @@ export const workspaceCommands = (api: Api) => ({
       }
       return 0
     },
+    /** Drops its token unless it still takes one at the same origin. */
+    setTransport: (name: string, transport: McpServer['transport']) =>
+      succeed(
+        api.mcp[':name'].transport.$put({ param: { name }, json: transport }),
+      ),
     /** Null lets the server's weight decide. */
     setMode: (name: string, mode: McpMode | null) =>
       succeed(api.mcp[':name'].$patch({ param: { name }, json: { mode } })),
@@ -531,8 +536,13 @@ export const roomCommands = (
      */
     retry: (reply: number) =>
       succeed(room.retry.$post({ param, json: { reply } })),
-    /** Stops every turn in the room. */
+    /** Stops every turn in the room; its background jobs carry on. */
     stop: () => succeed(room.stop.$post({ param })),
+    /** Stops one of the room's background jobs, by its ID. */
+    stopJob: (job: number) =>
+      succeed(
+        room.jobs[':job'].stop.$post({ param: { ...param, job: String(job) } }),
+      ),
     /**
      * Answers a question a reply here is waiting on. Rejects when it's no
      * longer waiting, such as when someone else answered it first.

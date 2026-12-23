@@ -37,7 +37,7 @@ export type ResolvedTool = ConnectionTool & { server: string; own: string }
 
 /**
  * A Familiar's connection tools, read from their owners on every call and
- * never kept: the registry (connected servers' tools), the Familiar's
+ * never kept: the registry (each server's tools, as it last listed them), the Familiar's
  * capabilities (which connections it uses) and the owner's tool settings
  * (turned off, or ask first). MCP tools only: plugins' need Pi's tool API.
  */

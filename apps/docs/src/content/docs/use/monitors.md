@@ -65,12 +65,11 @@ A monitor that ends by itself, after its first notice or at its time, isn't a st
 
 ## When a resource goes quiet
 
-If a monitor gets no value from a resource, such as when its connection is lost, the Familiar posts a **No data** card that says when it last heard from it:
+If a **Follow-up** monitor gets no value from a resource for 5 minutes, such as when its connection is lost, the Familiar posts a **No data** card that says when it last heard from it, with a notification. If the monitor requires a condition to hold for longer than that, Familiar waits that long instead. Monitors that go quiet together on one connection share a card, which lists them.
 
-- a follow-up monitor after 5 minutes of silence, with a notification
-- any other monitor after 24 hours, in the room only
+Quiet and Notify monitors have no such card, so a printer you switch off isn't reported as a fault. They carry on once it's back. For something whose silence matters, such as a freezer alarm, ask for follow-up.
 
-If the monitor requires a condition to hold for longer than that, Familiar waits that long before reporting missing data. Each silence is told of once. Webhooks have no such card, as hearing nothing from one is normal. Ask the Familiar what it's watching to see each monitor's current values and whether a resource is failing or still waiting for its first value.
+Each silence is told of once. Webhooks have no such card, as hearing nothing from one is normal. Ask the Familiar what it's watching to see each monitor's current values and whether a resource is failing or still waiting for its first value.
 
 ## Proactive calls and usage
 

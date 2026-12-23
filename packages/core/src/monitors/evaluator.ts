@@ -46,7 +46,7 @@ import {
 export const MonitorStates = defineDoc<{
   states: Record<string, MonitorState>
   /**
-   * State monitors whose `when` reads a resource with no value now, by ID:
+   * Follow-up monitors whose `when` reads a resource with no value now, by ID:
    * when the silence began and whether its no-data notice went out. Kept
    * across restarts, so a long silence isn't timed from each one; dropped
    * once each has a value again, so each silence is told of once.
@@ -66,12 +66,6 @@ export const MonitorStates = defineDoc<{
  * back, so neither is news.
  */
 export const SILENT_AFTER_MS = 5 * 60_000
-
-/**
- * How long a monitor below follow-up must hear nothing before it's told
- * of: long enough that a device that's simply off overnight isn't news.
- */
-const LONG_SILENCE_MS = 24 * 60 * 60_000
 
 /**
  * How long after an event's message the same one again only adds to its
@@ -95,10 +89,19 @@ type Silence = { since: number; told?: true }
 
 /** How long `monitor`'s silence must last before its no-data notice. */
 const silenceWindow = (monitor: StateMonitor) =>
-  Math.max(
-    monitor.trigger.for ?? 0,
-    monitor.proactivity === 'follow-up' ? SILENT_AFTER_MS : LONG_SILENCE_MS,
-  )
+  Math.max(monitor.trigger.for ?? 0, SILENT_AFTER_MS)
+
+/**
+ * Monitors told of together, in one no-data notice: one Familiar's, in one
+ * room for one person, silent on one connection. `since` is when the first
+ * of their silences began.
+ */
+export type SilentGroup = {
+  connection: string
+  since: number
+  /** At least one. */
+  monitors: Monitor[]
+}
 
 /** When `monitor` ends by itself at a time; undefined if it doesn't. */
 const endsAt = (monitor: Monitor) =>
@@ -254,11 +257,11 @@ type EvaluatorOptions = {
     occurrence: Occurrence,
   ) => Promise<TaskId<null>>
   /**
-   * Called in the commit that first finds a resource a monitor's `when`
-   * reads silent for longer than its window, once per silence: `since` is
-   * when it began.
+   * Called in the commit that first finds a resource a follow-up monitor's
+   * `when` reads silent for longer than its window, with every other
+   * monitor silent beside it and not told of yet: once per silence.
    */
-  onSilent: (tx: Tx, monitor: Monitor, since: number) => Promise<void>
+  onSilent: (tx: Tx, group: SilentGroup) => Promise<void>
   /**
    * Called in the commit that closes events' runs, once per occurrence, with
    * their final counts. Comes before `onFire`, so it may read tasks.
@@ -370,31 +373,39 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
   }
 
   /**
-   * `monitor`'s silence in `held`: undefined while every resource its
-   * `when` reads has a value there (that alone ends a silence). Webhooks
+   * `monitor`'s silence in `held`: undefined unless it's follow-up, as a
+   * device that's off is no news to one that may be missed, and while every
+   * resource its `when` reads has a value there. Webhooks
    * are never silent: hearing nothing is normal for them. A resource with
    * no value, or a value its path picks nothing from (a renamed entity), is
    * silent. `since` is the earliest health `since` of the silent ones, or
    * `time` for one with no health yet; `waiting` while one hasn't been read
-   * since the workspace opened, which decides nothing yet.
+   * since the workspace opened, which decides nothing yet. `connection` is
+   * the first silent one's.
    */
   const silenceOf = (
     held: ReadonlyMap<string, JsonValue>,
     monitor: StateMonitor,
     time: number,
   ) => {
-    const keys = [...new Set(signalsIn(monitor.trigger.when))].flatMap(
+    if (monitor.proactivity !== 'follow-up') {
+      return undefined
+    }
+    const refs = [...new Set(signalsIn(monitor.trigger.when))].flatMap(
       (name) => {
         const ref = monitor.signals[name]!
         return 'resource' in ref && valueIn(held, ref) === undefined
-          ? [sourceKey(ref)]
+          ? [ref]
           : []
       },
     )
-    if (keys.length === 0) {
+    const [first] = refs
+    if (!first) {
       return undefined
     }
+    const keys = refs.map(sourceKey)
     return {
+      connection: first.connection,
       since: Math.min(
         ...keys.map((key) =>
           held.has(key) ? time : (health.get(key)?.since ?? time),
@@ -435,7 +446,8 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
     const next: Record<string, MonitorState> = {}
     const fired: [Monitor, Occurrence, key?: string][] = []
     const nextSilences: Record<string, Silence> = {}
-    const silenced: [Monitor, number][] = []
+    /** Silences not told of yet, by what would share a notice. */
+    const untold = new Map<string, SilentGroup & { due: boolean }>()
     // A gone monitor's runs are over: nothing can add to them.
     const ids = new Set(lasting.map(({ id }) => id))
     const closed = Object.entries(states).flatMap(([id, state]) =>
@@ -487,16 +499,26 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
         continue
       }
       const kept = silences[monitor.id] ?? { since: silence.since }
-      if (
-        !kept.told &&
-        !silence.waiting &&
-        time >= kept.since + silenceWindow(monitor)
-      ) {
-        nextSilences[monitor.id] = { since: kept.since, told: true }
-        silenced.push([monitor, kept.since])
-      } else {
-        nextSilences[monitor.id] = kept
+      nextSilences[monitor.id] = kept
+      if (kept.told || silence.waiting) {
+        continue
       }
+      const { connection } = silence
+      const { familiar, room, creator } = monitor
+      const key = canonical([familiar, room, creator?.id ?? null, connection])
+      const group = untold.get(key)
+      untold.set(key, {
+        connection,
+        since: Math.min(kept.since, group?.since ?? Infinity),
+        monitors: [...(group?.monitors ?? []), monitor],
+        due: group?.due || time >= kept.since + silenceWindow(monitor),
+      })
+    }
+    // One long enough to tell of takes the rest of its group with it, so a
+    // lost connection is one notice, however many monitors read it.
+    const silenced = [...untold.values()].filter(({ due }) => due)
+    for (const { id } of silenced.flatMap(({ monitors }) => monitors)) {
+      nextSilences[id] = { since: nextSilences[id]!.since, told: true }
     }
 
     if (
@@ -524,8 +546,8 @@ export function createEvaluator(harness: Harness, options: EvaluatorOptions) {
             }
           }
         }
-        for (const [monitor, since] of silenced) {
-          await options.onSilent(tx, monitor, since)
+        for (const { connection, since, monitors } of silenced) {
+          await options.onSilent(tx, { connection, since, monitors })
         }
         const doc = await tx.doc(MonitorStates)
         doc.states = next

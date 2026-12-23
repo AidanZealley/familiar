@@ -8,6 +8,7 @@ import {
   type EntryRecord,
   type Cursor,
   type Page,
+  type RegistrySnapshot,
   type EntryId,
   type Harness,
   type TaskId,
@@ -19,6 +20,7 @@ import { claimImages } from '../images/store.ts'
 import type { ImagesApi } from '../images/index.ts'
 import type { ImageId } from '../images/types.ts'
 import type { Allow } from '../access.ts'
+import { createJobs, type JobId, type RoomJobs } from '../jobs/index.ts'
 import { declineWaiting } from '../questions/index.ts'
 import {
   admitMessage,
@@ -88,6 +90,7 @@ export type {
   RoomMessageData,
   RoomPreview,
   RoomScheduledData,
+  JobData,
   RepeatsData,
   WatchingData,
 } from './log.ts'
@@ -208,9 +211,20 @@ export type RoomApi = {
   /**
    * Stops every turn in this room: withdraws inputs still queued, and stops
    * the runs answering the others, keeping what they said. Other rooms'
-   * work, in the same Familiars too, carries on.
+   * work, in the same Familiars too, carries on, as do background jobs.
    */
   stop(): Promise<void>
+  /**
+   * The background jobs asked for here that are under way, by FamiliarId:
+   * what each is, since when, what it's doing and what it needs a person to
+   * answer. A job leaves as its report is posted, a `JOB_KIND` entry.
+   */
+  watchJobs(): Promise<WatchHandle<RoomJobs>>
+  /**
+   * Stops one of this room's jobs for good, and says so in the log. Does
+   * nothing for one that has ended.
+   */
+  stopJob(id: JobId): Promise<void>
 }
 
 export type RoomSummary = RoomListing & { id: RoomId }
@@ -232,12 +246,13 @@ export type RoomsApi = {
   /**
    * Changes a named room; what's left out stays, and
    * `archived: false` unarchives it, listed and open to messages again.
+   * A Familiar that leaves stops any job it was doing for the room.
    * Throws a RoomError as `create`.
    */
   update(id: RoomId, change: RoomChange): Promise<void>
   /**
    * Hides a named room and closes it to new messages, keeping its history.
-   * Stops queued and running turns. An answer that already finished
+   * Stops queued and running turns, and its jobs. An answer that already finished
    * generating may still appear in the archive.
    */
   archive(id: RoomId): Promise<void>
@@ -265,12 +280,23 @@ export function createRooms(
     files?: FileStore
     now: () => number
     images: ImagesApi
+    /** What's installed, for which tools a job has to itself. */
+    registry: () => RegistrySnapshot
+    /** The most tool rounds a background job takes. */
+    maxJobSteps?: number
     /** Each Familiar's automatic recall, delivered with its turns' inputs. */
     recallFor: (familiar: FamiliarId) => Promise<Recall>
   },
 ) {
   const turn = createTurnTask(harness, options.timeZone, options.recallFor)
   const answer = createAnswer(harness, turn, options.images)
+  const jobs = createJobs(harness, {
+    turn,
+    images: options.images,
+    registry: options.registry,
+    maxSteps: options.maxJobSteps,
+    now: options.now,
+  })
 
   const postScheduled: PostScheduled = async (tx, room, entry, requestId) =>
     (
@@ -284,10 +310,10 @@ export function createRooms(
     ).turns
 
   // A room's turns are background tasks, which only a background abort reaches.
-  const stop = async (id: RoomId) =>
-    (await harness.conversation(id, context))!.abort(context, {
-      background: true,
-    })
+  const stop = async (id: RoomId) => {
+    const room = (await harness.conversation(id, context))!
+    await room.abort(context, { background: true })
+  }
 
   const open = (id: RoomId): RoomApi => ({
     id,
@@ -409,18 +435,23 @@ export function createRooms(
       }, context)
     },
     stop: () => stop(id),
+    watchJobs: () => jobs.watch(id),
+    stopJob: (job) => jobs.stopIn(id, job),
   })
 
   const api: RoomsApi = {
     list: (person) => listRooms(harness, person),
     watch: (person) => watchRooms(harness, person),
     create: (setup) => harness.commit((tx) => createRoom(tx, setup), context),
-    update: (id, change) =>
-      harness.commit((tx) => updateRoom(tx, id, change), context),
+    update: async (id, change) => {
+      await harness.commit((tx) => updateRoom(tx, id, change), context)
+      await jobs.stopHomeless()
+    },
     // Closed first, so nothing new starts, then what's under way stops.
     archive: async (id) => {
       await harness.commit((tx) => archiveRoom(tx, id), context)
       await stop(id)
+      await jobs.stopHomeless()
     },
     dm: (familiar, person) =>
       harness.commit((tx) => dmWith(tx, familiar, person), context),
@@ -437,6 +468,8 @@ export function createRooms(
       tools: roomTools(turn, options.allowTools),
       hooks: [answer.hook],
     }),
+    /** Background jobs: their extensions, and their upkeep as Familiars change. */
+    jobs,
     postScheduled,
     /**
      * Records a tool a person ran, in the commit `tx`: shown in the room and

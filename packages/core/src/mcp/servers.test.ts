@@ -5,6 +5,7 @@ import {
 } from '@earendil-works/pi-ai/providers/faux'
 import {
   createMcpHandler,
+  InMemoryTransport,
   Server,
   WebStandardStreamableHTTPServerTransport,
   type CallToolRequest,
@@ -264,6 +265,55 @@ test('removing an MCP server forgets its tool settings', async () => {
     enabled: true,
     askBeforeRunning: false,
   })
+})
+
+test('changing a transport keeps its choices, and its token only at the same origin', async () => {
+  const server = mcpServer()
+  const secrets = memorySecrets()
+  const host = await testHost({ secrets, mcpFetch: server.fetch })
+  let workspace = host.workspace()
+  await workspace.mcp.add(home)
+  await workspace.connections.setSecret(connection, 'token', server.state.token)
+  await workspace.mcp.setListenForUpdates(home.name, true)
+  await workspace.mcp.setMode(home.name, 'code')
+  await workspace.connections.updateToolSettings(connection, 'echo', {
+    askBeforeRunning: true,
+  })
+
+  // Same origin: the token carries over, and calls go to the new path.
+  const moved = 'http://homeassistant.local:8123/mcp'
+  await workspace.mcp.setTransport(home.name, { ...home.transport, url: moved })
+  await expect.poll(() => status(workspace)).toBe('connected')
+  expect(server.state.requests.at(-1)?.url).toBe(moved)
+  workspace = (await host.reopen()).workspace
+  await expect.poll(() => status(workspace)).toBe('connected')
+  expect(await info(workspace)).toMatchObject({
+    mode: 'code',
+    transport: { url: moved, listenForUpdates: true },
+    tools: [{ name: 'echo', askBeforeRunning: true }],
+  })
+
+  // Nothing malformed is saved, or costs the token.
+  await expect(
+    workspace.mcp.setTransport(home.name, {
+      ...home.transport,
+      url: 'https://user:pass@home.local/mcp',
+    }),
+  ).rejects.toBeInstanceOf(McpConfigError)
+  expect(await secrets.get(connection, 'token')).toBe(server.state.token)
+
+  // Another origin never hears the old token.
+  await workspace.mcp.setTransport(home.name, {
+    ...home.transport,
+    url: 'http://elsewhere.local/mcp',
+  })
+  await expect.poll(() => status(workspace)).toBe('needs-auth')
+  expect(await secrets.get(connection, 'token')).toBeUndefined()
+  // Its tools stay listed, as through any reconnect.
+  expect((await info(workspace)).tools).toMatchObject([{ name: 'echo' }])
+  expect(
+    server.state.requests.some(({ url }) => url.includes('elsewhere')),
+  ).toBe(false)
 })
 
 test.each([
@@ -850,6 +900,149 @@ test.for(['accept', 'decline'] as const)(
   },
 )
 
+// A server's tools stay as it comes and goes, so an approval or a call
+// waits for the connection instead of finding no tool.
+test('after a restart, an approved call waits for a slow server and runs once', async () => {
+  const server = mcpServer()
+  server.state.tools = [{ ...echo, annotations: { destructiveHint: true } }]
+  let online = Promise.resolve()
+  const host = await connected(server, async (...request) => {
+    await online
+    return server.fetch(...request)
+  })
+  const asked = async () => {
+    const watch = await host.dm().watchTurns()
+    watch.start(async () => {})
+    try {
+      const questions = () =>
+        Object.values(watch.value).flatMap((turn) =>
+          'questions' in turn ? (turn.questions ?? []) : [],
+        )
+      await expect.poll(questions).toHaveLength(1)
+      return questions()[0]!
+    } finally {
+      await watch.stop()
+    }
+  }
+  host.faux.setResponses([callEcho()])
+  const entry = await host.dm().post({
+    author: { id: 'owner', name: 'owner' },
+    text: 'Echo.',
+    requestId: 'echo',
+  })
+  const question = await asked()
+
+  const reachable = deferred()
+  onTestFinished(reachable.resolve)
+  const requests: TranscriptContext[] = []
+  await host.reopen({}, async () => {
+    online = reachable.promise
+    host.faux.setResponses([
+      (context) => {
+        requests.push(context)
+        return fauxAssistantMessage('Echoed.')
+      },
+    ])
+  })
+  expect(await asked()).toEqual(question)
+  await host
+    .workspace()
+    .questions.answer(question.familiar, question.id, { action: 'accept' })
+  expect(await status(host.workspace())).toBe('connecting')
+  expect(server.state.calls).toBe(0)
+
+  reachable.resolve()
+  await replyTo(host.dm(), entry)
+  expect(server.state.calls).toBe(1)
+  expect(lastResult(requests[0])).toMatchObject({ isError: false })
+})
+
+test("a server that can't connect after a restart keeps its tools, and its calls say why they fail", async () => {
+  const server = mcpServer()
+  const host = await connected(server)
+  await host.reopen({}, async () => {
+    server.state.token = 'revoked'
+  })
+  await expect.poll(() => status(host.workspace())).toBe('needs-auth')
+  expect((await info(host.workspace())).tools).toHaveLength(1)
+  const requests = await converse(host, 'Echo.', [
+    callEcho(),
+    fauxAssistantMessage('It failed.'),
+  ])
+  expect(offered(requests[0])).toContain('mcp__test__echo')
+  expect(lastResult(requests[1])).toMatchObject({
+    isError: true,
+    content: [{ text: expect.stringContaining('test needs signing in.') }],
+  })
+  expect(server.state.calls).toBe(0)
+
+  // Another server of the same name starts with none.
+  await host.workspace().mcp.remove('test')
+  await host.workspace().mcp.add(home)
+  expect((await info(host.workspace())).tools).toEqual([])
+  await host.reopen()
+  expect((await info(host.workspace())).tools).toEqual([])
+})
+
+test("a tool the owner turned on that Familiar can't name fails its server, not the next open", async () => {
+  const server = mcpServer()
+  const unnamable = 'x'.repeat(64)
+  server.state.tools = [echo, { ...echo, name: unnamable }]
+  const host = await testHost({
+    secrets: memorySecrets(),
+    mcpFetch: server.fetch,
+  })
+  const { mcp, connections } = host.workspace()
+  await mcp.add(home)
+  await connections.updateToolSettings(connection, unnamable, {
+    enabled: false,
+  })
+  await connections.setSecret(connection, 'token', server.state.token)
+  await expect.poll(() => status(host.workspace())).toBe('connected')
+  await connections.updateToolSettings(connection, unnamable, { enabled: true })
+  expect(await status(host.workspace())).toBe('failed')
+  await host.reopen()
+  await expect.poll(() => status(host.workspace())).toBe('failed')
+})
+
+test('a local server that stops keeps its tools until it is connected again', async () => {
+  const servers: Server[] = []
+  const host = await testHost({
+    mcpStdio: () => {
+      const [ours, theirs] = InMemoryTransport.createLinkedPair()
+      const server = new Server(
+        { name: 'local', version: '1.0.0' },
+        { capabilities: { tools: {} } },
+      )
+      server.setRequestHandler('tools/list', () => ({ tools: [echo] }))
+      server.setRequestHandler('tools/call', () => ({
+        content: [{ type: 'text', text: 'Echoed' }],
+      }))
+      servers.push(server)
+      void server.connect(theirs)
+      return ours
+    },
+  })
+  await host.workspace().mcp.add({
+    name: 'test',
+    transport: { type: 'stdio', command: 'local', args: [] },
+  })
+  await use(host)
+  await expect.poll(() => status(host.workspace())).toBe('connected')
+  const echoed = () =>
+    callTool(host, 'mcp__test__echo', { message: { text: 'Hello' } })
+  expect(await echoed()).toMatchObject({ isError: false })
+
+  await servers.at(-1)!.close()
+  await expect.poll(() => status(host.workspace())).toBe('disconnected')
+  expect(await echoed()).toMatchObject({
+    isError: true,
+    content: [{ text: expect.stringContaining('test is disconnected.') }],
+  })
+  await host.workspace().mcp.reconnect('test')
+  expect(await echoed()).toMatchObject({ isError: false })
+})
+
 // The owner's mode and tool settings re-derive the server's tools in the
 // registry from the tool list it already has: no new session.
 test('mode and tool settings change what is offered without reconnecting', async () => {
@@ -892,7 +1085,7 @@ test('mode and tool settings change what is offered without reconnecting', async
     content: [
       {
         text: expect.stringContaining(
-          'mcp__test__echo is only called from codemode, as tools.mcp__test__echo(args).',
+          'call it from a codemode script, as `await tools.mcp__test__echo(args)`',
         ),
       },
     ],

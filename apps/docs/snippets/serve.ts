@@ -12,6 +12,7 @@ const CHAT = new Set<Operation>([
   'rooms.read',
   'rooms.history',
   'rooms.stop',
+  'jobs.stop',
   'events.familiars',
   'events.rooms',
   'events.me',

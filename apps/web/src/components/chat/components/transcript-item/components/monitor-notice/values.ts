@@ -1,4 +1,5 @@
 import type { NoticeData } from '@familiar-ai/client'
+import { formatDateTime, formatTime } from '@/lib/format'
 
 /** `bed_temp` as words: `Bed temp`. */
 const words = (name: string) => {
@@ -26,3 +27,24 @@ export const valuesLine = ({
       return `${words(name)} ${shown}`
     }),
   ].join(' · ')
+
+/**
+ * What a no-data notice says, with the day if it wasn't the one it was
+ * posted on; undefined for any other notice.
+ */
+export const silenceLine = ({
+  silent,
+  affects,
+  at,
+}: Pick<NoticeData, 'silent' | 'affects' | 'at'>) => {
+  if (silent === undefined) {
+    return undefined
+  }
+  const sameDay =
+    new Date(silent).toDateString() === new Date(at).toDateString()
+  const since = sameDay ? formatTime(silent) : formatDateTime(silent)
+  return [
+    `Nothing heard since ${since}.`,
+    ...(affects ? [`Affects: ${affects.join(', ')}.`] : []),
+  ].join('\n')
+}

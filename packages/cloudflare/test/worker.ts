@@ -2,6 +2,8 @@ import { DurableObject } from 'cloudflare:workers'
 import { createInlineCodemodeSandbox } from '@earendil-works/pi-codemode/cloudflare'
 import {
   definePlugin,
+  defineTool,
+  schema,
   upgradeWebSocket as pluginWebSocket,
   type Notification,
   type PluginEnv,
@@ -49,6 +51,23 @@ const sockets = definePlugin({
         ws.send(data instanceof ArrayBuffer ? 'binary' : 'text'),
     })),
   ),
+})
+
+/** A tool that asks the person before it runs. */
+const lock = definePlugin({
+  name: 'lock',
+  title: 'Lock',
+  tools: [
+    defineTool({
+      name: 'unlock',
+      description: 'Unlocks the door.',
+      parameters: schema.obj({}),
+      annotations: { destructiveHint: true },
+      execute: async () => ({
+        output: [{ type: 'text' as const, text: 'Unlocked.' }],
+      }),
+    }),
+  ],
 })
 
 /** An MCP server with one tool, for the bots to reach over HTTP with a token. */
@@ -102,7 +121,7 @@ export class Bot extends DurableObject<Env> {
               },
             }
           : { chatModel: { provider: 'faux', modelId: 'faux-1' } }),
-        plugins: [sockets],
+        plugins: [sockets, lock],
         secrets: durableSecretStore(this.ctx.storage, this.env.SECRETS_KEY),
         timeZone: this.env.TIME_ZONE,
         // Scripts run on the object's own thread: the simplest sandbox.

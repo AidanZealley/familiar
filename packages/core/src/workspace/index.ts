@@ -76,6 +76,7 @@ import {
   type ImagesOptions,
 } from '../images/index.ts'
 import { createRooms, type RoomsApi } from '../rooms/index.ts'
+import { Jobs } from '../jobs/index.ts'
 import { Shown } from '../rooms/log.ts'
 import { membersOf, Rooms } from '../rooms/rooms.ts'
 import {
@@ -286,6 +287,12 @@ export type WorkspaceOptions = {
    * go as written. Zero makes none. Default `MAX_PROACTIVE_CALLS`, 300.
    */
   maxProactiveCalls?: number
+  /**
+   * The most rounds of tool calls a background job takes; at the limit its
+   * tools stop and it reports what it has. A positive whole number. Default
+   * `MAX_JOB_STEPS`, 150.
+   */
+  maxJobSteps?: number
   now?: HarnessOptions['now']
   setTimer?: HarnessOptions['setTimer']
   /**
@@ -527,6 +534,13 @@ export async function openWorkspace(
   if (!Number.isSafeInteger(maxProactiveCalls) || maxProactiveCalls < 0) {
     throw new Error('maxProactiveCalls must be a whole number.')
   }
+  const { maxJobSteps } = options
+  if (
+    maxJobSteps !== undefined &&
+    (!Number.isSafeInteger(maxJobSteps) || maxJobSteps < 1)
+  ) {
+    throw new Error('maxJobSteps must be a positive whole number.')
+  }
   const account =
     options.account && (await createAccount(options.models, options.account))
 
@@ -557,6 +571,8 @@ export async function openWorkspace(
       allowTools: options.allowRoomTools,
       files: options.files,
       timeZone: options.timeZone,
+      registry: () => registry.snapshot(),
+      maxJobSteps,
       now,
     })
     const schedules = createSchedules({
@@ -704,6 +720,8 @@ export async function openWorkspace(
         schedules.extension,
         monitors.extension,
         rooms.extension,
+        // Before questions: a call a job refuses asks no one's approval.
+        rooms.jobs.extension,
         questions.extension,
         createCodemodeExtension({
           sandbox: options.codemodeSandbox,
@@ -747,6 +765,7 @@ export async function openWorkspace(
     })
     registry.install(mcp.extension)
     registry.install(monitors.setupExtension)
+    registry.install(rooms.jobs.workExtension)
 
     // What people are called, on the first open only, as with the default
     // tools below.
@@ -758,6 +777,7 @@ export async function openWorkspace(
     }
     // The registries exist from the first open, so watches attach to them.
     await harness.commit(async (tx) => {
+      await questions.clear(tx)
       const missingWatches = Object.entries(
         (await tx.doc(Familiars)).familiars,
       ).filter(([, record]) => record.watching === undefined)
@@ -773,8 +793,9 @@ export async function openWorkspace(
       }
       await tx.doc(Rooms)
       await tx.doc(Shown)
-      await questions.clear(tx)
+      await tx.doc(Jobs)
     }, context)
+    await questions.start()
     await harness.commit(
       (tx) =>
         prunePluginToolSettings(
@@ -837,7 +858,11 @@ export async function openWorkspace(
         monitors: await monitors.open(id),
         capabilities: () => capabilities(id),
         setCapabilities: async (change) => {
-          const apply = (tx: Tx) => setCapabilities(tx, id, available(), change)
+          const apply = async (tx: Tx) => {
+            const dropped = await setCapabilities(tx, id, available(), change)
+            await rooms.jobs.reequip(tx, id)
+            return dropped
+          }
           if (change.mcp === undefined) {
             await harness.commit(apply, context)
           } else {

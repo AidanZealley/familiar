@@ -1,16 +1,11 @@
 import { ArrowClockwiseIcon } from '@phosphor-icons/react'
-import { useEffect, useState } from 'react'
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker'
+import { useNow } from '@/lib/now'
 import type { RetryingProps } from './types'
 
 /** A model request that failed, counting down to its next try. */
 export const Retrying = ({ retrying }: RetryingProps) => {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [])
-  const seconds = Math.ceil((retrying.at - now) / 1000)
+  const seconds = Math.ceil((retrying.at - useNow(1000)) / 1000)
 
   return (
     <Marker role="status" className="text-muted-foreground">

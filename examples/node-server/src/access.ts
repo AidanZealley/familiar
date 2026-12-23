@@ -13,6 +13,7 @@ const OWNER = new Set<Operation>([
   'rooms.read',
   'rooms.history',
   'rooms.stop',
+  'jobs.stop',
   'model.options',
   'model.set',
   'model.setThinkingLevel',

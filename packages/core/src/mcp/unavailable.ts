@@ -10,11 +10,10 @@ import { mcpExtensionName, mcpServerOfTool, mcpToolName } from './connection.ts'
 
 /**
  * Says what's there instead when the model calls an MCP tool name that isn't
- * registered, such as one a server renamed, one turned off, or one of a
- * code-mode server's, which only scripts call. Pi settles such a call
- * `tool_unavailable` with only "not available". Reads the registry and the
- * configured servers' names; writes nothing. Script calls keep Pi's own
- * error, which points at `searchTools()`.
+ * registered, such as one a server renamed or one turned off. Pi settles
+ * such a call `tool_unavailable` with only "not available". Reads the
+ * registry and the configured servers' names; writes nothing. A tool only
+ * scripts call keeps Pi's message, which says how, as do scripts' own calls.
  */
 export const unavailableTools = (
   registry: RegistryReader,
@@ -51,6 +50,9 @@ export const unavailableTools = (
               : (extension ?? 'disconnected')
           // Pi tells the model what its diagnostic says, so that says it.
           const message = answer(server, call.name, found)
+          if (message === undefined) {
+            return undefined
+          }
           return {
             ...result,
             diagnostics: result.diagnostics.map((diagnostic) =>
@@ -67,6 +69,7 @@ export const unavailableTools = (
 /** What there is of the server a call named. */
 type Found = 'missing' | 'unused' | 'disconnected' | Extension
 
+/** What to say instead, or undefined to keep what Pi says. */
 function answer(server: string, name: string, found: Found) {
   if (found === 'missing') {
     return `There's no MCP server ${server}.`
@@ -85,6 +88,6 @@ function answer(server: string, name: string, found: Found) {
     return `${server} has no tool ${own}. Its tools: ${names || 'none'}.`
   }
   return tools.some((tool) => tool.name === name)
-    ? `${name} is only called from codemode, as tools.${name}(args).`
+    ? undefined
     : `${server} has no tool ${own}. From codemode, call tools.${prefix}<name>: ${names}.`
 }

@@ -25,7 +25,7 @@ export const MCP_TOKEN = 'test-token'
 
 /**
  * `remind YYYY-MM-DD HH:MM <prompt>` schedules a reminder, `greet` calls the
- * MCP server's tool, `slow` streams a long reply, and anything else is echoed.
+ * MCP server's tool, `unlock` calls the plugin's, which asks first, `slow` streams a long reply, and anything else is echoed.
  */
 function reply(request: ScriptedRequest) {
   switch (request.type) {
@@ -33,6 +33,8 @@ function reply(request: ScriptedRequest) {
       return fauxAssistantMessage(request.output)
     case 'scheduled':
       return fauxAssistantMessage(REMINDER)
+    case 'job':
+    case 'job-report':
     case 'background':
       return fauxAssistantMessage('Nothing to note.')
     case 'memory':
@@ -52,6 +54,11 @@ function reply(request: ScriptedRequest) {
       }
       if (request.text === 'greet') {
         return fauxAssistantMessage(fauxToolCall('mcp__test__greet', {}), {
+          stopReason: 'toolUse',
+        })
+      }
+      if (request.text === 'unlock') {
+        return fauxAssistantMessage(fauxToolCall('unlock', {}), {
           stopReason: 'toolUse',
         })
       }

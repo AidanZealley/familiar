@@ -62,6 +62,10 @@ export const CORE_TOOLS: ReadonlySet<string> = new Set([
   'monitors__context',
   'monitors__see_less',
   'monitors__stop',
+  'start_job',
+  'check_job',
+  'tell_job',
+  'stop_job',
   'stay_quiet',
   'create_room',
   'add_to_room',
@@ -198,7 +202,7 @@ export function createPlugins(options: PluginsOptions) {
           const outcome = await options.questions.ask(
             {
               kind: 'private',
-              familiar: await owner(),
+              conversation: api.conversationId,
               callId: api.callId.split('/')[0]!,
               tool: tool.name,
               plugin: plugin.title || plugin.name,

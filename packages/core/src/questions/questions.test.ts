@@ -4,11 +4,16 @@ import {
 } from '@earendil-works/pi-ai/providers/faux'
 import { expect, test, vi } from 'vitest'
 import { schema, type FamiliarPlugin, type RoomApi } from '../index.ts'
-import { ReopenableStorage, replyTo, testHost } from '../testing.ts'
+import {
+  ReopenableStorage,
+  replyTo,
+  testHost,
+  type TestHostOptions,
+} from '../testing.ts'
 import { defineTool, familiar } from '../tools.ts'
 
 // The gate before a connection's tools: what asks, what doesn't, and that
-// a question outlives neither its call nor a restart's rerun of it.
+// a question lives exactly as long as its call, through any restart.
 
 const call = (name: string) =>
   fauxAssistantMessage(fauxToolCall(name, { what: 'it' }), {
@@ -54,12 +59,18 @@ async function asked(room: RoomApi) {
   }
 }
 
-async function setup() {
+const textOf = (value: unknown) =>
+  JSON.stringify(value, (_key, part: unknown) =>
+    typeof part === 'bigint' ? String(part) : part,
+  )
+
+async function setup(options: TestHostOptions = {}) {
   const ran: string[] = []
   const notified: string[] = []
   const host = await testHost({
     plugins: [plugin(ran)],
     notify: async ({ title }) => void notified.push(title),
+    ...options,
   })
   return { ...host, ran, notified }
 }
@@ -96,6 +107,50 @@ test('a destructive tool waits for approval; approving runs it once', async () =
       .workspace()
       .questions.answer(question!.familiar, question!.id, { action: 'accept' }),
   ).rejects.toThrow('no longer waiting')
+})
+
+test('calls one script makes at once each ask, and each answer decides only its own', async () => {
+  const host = await setup()
+  await host
+    .workspace()
+    .connections.updateToolSettings(
+      { kind: 'plugin', name: 'house' },
+      'light',
+      {
+        askBeforeRunning: true,
+      },
+    )
+  const script =
+    "return (await Promise.allSettled([tools.unlock({ what: 'door' }), tools.light({ what: 'hall' })])).map(({ status }) => status).join()"
+  const results: string[] = []
+  host.faux.setResponses([
+    fauxAssistantMessage(fauxToolCall('codemode', { code: script }), {
+      stopReason: 'toolUse',
+    }),
+    (context) => {
+      results.push(JSON.stringify(context.messages.at(-1)))
+      return fauxAssistantMessage('Done')
+    },
+  ])
+  const entry = await host.dm().post({
+    author: { id: 'aidan', name: 'aidan' },
+    text: 'Both',
+    requestId: 'both',
+  })
+  const questions = await vi.waitFor(async () => {
+    const waiting = await asked(host.dm())
+    expect(waiting).toHaveLength(2)
+    return waiting
+  })
+  for (const { familiar, id, ...question } of questions) {
+    await host.workspace().questions.answer(familiar, id, {
+      action:
+        'tool' in question && question.tool === 'light' ? 'accept' : 'decline',
+    })
+  }
+  await resultOf(host, entry)
+  expect(host.ran).toEqual(['light'])
+  expect(results[0]).toContain('rejected,fulfilled')
 })
 
 test('declining tells the model; non-destructive and unannotated tools run by default', async () => {
@@ -156,24 +211,63 @@ test("the owner's policy wins: denied tools never run or ask", async () => {
   expect(host.notified).toEqual([])
 })
 
-test('a question waiting at a restart is asked again, and runs once when approved', async () => {
-  const host = await setup()
+const unlock = {
+  author: { id: 'aidan', name: 'aidan' },
+  text: 'Unlock it',
+  requestId: 'unlock',
+}
+
+test('a waiting question keeps nothing running, and restarts neither replace nor repeat it', async () => {
+  let wake: { active: boolean } | undefined
+  const host = await setup({ onWake: (now) => (wake = now) })
   host.faux.setResponses([call('unlock')])
-  const entry = await host.dm().post({
-    author: { id: 'aidan', name: 'aidan' },
-    text: 'Unlock it',
-    requestId: 'unlock',
-  })
-  await asked(host.dm())
-  const reopened = await host.reopen({}, async () =>
-    host.faux.setResponses([fauxAssistantMessage('Unlocked')]),
-  )
-  const [question] = await asked(reopened.dm)
-  await reopened.workspace.questions.answer(question!.familiar, question!.id, {
-    action: 'accept',
-  })
-  await replyTo(reopened.dm, entry)
+  const entry = await host.dm().post(unlock)
+  const [first] = await asked(host.dm())
+  await vi.waitFor(() => expect(wake?.active).toBe(false))
+
+  for (let restart = 0; restart < 2; restart++) {
+    const { dm } = await host.reopen()
+    expect(await asked(dm)).toEqual([first])
+    await vi.waitFor(() => expect(wake?.active).toBe(false))
+  }
+  expect(host.notified).toEqual(['Familiar needs your OK'])
+
+  host.faux.setResponses([fauxAssistantMessage('Unlocked')])
+  await host
+    .workspace()
+    .questions.answer(first!.familiar, first!.id, { action: 'accept' })
+  await resultOf(host, entry)
   expect(host.ran).toEqual(['unlock'])
+})
+
+test('an answer stored just before a crash still decides its call', async () => {
+  let answered = false
+  let crashed = false
+  class CrashingStorage extends ReopenableStorage {
+    override async commit(...args: Parameters<ReopenableStorage['commit']>) {
+      if (answered && !crashed) {
+        crashed = true
+        throw new Error('Crashed')
+      }
+      answered ||= textOf(args[0]).includes('"answer":{"action":"accept"}')
+      return super.commit(...args)
+    }
+  }
+  const host = await setup({ storage: new CrashingStorage() })
+  host.faux.setResponses([call('unlock')])
+  const entry = await host.dm().post(unlock)
+  const [question] = await asked(host.dm())
+  await host
+    .workspace()
+    .questions.answer(question!.familiar, question!.id, { action: 'accept' })
+  await vi.waitFor(() => expect(crashed).toBe(true))
+  expect(host.ran).toEqual([])
+
+  host.faux.setResponses([fauxAssistantMessage('Unlocked')])
+  await host.reopen()
+  await resultOf(host, entry)
+  expect(host.ran).toEqual(['unlock'])
+  expect(host.notified).toEqual(['Familiar needs your OK'])
 })
 
 test('stopping the turn withdraws its question', async () => {
@@ -262,11 +356,7 @@ test("a private question's values go to the asking tool and are never stored", a
   const written: string[] = []
   class WatchedStorage extends ReopenableStorage {
     override commit(...args: Parameters<ReopenableStorage['commit']>) {
-      written.push(
-        JSON.stringify(args[0], (_key, value: unknown) =>
-          typeof value === 'bigint' ? String(value) : value,
-        ),
-      )
+      written.push(textOf(args[0]))
       return super.commit(...args)
     }
   }

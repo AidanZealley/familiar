@@ -67,7 +67,7 @@ const compactingHost = (
 test('compaction keeps requests under the context budget', async () => {
   // Leave room for the native tool schemas, codemode's among them, while
   // forcing compaction of the history.
-  const budget = 3_400
+  const budget = 4_000
   const requests: number[] = []
   const { familiar: current, say } = await compactingHost(budget, (request) => {
     requests.push(tokensOf(request.context))

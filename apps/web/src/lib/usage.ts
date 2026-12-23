@@ -16,6 +16,7 @@ export const WINDOWS = [1, 7, 30, 90] as const
 /** What each kind of call is called. */
 export const KIND_LABELS: Record<RequestKind, string> = {
   chat: 'Chat',
+  job: 'Background job',
   memory: 'Memory',
   decision: 'Decision',
   proactive: 'Proactive',

@@ -20,6 +20,7 @@ import { computer } from './scenarios/computer.ts'
 import { key } from './scenarios/connections.ts'
 import { display } from './scenarios/display.ts'
 import { file } from './scenarios/file.ts'
+import { isJob, job, jobReply, jobReported } from './scenarios/job.ts'
 import { login } from './scenarios/login.ts'
 import { mcp, script } from './scenarios/mcp.ts'
 import { memory } from './scenarios/memory.ts'
@@ -41,6 +42,7 @@ const scenarios = {
   display,
   computer,
   file,
+  job,
   login,
   error,
 }
@@ -70,11 +72,18 @@ const imagesIn = ({ context }: ScriptedRequest) => {
 
 /** The scenarios' answers to anything the household's script doesn't cover. */
 function scenarioReply(request: ScriptedRequest) {
+  if (isJob(request)) {
+    return jobReply(request)
+  }
   switch (request.type) {
     case 'background':
       return fauxAssistantMessage('The person tried the demo scenarios.')
     case 'memory':
       return keepNothing(request.call)
+    case 'job-report':
+      return jobReported(request)
+    // Its own requests are answered above.
+    case 'job':
     case 'scheduled':
       return scheduledReply()
     case 'reply':

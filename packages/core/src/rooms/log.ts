@@ -11,6 +11,7 @@ import {
 import {
   formatAuthor,
   HANDOFF_KIND,
+  JOB_KIND,
   MESSAGE_KIND,
   MESSAGE_LIMITS,
   MessageError,
@@ -20,9 +21,11 @@ import {
   type Addressed,
   type Author,
   type ForwardedBy,
+  type JobOutcome,
 } from '../conversation/message.ts'
 import type { FileRef } from '../files/types.ts'
 import type { ImageRef } from '../images/types.ts'
+import type { JobId } from '../jobs/jobs.ts'
 import type { MonitorAction } from '../monitors/monitors.ts'
 import { entriesOf } from '../pi/entries.ts'
 import {
@@ -273,6 +276,11 @@ export type NoticeData = {
    * has had no value. It has no occurrence and no actions.
    */
   silent?: number
+  /**
+   * Only on a no-data notice for several monitors: their titles. `title` is
+   * then the connection they read, and `monitor` the first of them.
+   */
+  affects?: string[]
   title: string
   /** The Familiar's words, as written with the monitor; empty on a no-data notice. */
   text: string
@@ -323,6 +331,33 @@ export type WatchingData = {
   at: number
 }
 
+/**
+ * A background job's end, in the room it was asked for in. Its Familiar
+ * answers it, telling people what came of it, unless a person stopped it.
+ */
+export type JobData = {
+  job: JobId
+  familiar: FamiliarId
+  /** What the job was, in a few words. */
+  title: string
+  /** Who asked for it. */
+  author: Author
+  outcome: JobOutcome
+  /** Why a `failed` job broke off, as in `ReplyData`. */
+  failure?: ReplyData['failure']
+  /**
+   * What it wrote for its Familiar's chat, cut to `JOB_LIMITS.report`:
+   * working notes rather than words for people.
+   */
+  text: string
+  /** The stored images its tools meant the person to see. */
+  images?: ImageRef[]
+  /** The files its tools attached for the person, as in `ReplyData`. */
+  files?: FileRef[]
+  /** When it ended, in ms since the epoch. */
+  at: number
+}
+
 /** What monitors post: a notice, its repeats, or that one was set up unasked. */
 export type MonitorEntry =
   | { kind: typeof NOTICE_KIND; data: NoticeData }
@@ -348,6 +383,7 @@ export type RoomEntry =
   | { kind: typeof HANDOFF_KIND; data: HandoffData }
   | { kind: typeof NOTE_KIND; data: NoteData }
   | { kind: typeof TOOL_RUN_KIND; data: ToolRunData }
+  | { kind: typeof JOB_KIND; data: JobData }
   | MonitorEntry
 
 /** What a reply says, without its tool calls: what a room shows of it. */
@@ -477,6 +513,7 @@ function previewOf(
     }
     // Its run's reply or failure is what's worth showing, if it has one.
     case SCHEDULED_KIND:
+    case JOB_KIND:
     case TOOL_RUN_KIND:
       return undefined
     // Asides, which don't make a room unread.
@@ -680,7 +717,7 @@ function addressedIn(
 
 /**
  * Who `entry` is delivered to, and why, decided once, as it's posted: a
- * DM's Familiar; in a named room, see addressedIn; a reminder's own
+ * DM's Familiar; in a named room, see addressedIn; a reminder's or job's own
  * Familiar. A reply at `MAX_DEPTH`, notes, and old handoffs go to no one.
  */
 function recipients(
@@ -697,6 +734,11 @@ function recipients(
       return []
     case SCHEDULED_KIND:
       return [{ familiar: entry.data.familiar, addressed: 'schedule' }]
+    // Whoever stopped it needn't be told.
+    case JOB_KIND:
+      return entry.data.outcome === 'stopped'
+        ? []
+        : [{ familiar: entry.data.familiar, addressed: 'job' }]
     case REPLY_KIND: {
       const { familiar, outcome, depth = MAX_DEPTH, mentions } = entry.data
       return room.kind === 'dm' || outcome !== 'answered' || depth >= MAX_DEPTH
@@ -739,7 +781,7 @@ export type Posting = { entry: RoomEntry; requestId: string }
  * the work it causes are stored together or not at all. A retry finds the
  * entry already posted and creates nothing. Throws a MessageError for
  * mentions `checkMentions` refuses, and a RoomError for no room, or for
- * anything but a reply in a room `closedTo` closes.
+ * anything new in a room `closedTo` closes.
  */
 export async function post(
   tx: Tx,
@@ -775,7 +817,7 @@ export async function postAll(
   if (!record) {
     throw new RoomError(`No room ${room}.`)
   }
-  // A turn or tool run that was under way still files its record, and a
+  // A turn, tool run or job that was under way still files its record, and a
   // notice its count, which go no further.
   const closed = await closedTo(tx, record)
   if (
@@ -784,7 +826,8 @@ export async function postAll(
       ({ entry }) =>
         entry.kind !== REPLY_KIND &&
         entry.kind !== TOOL_RUN_KIND &&
-        entry.kind !== REPEATS_KIND,
+        entry.kind !== REPEATS_KIND &&
+        entry.kind !== JOB_KIND,
     )
   ) {
     throw new RoomError(closed)

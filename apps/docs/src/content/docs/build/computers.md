@@ -48,6 +48,8 @@ Turning the plugin off for a Familiar, or removing the Familiar, deletes its com
 
 The tools that only look (`browser_snapshot`, `browser_screenshot`, `screen_screenshot`, `read_file`), `send_file`, `export_file`, `import_file`, `browser_download`, `browser_navigate` and `browser_scroll` run at once. The rest ask the person first. Keep that default wherever your UI can answer approvals: without it, nobody approves what the Familiar submits, posts, buys or downloads.
 
+While a [background job](/familiar/reference/core/#background-jobs) runs, only the job can act on the computer. The chat can still use the tools that only look, `send_file` and `export_file`.
+
 ## Files for the person
 
 `send_file` attaches a file from the computer to the Familiar's reply, with a button to download it. The daemon keeps it with the files people send, for 30 days. After that the message still shows its name, and the Familiar can send it again while it's on the computer. It needs the same `files` as [`import_file`](#imports).

@@ -16,9 +16,10 @@ import { Input } from '@/components/ui/input'
 import { useDialogs } from '@/lib/dialogs'
 import { workspace } from '@/lib/familiar'
 import { useFamiliars } from '@/lib/workspace'
+import type { NewRoomDialogProps } from './types'
 
 /** Makes a named room of some Familiars, then opens it. */
-export const NewRoomDialog = () => {
+export const NewRoomDialog = ({ open }: NewRoomDialogProps) => {
   const id = useId()
   const navigate = useNavigate()
   const { close: closeDialog } = useDialogs()
@@ -50,11 +51,17 @@ export const NewRoomDialog = () => {
 
   return (
     <FormDialog
+      open={open}
       title="New room"
       description="Talk to several Familiars at once. You can change who's in it later."
       canSubmit={!!name.trim() && members.length > 0 && !create.isPending}
       onSubmit={() => create.mutate()}
       onClose={() => void closeDialog()}
+      onClosed={() => {
+        setName('')
+        setMembers([])
+        create.reset()
+      }}
     >
       <FieldGroup>
         <Field>

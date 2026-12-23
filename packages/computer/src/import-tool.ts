@@ -13,6 +13,7 @@ export const importTool = (host: ComputerHost, files: FileStore) =>
     parameters: z.toJSONSchema(z.object({ id: z.string() })) as object,
     // Running it again only makes another copy.
     replay: 'safe',
+    exclusive: true,
     annotations: { destructiveHint: false },
     execute: async ({ id }: { id: string }, api, context) => {
       const { write, result } = chunks(

@@ -86,6 +86,8 @@ export function computer({ host, exports, files }: ComputerOptions) {
           // Only looking is safe to run again after a restart; Pi reports any
           // other call a restart interrupted, so the model looks before retrying.
           ...('reads' in tool && { replay: 'safe' as const }),
+          // There's one screen and one set of files to act on.
+          exclusive: !('reads' in tool),
           annotations: annotationsOf(tool),
           execute: (args, api, context) =>
             callComputer(

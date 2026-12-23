@@ -1,6 +1,7 @@
 import type { McpServer } from '@familiar-ai/client'
 import { useMutation } from '@tanstack/react-query'
 import { useId, useState } from 'react'
+import { Badge } from '@/components/ui/badge'
 import { LoadingButton } from '@/components/loading-button'
 import { Button } from '@/components/ui/button'
 import { DrawerClose, DrawerFooter } from '@/components/ui/drawer'
@@ -17,7 +18,7 @@ import { Input } from '@/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Textarea } from '@/components/ui/textarea'
 import { workspace } from '@/lib/familiar'
-import type { AddServerFormProps } from './types'
+import type { ServerFormProps } from './types'
 
 type Errors = Partial<Record<'name' | 'url' | 'command', string>>
 
@@ -78,17 +79,41 @@ async function addServer(server: McpServer, token: string) {
   }
 }
 
-export const AddServerForm = ({ onAdded }: AddServerFormProps) => {
+/** Saves the transport first: a new origin deletes the token saved for the old. */
+async function editServer({ name, transport }: McpServer, token: string) {
+  await workspace.mcp.setTransport(name, transport)
+  if (token) {
+    await workspace.connections.setSecret({ kind: 'mcp', name }, 'token', token)
+  }
+  return undefined
+}
+
+/**
+ * Adds a server, or edits everything about one but its name. A saved token is
+ * never shown; leaving its field empty keeps it.
+ */
+export const ServerForm = ({
+  connection,
+  error: initialError,
+  onSaved,
+}: ServerFormProps) => {
   const id = useId()
-  const [transport, setTransport] = useState<'http' | 'stdio'>('http')
-  const [auth, setAuth] = useState<'none' | 'bearer'>('none')
+  const saved = connection?.transport
+  const http = saved?.type === 'http' ? saved : undefined
+  const stdio = saved?.type === 'stdio' ? saved : undefined
+  const tokenSet = connection?.secrets.some((secret) => secret.set)
+  const [transport, setTransport] = useState<'http' | 'stdio'>(
+    connection?.transport.type ?? 'http',
+  )
+  const [auth, setAuth] = useState<'none' | 'bearer'>(http?.auth.type ?? 'none')
   const [errors, setErrors] = useState<Errors>({})
-  const add = useMutation({
+  const save = useMutation({
     mutationKey: ['connections'],
     mutationFn: ({ server, token }: { server: McpServer; token: string }) =>
-      addServer(server, token),
-    onSuccess: (tokenError, { server }) => onAdded(server.name, tokenError),
+      connection ? editServer(server, token) : addServer(server, token),
+    onSuccess: (tokenError, { server }) => onSaved(server.name, tokenError),
   })
+  const error = save.isIdle ? initialError : save.error?.message
 
   const submit = (form: FormData) => {
     const result = read(form, transport, auth)
@@ -97,7 +122,7 @@ export const AddServerForm = ({ onAdded }: AddServerFormProps) => {
       return
     }
     setErrors({})
-    add.mutate({
+    save.mutate({
       server: result.server,
       token: String(form.get('token') ?? '').trim(),
     })
@@ -129,10 +154,13 @@ export const AddServerForm = ({ onAdded }: AddServerFormProps) => {
           <Input
             {...input('name')}
             className="font-mono"
+            defaultValue={connection?.name}
+            readOnly={Boolean(connection)}
             placeholder="home-assistant"
           />
           <FieldDescription>
-            Used in its tools' names, and can't be changed later.
+            Used in its tools' names, and can't be changed
+            {connection ? '' : ' later'}.
           </FieldDescription>
           <FieldError>{errors.name}</FieldError>
         </Field>
@@ -160,6 +188,7 @@ export const AddServerForm = ({ onAdded }: AddServerFormProps) => {
                 type="url"
                 inputMode="url"
                 className="font-mono"
+                defaultValue={http?.url}
                 placeholder="http://homeassistant.local:8123/api/mcp"
               />
               <FieldDescription>
@@ -182,17 +211,30 @@ export const AddServerForm = ({ onAdded }: AddServerFormProps) => {
             </FieldSet>
             {auth === 'bearer' && (
               <Field>
-                <FieldLabel htmlFor={`${id}-token`}>Token</FieldLabel>
+                <FieldLabel htmlFor={`${id}-token`}>
+                  Token
+                  {connection && (
+                    <Badge variant={tokenSet ? 'secondary' : 'outline'}>
+                      {tokenSet ? 'Set' : 'Not set'}
+                    </Badge>
+                  )}
+                </FieldLabel>
                 <Input
                   id={`${id}-token`}
                   name="token"
                   type="password"
                   autoComplete="new-password"
                   spellCheck={false}
-                  placeholder="Optional: you can add it later"
+                  placeholder={
+                    tokenSet
+                      ? 'Enter a new one to replace it'
+                      : 'Optional: you can add it later'
+                  }
                 />
                 <FieldDescription>
                   Sent only to this URL, and never shown again.
+                  {tokenSet &&
+                    ' If you change the host or port, enter it again.'}
                 </FieldDescription>
               </Field>
             )}
@@ -204,6 +246,7 @@ export const AddServerForm = ({ onAdded }: AddServerFormProps) => {
               <Input
                 {...input('command')}
                 className="font-mono"
+                defaultValue={stdio?.command}
                 placeholder="uvx"
               />
               <FieldDescription>
@@ -220,6 +263,7 @@ export const AddServerForm = ({ onAdded }: AddServerFormProps) => {
                 autoComplete="off"
                 spellCheck={false}
                 className="font-mono"
+                defaultValue={stdio?.args.join('\n')}
                 placeholder="mcp-server-time"
               />
               <FieldDescription>
@@ -229,11 +273,11 @@ export const AddServerForm = ({ onAdded }: AddServerFormProps) => {
             </Field>
           </>
         )}
-        <FieldError>{add.error?.message}</FieldError>
+        <FieldError>{error}</FieldError>
       </FieldGroup>
       <DrawerFooter>
-        <LoadingButton type="submit" isLoading={add.isPending}>
-          Add server
+        <LoadingButton type="submit" isLoading={save.isPending}>
+          {connection ? 'Save' : 'Add server'}
         </LoadingButton>
         <DrawerClose render={<Button variant="outline" />}>Cancel</DrawerClose>
       </DrawerFooter>

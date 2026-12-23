@@ -183,6 +183,7 @@ const ROUTES = {
   'mcp.remove': ['DELETE', '/mcp/notes'],
   'mcp.reconnect': ['POST', '/mcp/notes/reconnect'],
   'mcp.setMode': ['PATCH', '/mcp/notes'],
+  'mcp.setTransport': ['PUT', '/mcp/notes/transport'],
   'mcp.setListenForUpdates': ['PATCH', '/mcp/notes/live-updates'],
   'familiars.list': ['GET', '/familiars'],
   'familiars.create': ['POST', '/familiars'],
@@ -226,6 +227,7 @@ const ROUTES = {
   'rooms.history': ['GET', '/rooms/9/history?maxEntryId=1'],
   'rooms.retry': ['POST', '/rooms/9/retry'],
   'rooms.stop': ['POST', '/rooms/9/stop'],
+  'jobs.stop': ['POST', '/rooms/9/jobs/7/stop'],
   'tools.run': ['POST', '/rooms/9/tools/run'],
   'tools.read': ['POST', '/rooms/9/tools/read'],
 } satisfies Record<

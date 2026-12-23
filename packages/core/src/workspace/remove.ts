@@ -6,6 +6,7 @@ import type {
   SessionDocFamilyToken,
 } from '@earendil-works/pi-durable'
 import { ThinkingLevels } from '../conversation/models.ts'
+import { Jobs } from '../jobs/index.ts'
 import { Filing } from '../memory/filing/task.ts'
 import { Journal, keyOf, Memory, Pages } from '../memory/store.ts'
 import type { FamiliarSecretsApi } from '../plugins/familiar-secrets.ts'
@@ -38,14 +39,14 @@ const FAMILIAR_DOCS: SessionDocFamilyToken<JsonObject, null>[] = [
 
 /**
  * Removes a Familiar, then stops its work. One commit takes it out of the
- * registry, every named room and every webhook source's grants, retires
+ * registry, every named room, the jobs and every webhook source's grants, retires
  * its documents and lists its saved
  * logins for `deleteRemovedSecrets`, so nothing new can start for it: rooms
  * route nothing to it, its DMs refuse new messages, and `familiarOf` finds
  * no owner for its conversations, which stay in storage with the rooms'
  * history. Then Pi's aborts stop what it was doing:
  * its turns in every room, its chat's run and queue, its schedules and
- * memory upkeep and monitor suggestions (its chat's background tasks),
+ * memory upkeep, background job and monitor suggestions (its chat's background tasks),
  * and the runs of upkeep and of its `watching` conversation. Throws for
  * a Familiar that doesn't exist.
  */
@@ -62,6 +63,7 @@ export async function removeFamiliar(
     delete registry.familiars[familiar]
     registry.secretsToDelete = [...(registry.secretsToDelete ?? []), familiar]
     await leaveRooms(tx, familiar)
+    delete (await tx.doc(Jobs))[familiar]
     revokeFamiliar(await tx.doc(Webhooks), familiar)
     const memory = await tx.doc(Memory, String(familiar), null)
     for (const subject of memory.subjects) {

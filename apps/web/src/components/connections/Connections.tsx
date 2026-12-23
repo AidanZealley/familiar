@@ -5,14 +5,14 @@ import { Button } from '@/components/ui/button'
 import { HourglassSpinner } from '@/components/hourglass-spinner'
 import { SettingsDrawer } from '@/components/settings-drawer'
 import { useDialogPage, useDialogs } from '@/lib/dialogs'
-import { AddServerForm } from './components/add-server-form'
 import { ConnectionDetail } from './components/connection-detail'
 import { ConnectionList } from './components/connection-list'
 import { ConnectionsError } from './components/connections-error'
 import { CredentialsForm } from './components/credentials-form'
+import { ServerForm } from './components/server-form'
 import { connectionsQuery } from './query'
 import { idOf, sortConnections } from './status'
-import type { DrawerState } from './types'
+import type { DrawerForm } from './types'
 
 /**
  * Settings › Connections: the list, or the connection the dialog's page
@@ -24,7 +24,14 @@ export const Connections = () => {
   const { showCategory } = useDialogs()
   const show = (id: string) => void showCategory('connections', id)
   const [query, setQuery] = useState('')
-  const [drawer, setDrawer] = useState<DrawerState>()
+  // Closing keeps the form, so it stays in the drawer as that slides out.
+  const [drawer, setDrawer] = useState<{ open: boolean; form: DrawerForm }>({
+    open: false,
+    form: { type: 'add' },
+  })
+  const { form } = drawer
+  const openDrawer = (form: DrawerForm) => setDrawer({ open: true, form })
+  const closeDrawer = () => setDrawer({ open: false, form })
 
   if (!connections) {
     return error ? (
@@ -41,8 +48,8 @@ export const Connections = () => {
   }
 
   const editing =
-    drawer?.type === 'edit'
-      ? connections.find((connection) => idOf(connection) === drawer.id)
+    form.type === 'edit'
+      ? connections.find((connection) => idOf(connection) === form.id)
       : undefined
   const sorted = sortConnections(connections)
   const selected = sorted.find((connection) => idOf(connection) === id)
@@ -53,14 +60,14 @@ export const Connections = () => {
         <ConnectionDetail
           key={idOf(selected)}
           connection={selected}
-          onEdit={() => setDrawer({ type: 'edit', id: idOf(selected) })}
+          onEdit={() => openDrawer({ type: 'edit', id: idOf(selected) })}
         />
       ) : (
         <div className="flex flex-col gap-4">
           <Button
             variant="outline"
             className="self-start"
-            onClick={() => setDrawer({ type: 'add' })}
+            onClick={() => openDrawer({ type: 'add' })}
           >
             <PlusIcon />
             Add server
@@ -74,38 +81,51 @@ export const Connections = () => {
         </div>
       )}
       <SettingsDrawer
-        open={drawer?.type === 'add'}
-        onClose={() => setDrawer(undefined)}
-        title="Add an MCP server"
-        description="It connects in the background. Then choose which Familiars use it, in each one's Tools."
+        open={drawer.open && (form.type === 'add' || Boolean(editing))}
+        onClose={closeDrawer}
+        title={editing ? `Edit ${editing.title}` : 'Add an MCP server'}
+        description={
+          !editing
+            ? "It connects in the background. Then choose which Familiars use it, in each one's Tools."
+            : editing.kind === 'mcp'
+              ? 'Saving reconnects it. Its tool settings and monitors stay.'
+              : 'Saved keys are never shown. Enter a new one to replace it.'
+        }
       >
-        <AddServerForm
-          onAdded={(name, tokenError) => {
-            show(`mcp:${name}`)
-            // A token that failed to save leaves it waiting for one: ask again.
-            setDrawer(
-              tokenError
-                ? { type: 'edit', id: `mcp:${name}`, error: tokenError }
-                : undefined,
-            )
-          }}
-        />
-      </SettingsDrawer>
-      {editing && (
-        <SettingsDrawer
-          key={idOf(editing)}
-          open={drawer?.type === 'edit'}
-          onClose={() => setDrawer(undefined)}
-          title={`Edit ${editing.title}`}
-          description="Saved keys are never shown. Enter a new one to replace it."
-        >
-          <CredentialsForm
-            connection={editing}
-            error={drawer?.type === 'edit' ? drawer.error : undefined}
-            onDone={() => setDrawer(undefined)}
+        {form.type === 'add' ? (
+          <ServerForm
+            key="add"
+            onSaved={(name, tokenError) => {
+              show(`mcp:${name}`)
+              // A token that failed to save leaves it waiting for one: ask again.
+              if (tokenError) {
+                openDrawer({
+                  type: 'edit',
+                  id: `mcp:${name}`,
+                  error: tokenError,
+                })
+              } else {
+                closeDrawer()
+              }
+            }}
           />
-        </SettingsDrawer>
-      )}
+        ) : editing?.kind === 'mcp' ? (
+          <ServerForm
+            key={form.id}
+            connection={editing}
+            error={form.error}
+            onSaved={closeDrawer}
+          />
+        ) : (
+          editing && (
+            <CredentialsForm
+              key={form.id}
+              connection={editing}
+              onDone={closeDrawer}
+            />
+          )
+        )}
+      </SettingsDrawer>
     </>
   )
 }

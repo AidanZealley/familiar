@@ -54,7 +54,7 @@ Throws, naming the plugin, unless plugins can run together: unique names, valid 
 
 ## defineTool(tool)
 
-A Pi Durable tool, with one optional field Familiar reads: `annotations`.
+A Pi Durable tool, with two optional fields Familiar reads: `annotations` and `exclusive`.
 
 | Field                         | Meaning                                                               |
 | ----------------------------- | --------------------------------------------------------------------- |
@@ -64,9 +64,11 @@ A Pi Durable tool, with one optional field Familiar reads: `annotations`.
 | `replay`                      | `'safe'` reruns an interrupted call after a crash. Default `'unsafe'` |
 | `structuredOutputSchema`      | Optional schema for output that other tools and code mode read        |
 | `annotations`                 | MCP's `ToolAnnotations`: `title` and the four hints                   |
+| `exclusive`                   | `true` for a tool that acts on something only one hand can hold       |
 
 - `schema.obj` rejects undeclared properties. Use `schema.obj(properties, { open: true })` to accept them.
 - A tool with `destructiveHint: true` asks the person first. Others run straight away. The Connections page can change either.
+- A [background job](/familiar/reference/core/#background-jobs) has `exclusive` tools to itself: the chat's calls are refused until it ends. Leave it off tools that only look.
 - `context.abortSignal` is set when the call can be cancelled.
 - A `ToolResult` has optional `output` (content for the model), `details` (JSON for UIs), `structuredOutput`, `isError` and `diagnostics`.
 
