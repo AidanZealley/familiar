@@ -6,6 +6,7 @@ import { HomeKey } from '../home-key'
 import { MediaView } from '../media-view'
 import { NameLine } from '../name-line'
 import { useStage } from '../stage/size'
+import { TalkFailure } from '../talk-failure'
 import { TalkKey } from '../talk-key'
 import type { MediaPageProps } from './types'
 
@@ -50,14 +51,14 @@ export const MediaPage = ({
   return (
     <div className="flex h-full">
       <aside
-        className="flex w-[192px] shrink-0 flex-col overflow-hidden"
+        className="relative flex w-[192px] shrink-0 flex-col overflow-hidden"
         style={pageStyle(colours)}
       >
         {touch ? (
           <>
             <div className="mb-auto flex shrink-0">
               <HomeKey onClick={onHome} />
-              <TalkKey talk={talk} className="border-b" narrow />
+              <TalkKey talk={talk} className="border-b" />
             </div>
             <button
               aria-label="Read the whole message"
@@ -69,6 +70,7 @@ export const MediaPage = ({
             >
               {column}
             </button>
+            <TalkFailure talk={talk} className="px-4 py-3 text-[20px]" />
           </>
         ) : (
           <div className={layout}>{column}</div>

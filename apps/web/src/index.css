@@ -177,6 +177,49 @@
   }
 }
 
+/*
+ * What's going on on a display, in whole pixels that jump rather than slide:
+ * a square hops while it thinks, and a bar rises and falls as someone speaks.
+ */
+@theme {
+  --animate-pixel-hop: pixel-hop 1200ms step-end infinite;
+  @keyframes pixel-hop {
+    0% {
+      translate: 0 -6px;
+    }
+    8% {
+      translate: 0 -12px;
+    }
+    20% {
+      translate: 0 -6px;
+    }
+    28% {
+      translate: 0 0;
+    }
+  }
+  --animate-pixel-level: pixel-level 1300ms step-end infinite;
+  @keyframes pixel-level {
+    0% {
+      scale: 1 0.25;
+    }
+    15% {
+      scale: 1 0.75;
+    }
+    30% {
+      scale: 1 0.5;
+    }
+    45% {
+      scale: 1 1;
+    }
+    60% {
+      scale: 1 0.5;
+    }
+    75% {
+      scale: 1 0.75;
+    }
+  }
+}
+
 /* A loader fades in after a moment, so a quick load shows nothing. */
 @theme {
   --animate-delayed-in: delayed-in 200ms ease-out 300ms both;

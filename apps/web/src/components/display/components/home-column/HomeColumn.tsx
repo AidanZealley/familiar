@@ -50,9 +50,9 @@ export const HomeColumn = ({
       onClick={onPick}
       className={cn(
         layout,
-        'min-w-[224px] flex-1 snap-start outline-none focus-visible:ring-4 focus-visible:ring-ring focus-visible:ring-inset active:opacity-70',
+        'flex-1 snap-start outline-none focus-visible:ring-4 focus-visible:ring-ring focus-visible:ring-inset active:opacity-70',
       )}
-      style={style}
+      style={{ ...style, minWidth: size }}
     >
       {words}
       {figure}

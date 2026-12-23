@@ -11,8 +11,8 @@ const FAILED_MS = 6000
 /** The Talk key: what it's doing, and pressing it. */
 export type Talk = {
   state: 'idle' | 'starting' | 'listening' | 'failed'
-  /** What to say of that, unless there's nothing to. */
-  words?: string
+  /** Why it couldn't, in words to show, once it has failed. */
+  failure?: string
   onTalk: () => void
 }
 
@@ -52,11 +52,11 @@ export const useTalk = (
   const onTalk = () => mutate()
   switch (status) {
     case 'pending':
-      return { state: 'starting', words: 'Starting…', onTalk }
+      return { state: 'starting', onTalk }
     case 'success':
-      return { state: 'listening', words: 'Listening', onTalk }
+      return { state: 'listening', onTalk }
     case 'error':
-      return { state: 'failed', words: error.message, onTalk }
+      return { state: 'failed', failure: error.message, onTalk }
     case 'idle':
       return { state: 'idle', onTalk }
   }
