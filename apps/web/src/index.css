@@ -309,3 +309,33 @@
     @apply font-mono;
   }
 }
+
+/* Keep notifications below the header and clear of the phone's composer.
+   Lyra stacks from the bottom, so expand and peek downwards here. */
+[data-slot='toast-viewport'] {
+  inset: calc(var(--chrome) + 0.5rem) 1rem auto;
+  margin-inline: auto;
+  width: auto;
+}
+
+[data-slot='toast'] {
+  top: 0;
+  bottom: auto;
+  transform-origin: top;
+  --peek: -0.75rem;
+  --shrink: 0;
+  --offset-y: calc(
+    var(--toast-offset-y) + var(--toast-index) * var(--gap) +
+      var(--toast-swipe-movement-y)
+  );
+
+  &::after {
+    top: auto;
+    bottom: 100%;
+  }
+
+  &[data-starting-style],
+  &[data-ending-style]:not([data-swipe-direction]):not([data-limited]) {
+    transform: translateY(-150%);
+  }
+}

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/components/ui/toast'
 import { speech, type SpeechRequest } from './voice'
 
 /**
@@ -65,7 +65,7 @@ export function say(key: string, request: SpeechRequest) {
     })
     .catch((error: Error) => {
       if (!controller.signal.aborted) {
-        toast(error.message || "Couldn't speak that.")
+        toast.add({ title: error.message || "Couldn't speak that." })
       }
       current.stop()
     })

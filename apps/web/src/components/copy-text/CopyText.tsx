@@ -1,5 +1,5 @@
 import { CopyIcon } from '@phosphor-icons/react'
-import { toast } from 'sonner'
+import { toast } from '@/components/ui/toast'
 import { Button } from '@/components/ui/button'
 import type { CopyTextProps } from './types'
 
@@ -9,9 +9,12 @@ export const CopyText = ({ text, label }: CopyTextProps) => {
     try {
       // Browsers offer no clipboard over plain HTTP.
       await navigator.clipboard.writeText(text)
-      toast.success(`${label} copied`)
+      toast.add({ type: 'success', title: `${label} copied` })
     } catch {
-      toast.error(`Couldn't copy: select the ${label} and copy it yourself`)
+      toast.add({
+        type: 'error',
+        title: `Couldn't copy: select the ${label} and copy it yourself`,
+      })
     }
   }
 

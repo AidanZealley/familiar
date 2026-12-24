@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { BoxArrowUpIcon } from '@phosphor-icons/react'
-import { toast } from 'sonner'
+import { toast } from '@/components/ui/toast'
 import { LoadingButton } from '@/components/loading-button'
 import { workspace } from '@/lib/familiar'
 import { RoomRow } from '../../../room-row'
@@ -14,7 +14,10 @@ export const ArchivedRoomRow = ({ room }: ArchivedRoomRowProps) => {
   const unarchive = useMutation({
     mutationFn: () => workspace.rooms.unarchive(room.id),
     onError: (error) =>
-      toast.error(`Couldn't unarchive ${room.name}. ${error.message}`),
+      toast.add({
+        type: 'error',
+        title: `Couldn't unarchive ${room.name}. ${error.message}`,
+      }),
   })
 
   return (
