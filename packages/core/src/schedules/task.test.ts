@@ -88,20 +88,14 @@ async function setup(
   const { faux, storage } = host
 
   let asks = 0
-  /** Asks for a reminder, as the model would, and returns its ID. */
-  const schedule = async (
-    args: { at?: string; repeat?: string },
+  const callTool = async (
+    name: string,
+    args: Record<string, string>,
     author: Author = { id: 'aidan', name: 'aidan' },
   ) => {
     let result = ''
     faux.setResponses([
-      fauxAssistantMessage(
-        fauxToolCall('schedule', {
-          prompt: 'Remind Aidan to call Mum',
-          ...args,
-        }),
-        { stopReason: 'toolUse' },
-      ),
+      fauxAssistantMessage(fauxToolCall(name, args), { stopReason: 'toolUse' }),
       (context) => {
         result = JSON.stringify(context.messages.at(-1))
         return fauxAssistantMessage('Will do.')
@@ -113,6 +107,19 @@ async function setup(
       text: 'Remind me to call Mum',
       requestId: `ask:${++asks}`,
     })
+    return result
+  }
+
+  /** Asks for a reminder, as the model would, and returns its ID. */
+  const schedule = async (
+    args: { at?: string; repeat?: string },
+    author: Author = { id: 'aidan', name: 'aidan' },
+  ) => {
+    const result = await callTool(
+      'schedule',
+      { prompt: 'Remind Aidan to call Mum', ...args },
+      author,
+    )
     const id = /Scheduled (s\d+)/.exec(result)?.[1]
     expect(id, result).toBeDefined()
     return id!
@@ -210,6 +217,7 @@ async function setup(
     /** Each notification's context, in the same order. */
     contexts,
     send: host.send,
+    callTool,
     schedule,
     schedules,
     scheduledEntries,
@@ -238,6 +246,24 @@ function hanging() {
 
 const failure = (errorMessage: string) => () =>
   fauxAssistantMessage('', { stopReason: 'error', errorMessage })
+
+test('the model can list, edit and cancel a saved schedule', async () => {
+  const f = await setup()
+  const id = await f.schedule({ at: '2026-10-22 09:00' })
+  const repeat = await f.schedule({ repeat: '0 8 * * *' })
+  const list = await f.callTool('list_schedules', {})
+  expect(list).toContain(repeat)
+  expect(list).toContain(id)
+  const prompt = 'Call Dad'
+  const updated = await f.callTool('update_schedule', { id, prompt })
+  expect(updated).toContain(`Updated: ${id}`)
+  expect(updated).toContain(prompt)
+  expect((await f.schedules())[id]?.prompt).toBe(prompt)
+  expect(await f.callTool('cancel_schedule', { id })).toContain(
+    `Cancelled ${id}`,
+  )
+  expect(Object.keys(await f.schedules())).toEqual([repeat])
+})
 
 test('a one-off runs at its time for whoever asked, whatever request IDs people send, notifies with the reply and is removed', async () => {
   const seen: (Author | undefined)[] = []

@@ -36,15 +36,15 @@ function describe(schedule: Schedule, timeZone: string) {
     : `${schedule.id}: ${schedule.repeat}, next ${when}${paused}: ${schedule.prompt}`
 }
 
-/** Commits `use` with the schedules of the Familiar whose chat calls it. */
-const withSchedules = <T>(
+/** Schedule objects expire at commit, so only return formatted text. */
+const withSchedules = (
   api: ToolExecutionApi,
   context: Context,
   use: (
     schedules: SchedulesState,
     familiar: FamiliarId,
     tx: Tx,
-  ) => T | Promise<T>,
+  ) => string | Promise<string>,
 ) =>
   api.commit(async (tx) => {
     const owner = await familiarFor(tx, api.conversationId)
@@ -87,7 +87,7 @@ export function scheduleTools(
         context,
         async (schedules, owner, tx) => {
           if (schedules[id]) {
-            return schedules[id]
+            return describe(schedules[id], timeZone)
           }
           // Destinations are data: it runs in the room this call's input
           // came from, if any.
@@ -100,10 +100,10 @@ export function scheduleTools(
             maxSchedules,
           )
           await startSchedule(tx, task, owner, id)
-          return added
+          return describe(added, timeZone)
         },
       )
-      return text(`Scheduled ${describe(created, timeZone)}`)
+      return text(`Scheduled ${created}`)
     },
   })
 
@@ -114,17 +114,16 @@ export function scheduleTools(
     parameters: schema.obj({}),
     replay: 'safe',
     execute: async (_args, api, context) => {
-      const schedules = await withSchedules(api, context, (schedules) =>
-        Object.values(schedules),
+      const result = await withSchedules(
+        api,
+        context,
+        (schedules) =>
+          Object.values(schedules)
+            .sort((a, b) => a.next - b.next)
+            .map((schedule) => describe(schedule, timeZone))
+            .join('\n') || 'No schedules.',
       )
-      return text(
-        schedules.length
-          ? schedules
-              .sort((a, b) => a.next - b.next)
-              .map((schedule) => describe(schedule, timeZone))
-              .join('\n')
-          : 'No schedules.',
-      )
+      return text(result)
     },
   })
 
@@ -159,7 +158,7 @@ export function scheduleTools(
         context,
         async (schedules, owner, tx) => {
           if (schedules[newId]) {
-            return schedules[newId]
+            return describe(schedules[newId], timeZone)
           }
           const schedule = updateSchedule(
             schedules,
@@ -172,10 +171,10 @@ export function scheduleTools(
           if (schedule.id === newId) {
             await startSchedule(tx, task, owner, newId)
           }
-          return schedule
+          return describe(schedule, timeZone)
         },
       )
-      return text(`Updated: ${describe(updated, timeZone)}`)
+      return text(`Updated: ${updated}`)
     },
   })
 
@@ -185,10 +184,11 @@ export function scheduleTools(
     parameters: schema.obj({ id: schema.str() }),
     replay: 'safe',
     execute: async ({ id }, api, context) => {
-      await withSchedules(api, context, (schedules) =>
-        cancelSchedule(schedules, id),
-      )
-      return text(`Cancelled ${id}.`)
+      const result = await withSchedules(api, context, (schedules) => {
+        cancelSchedule(schedules, id)
+        return `Cancelled ${id}`
+      })
+      return text(result)
     },
   })
 
