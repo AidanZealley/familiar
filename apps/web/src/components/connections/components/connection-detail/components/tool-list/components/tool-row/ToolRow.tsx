@@ -5,7 +5,7 @@ import {
   useMutationState,
   useQueryClient,
 } from '@tanstack/react-query'
-import { toast } from 'sonner'
+import { toast } from '@/components/ui/toast'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -43,7 +43,9 @@ export const ToolRow = ({ connection, tool }: ToolRowProps) => {
         change,
       ),
     onError: (error) =>
-      toast.error(`Couldn't save settings for ${tool.name}.`, {
+      toast.add({
+        type: 'error',
+        title: `Couldn't save settings for ${tool.name}.`,
         description: error.message,
       }),
     onSuccess: async (_, change) => {

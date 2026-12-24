@@ -2,7 +2,7 @@ import type { FamiliarSummary } from '@familiar-ai/client'
 import type { ComputerPart } from '@familiar-ai/computer'
 import { useQueryClient } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/components/ui/toast'
 import { computerDetailQuery, partSocketUrl } from './computers'
 
 /**
@@ -62,11 +62,16 @@ export function takeOver(familiar: FamiliarSummary, part: ComputerPart) {
         return
       }
       if (control.state === 'taking') {
-        toast.error(`Couldn't take over ${familiar.name}'s ${part}.`, {
+        toast.add({
+          type: 'error',
+          title: `Couldn't take over ${familiar.name}'s ${part}.`,
           description: why,
         })
       } else {
-        toast(`${familiar.name} has the ${part} back.`, { description: why })
+        toast.add({
+          title: `${familiar.name} has the ${part} back.`,
+          description: why,
+        })
       }
     },
   }

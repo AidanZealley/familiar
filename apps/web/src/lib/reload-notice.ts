@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/components/ui/toast'
 import { queryClient, useWorkspace } from './familiar'
 import { reloadFor, updateQuery } from './updates'
 
@@ -38,14 +38,17 @@ export const useReloadNotice = () => {
     const id = 'reload'
     if (!version) {
       // Rolled back to this page's version, if it was showing.
-      toast.dismiss(id)
+      toast.close(id)
       return
     }
-    toast('Familiar was updated', {
+    toast.add({
+      title: 'Familiar was updated',
       id,
-      duration: Infinity,
-      cancel: { label: 'Dismiss', onClick: () => {} },
-      action: { label: 'Reload', onClick: () => window.location.reload() },
+      timeout: 0,
+      actionProps: {
+        children: 'Reload',
+        onClick: () => window.location.reload(),
+      },
     })
   }, [version])
 }

@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/components/ui/toast'
 import { ComputerScreen, type ScreenHandle } from '@/components/computer-screen'
 import { takeOver, useComputerControl } from '@/lib/computer-control'
 import { useComputerView } from '@/lib/computer-view'
@@ -29,11 +29,15 @@ export const ComputerPane = ({ familiar }: ComputerPaneProps) => {
             ? undefined
             : () =>
                 // One at a time, however many clicks.
-                toast('Take over to use it', {
+                toast.add({
+                  title: 'Take over to use it',
                   id: 'take-over',
-                  action: {
-                    label: 'Take over',
-                    onClick: () => takeOver(familiar, part),
+                  actionProps: {
+                    children: 'Take over',
+                    onClick: () => {
+                      toast.close('take-over')
+                      takeOver(familiar, part)
+                    },
                   },
                 })
         }

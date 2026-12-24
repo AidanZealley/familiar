@@ -1,7 +1,7 @@
 import { DownloadSimpleIcon } from '@phosphor-icons/react'
 import { useRoomStore } from '@familiar-ai/client/react'
 import { useState } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/components/ui/toast'
 import { LoadingButton } from '@/components/loading-button'
 import { downloadFile } from '@/lib/download'
 import { FileLabel } from '../../../file-label'
@@ -23,7 +23,10 @@ export const MessageFile = ({ file }: MessageFileProps) => {
       setState(kept ? 'idle' : 'gone')
     } catch {
       setState('idle')
-      toast.error(`Couldn't download ${file.name}. Try again.`)
+      toast.add({
+        type: 'error',
+        title: `Couldn't download ${file.name}. Try again.`,
+      })
     }
   }
 

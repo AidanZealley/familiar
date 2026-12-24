@@ -1,5 +1,5 @@
 import { ArrowSquareOutIcon, CopyIcon } from '@phosphor-icons/react'
-import { toast } from 'sonner'
+import { toast } from '@/components/ui/toast'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -22,9 +22,9 @@ export const LinkConfirmation = ({
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(url)
-      toast.success('Link copied')
+      toast.add({ type: 'success', title: 'Link copied' })
     } catch {
-      toast.error("Couldn't copy link")
+      toast.add({ type: 'error', title: "Couldn't copy link" })
     }
   }
 

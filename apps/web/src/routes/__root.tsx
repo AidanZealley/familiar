@@ -4,16 +4,12 @@ import { AppError } from '@/components/app-error'
 import { AppLoader } from '@/components/app-loader'
 import { Dialogs } from '@/components/dialogs'
 import { Sidebar } from '@/components/sidebar'
-import { Toaster } from '@/components/ui/sonner'
+import { Toaster } from '@/components/ui/toast'
 import { useComputerView } from '@/lib/computer-view'
 import { connectionProblems } from '@/lib/connection-problems'
 import { dialogSearch } from '@/lib/dialogs'
 import { useWorkspace } from '@/lib/familiar'
 import { useReloadNotice } from '@/lib/reload-notice'
-import { useTheme } from '@/lib/theme'
-
-// Below a conversation's header, clear of the composer on a phone.
-const toastOffset = { top: 'calc(var(--chrome) + 0.5rem)' }
 
 /**
  * The sidebar beside the open conversation, and any dialog over them. On a
@@ -22,7 +18,6 @@ const toastOffset = { top: 'calc(var(--chrome) + 0.5rem)' }
  * full screen.
  */
 const Shell = () => {
-  const { theme } = useTheme()
   const home = useMatch({ from: '/', shouldThrow: false }) !== undefined
   const fullScreen = useComputerView().view === 'full'
   useReloadNotice()
@@ -45,13 +40,7 @@ const Shell = () => {
         <Outlet />
       </main>
       <Dialogs />
-      {/* Ours, not next-themes', which shadcn's Toaster reads by default. */}
-      <Toaster
-        theme={theme}
-        position="top-center"
-        offset={toastOffset}
-        mobileOffset={toastOffset}
-      />
+      <Toaster timeout={4000} />
     </div>
   )
 }
