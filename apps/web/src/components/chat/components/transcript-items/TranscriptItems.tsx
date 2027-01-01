@@ -1,15 +1,12 @@
 import { memo, useMemo } from 'react'
 import { cn } from 'cn'
 import { Marker, MarkerContent } from '@/components/ui/marker'
-import {
-  MessageScrollerItem,
-  useMessageScrollerScrollable,
-} from '@/components/ui/message-scroller'
+import { MessageScrollerItem } from '@/components/ui/message-scroller'
 import { dayStarts, replyRuns } from './layout'
 import { TranscriptItem } from '../transcript-item'
 import type { TranscriptItemsProps } from './types'
 
-/** The transcript's items, with the newest turn anchored while it's in view. */
+/** The transcript's items. */
 export const TranscriptItems = memo(function TranscriptItems({
   items,
   dm,
@@ -31,25 +28,11 @@ export const TranscriptItems = memo(function TranscriptItems({
     [runs],
   )
   const days = useMemo(() => dayStarts(items), [items])
-  const { end: scrolledUp } = useMessageScrollerScrollable()
-  // A message, or a scheduled prompt, starts a turn. When one item replaces another without the count changing, the scroller
-  // jumps to the first anchor it hasn't handled, and it never marks loaded
-  // history as handled. So only the newest turn is an anchor, and only while
-  // the reader is at the end: anywhere else, that jump would pull them away
-  // from what they're reading.
-  const anchorId = useMemo(
-    () =>
-      items.findLast(
-        (item) => item.type === 'message' || item.type === 'scheduled',
-      )?.id,
-    [items],
-  )
 
   return items.map((item) => (
     <MessageScrollerItem
       key={item.id}
       messageId={item.id}
-      scrollAnchor={!scrolledUp && item.id === anchorId}
       // Lay out every message: deferred ones are estimated at 10rem, and the
       // page jumps as each grows to its real height.
       className={cn(
@@ -62,7 +45,7 @@ export const TranscriptItems = memo(function TranscriptItems({
           '-mt-3',
       )}
     >
-      {/* Inside the item, so the scroller's anchors and history stay its own. */}
+      {/* Inside the item, so the scroller's history stays its own. */}
       {days.has(item.id) && (
         <Marker variant="separator">
           <MarkerContent>{days.get(item.id)}</MarkerContent>
