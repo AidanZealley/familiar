@@ -1,7 +1,7 @@
 import { useRoom } from '@familiar-ai/client/react'
 import type { TranscriptItem } from '@familiar-ai/client'
 import { cn } from 'cn'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef } from 'react'
 import { PaneLoader } from '@/components/pane-loader'
 import { Problem } from '@/components/problem'
 import { Button } from '@/components/ui/button'
@@ -40,27 +40,6 @@ const emptyTranscript: readonly TranscriptItem[] = []
  * header reports.
  */
 export const Chat = ({ room }: ChatProps) => {
-  const [scrollMargin, setScrollMargin] = useState(0)
-  const measureScrollMargin = useCallback((content: HTMLDivElement | null) => {
-    if (!content) {
-      return
-    }
-    // The scroller positions anchors itself, so give it the same header
-    // clearance as the content, including the device's safe area. Content
-    // that isn't laid out yet, as while switching rooms, has no padding to
-    // read; NaN would reach the scroller's IntersectionObserver and throw,
-    // so the last measurement stands until the next resize.
-    const measure = () => {
-      const padding = Number.parseFloat(getComputedStyle(content).paddingTop)
-      if (Number.isFinite(padding)) {
-        setScrollMargin(padding)
-      }
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(content)
-    return () => observer.disconnect()
-  }, [])
   useReadWhileOpen(room)
   const drafting = useDraft()
   const input = useRef<HTMLTextAreaElement>(null)
@@ -104,11 +83,7 @@ export const Chat = ({ room }: ChatProps) => {
   }
 
   return (
-    <MessageScrollerProvider
-      autoScroll
-      defaultScrollPosition="end"
-      scrollMargin={scrollMargin}
-    >
+    <MessageScrollerProvider autoScroll defaultScrollPosition="end">
       {/* The scroller runs behind the glass header, where content padding
           keeps the first message clear of it, and ends in the composer,
           which sticks to its foot so the transcript scrolls behind it. */}
@@ -143,10 +118,7 @@ export const Chat = ({ room }: ChatProps) => {
                   <ComputerPopout familiar={dm!} />
                 </div>
               )}
-              <MessageScrollerContent
-                ref={measureScrollMargin}
-                className="mx-auto min-h-0 w-full max-w-(--page-width) shrink-0 grow gap-5 p-4 pt-[calc(var(--header-overlap,var(--chrome))+1rem)]"
-              >
+              <MessageScrollerContent className="mx-auto min-h-0 w-full max-w-(--page-width) shrink-0 grow gap-5 p-4 pt-[calc(var(--header-overlap,var(--chrome))+1rem)]">
                 <TranscriptItems
                   items={transcript?.items ?? emptyTranscript}
                   dm={room.kind === 'dm'}

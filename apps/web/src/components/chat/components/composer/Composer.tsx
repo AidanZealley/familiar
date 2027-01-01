@@ -8,6 +8,7 @@ import {
   InputGroupAddon,
   InputGroupTextarea,
 } from '@/components/ui/input-group'
+import { useMessageScroller } from '@/components/ui/message-scroller'
 import { useIsTouch } from '@/lib/media'
 import { send } from '@/lib/outbox'
 import { voiceQuery } from '@/lib/voice'
@@ -32,6 +33,7 @@ import { useDictation } from './useDictation'
 export const Composer = ({ room, busy, drafting, input }: ComposerProps) => {
   const familiars = useFamiliars()
   const store = useRoomStore()
+  const { scrollToEnd } = useMessageScroller()
   const { draft, refused, sendable } = drafting
   const { text, note, attachments } = draft
   const title = titleOf(room, familiars)
@@ -85,6 +87,9 @@ export const Composer = ({ room, busy, drafting, input }: ComposerProps) => {
           : composeMessage(toParts(draft.text, draft.picked)),
         store,
       )
+      // The composer is inside the scroller, which takes a space typed or a
+      // touch here for the reader scrolling away, and stops following.
+      scrollToEnd()
     }
   }
 
